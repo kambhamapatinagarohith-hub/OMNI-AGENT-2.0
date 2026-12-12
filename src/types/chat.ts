@@ -1,0 +1,56 @@
+import type { GroundingSource } from '../lib/intelligenceEngine.ts';
+import type { ChatSourceCitation } from '../lib/ragEngine.ts';
+
+export interface ToolCallRecord {
+  id: string;
+  name: 'calculate' | 'get_current_datetime' | 'save_note' | 'read_notes' | 'delete_note' | string;
+  args: Record<string, unknown>;
+  result: Record<string, unknown>;
+  ok: boolean;
+}
+
+export interface AgentExecutionTraceItem {
+  nodeId: string;
+  selectedAgentId: string;
+  executingAgentId: string;
+  agentName: string;
+  role: 'primary' | 'collaborator' | 'fallback';
+  status: 'completed' | 'deduplicated' | 'reassigned' | 'failed' | 'timed_out' | 'skipped';
+  durationMs: number;
+  fallbackUsed: boolean;
+  handoffFrom?: string[];
+  detail?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+  editedAt?: string;
+  toolCalls?: ToolCallRecord[];
+  isError?: boolean;
+  errorId?: string;
+  retryable?: boolean;
+  statusMessage?: string;
+  roleLabel?: string;
+  domainLabel?: string;
+  modelId?: string;
+  thinkingLabel?: string;
+  searchGrounded?: boolean;
+  groundingSources?: GroundingSource[];
+  specialistId?: string;
+  specialistName?: string;
+  collaboratingAgents?: string[];
+  executionLevel?: 1 | 2 | 3;
+  executionTrace?: AgentExecutionTraceItem[];
+  orchestratorFallbackUsed?: boolean;
+  partialExecution?: boolean;
+  sourceCitations?: ChatSourceCitation[];
+  promptVersion?: string;
+  evaluationId?: string;
+  feedbackRating?: 'positive' | 'negative';
+  latencyMs?: number;
+  autonomousTaskId?: string;
+}
+

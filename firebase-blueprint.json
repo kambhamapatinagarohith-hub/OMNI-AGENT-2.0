@@ -1,0 +1,525 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authoritative persisted user profile mapped 1:1 to a verified Firebase Authentication UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Immutable OmniAgent application user identifier mapped 1:1 to uid.",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^usr_[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Normalized lowercase verified email address.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full display name.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "description": "Workspace RBAC role. Self-registration is strictly limited to operator; Super Admin is isolated in /super_admins.",
+          "enum": ["operator", "editor", "analyst", "architect", "admin", "viewer"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Account lifecycle status.",
+          "enum": ["active", "pending_verification", "suspended"]
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the user email has been verified by the authentication provider."
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Primary authentication provider that created this identity.",
+          "enum": ["google", "password"]
+        },
+        "address": {
+          "type": "string",
+          "description": "Optional user profile address (PII, restricted to owner and admin).",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "sessionDurationPreset": {
+          "type": "string",
+          "description": "Preferred adaptive login session lifetime preset.",
+          "enum": ["30m", "1h", "4h", "8h", "24h", "7d", "manual"]
+        },
+        "loginCount": {
+          "type": "integer",
+          "description": "Total verified sign-in count."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent verified login."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "userId",
+        "email",
+        "displayName",
+        "role",
+        "status",
+        "emailVerified",
+        "authProvider",
+        "loginCount",
+        "lastLoginAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership document keyed by Firebase Auth UID for zero-claim RBAC checks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "Email or system identifier of the granting super admin.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserConversation": {
+      "title": "UserConversation",
+      "description": "Durable user-scoped conversation snapshot stored under the verified parent user profile.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Conversation identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the conversation.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the conversation is pinned in the sidebar."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of messages across the conversation and its message chunks."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Total number of message_chunks subcollection documents."
+        },
+        "rollingSummary": {
+          "type": "string",
+          "description": "Compact rolling memory summary of earlier conversation turns.",
+          "minLength": 0,
+          "maxLength": 2500
+        },
+        "preview": {
+          "type": "string",
+          "description": "Short truncated preview of the latest message.",
+          "minLength": 0,
+          "maxLength": 280
+        },
+        "messages": {
+          "type": "array",
+          "description": "Bounded recent tail list (max 200) of structured native message maps."
+        },
+        "checksumSha256": {
+          "type": "string",
+          "description": "Hex-encoded SHA-256 checksum of normalized conversation content.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "pinned",
+        "messageCount",
+        "preview",
+        "messages",
+        "checksumSha256",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConversationMessageChunk": {
+      "title": "ConversationMessageChunk",
+      "description": "Ordered bounded slice (max 60 messages) of an unlimited user-owned conversation stored under /users/{uid}/conversations/{conversationId}/message_chunks.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Chunk document identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Parent conversation ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based chunk order index (0..2000)."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Number of messages in this chunk (1..60)."
+        },
+        "messages": {
+          "type": "array",
+          "description": "Bounded chunk list (1..60) of structured native message maps."
+        },
+        "checksumSha256": {
+          "type": "string",
+          "description": "Hex-encoded SHA-256 checksum of chunk messages.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when chunk was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chunk was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "conversationId",
+        "ownerId",
+        "chunkIndex",
+        "messageCount",
+        "messages",
+        "checksumSha256",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RegistrationEvent": {
+      "title": "RegistrationEvent",
+      "description": "Sanitized registration and persistence telemetry event for administrator monitoring. Never contains passwords or tokens.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique event identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user that triggered the event.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "description": "Classification of the registration or persistence outcome.",
+          "enum": [
+            "registered",
+            "reconciled",
+            "login_synced",
+            "profile_write_failed",
+            "sync_mismatch",
+            "duplicate_blocked",
+            "super_admin_blocked"
+          ]
+        },
+        "emailMasked": {
+          "type": "string",
+          "description": "Privacy-masked email representation for admin triage.",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "authProvider": {
+          "type": "string",
+          "description": "Authentication provider associated with the event.",
+          "enum": ["google", "password"]
+        },
+        "detail": {
+          "type": "string",
+          "description": "Sanitized non-secret operational summary.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp of the telemetry event."
+        }
+      },
+      "required": [
+        "id",
+        "actorUid",
+        "eventType",
+        "emailMasked",
+        "authProvider",
+        "detail",
+        "createdAt"
+      ]
+    },
+    "SuperAdminIdentity": {
+      "title": "SuperAdminIdentity",
+      "description": "Permanent, isolated Super Admin identity record stored strictly separate from normal registered /users.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "adminId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64,
+          "pattern": "^adm_[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "identityClass": {
+          "type": "string",
+          "enum": ["super_admin"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active"]
+        },
+        "emailVerified": {
+          "type": "boolean"
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "password"]
+        },
+        "loginCount": {
+          "type": "integer"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "adminId",
+        "email",
+        "displayName",
+        "role",
+        "identityClass",
+        "status",
+        "emailVerified",
+        "authProvider",
+        "loginCount",
+        "lastLoginAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoleDelegation": {
+      "title": "RoleDelegation",
+      "description": "Controlled, least-privilege role delegation assigned by Super Admin to a verified registered user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "editor", "operator", "analyst", "architect"]
+        },
+        "permissions": {
+          "type": "array"
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked", "expired"]
+        },
+        "approvedByEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "assignedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userUid",
+        "userId",
+        "role",
+        "permissions",
+        "scope",
+        "status",
+        "approvedByEmail",
+        "assignedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authoritative normal registered user profiles (Super Admin email strictly excluded)."
+    },
+    "/super_admins/{uid}": {
+      "schema": { "$ref": "#/entities/SuperAdminIdentity" },
+      "description": "Permanent, isolated Super Admin identity records strictly separated from /users."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin role records keyed by Firebase Auth UID."
+    },
+    "/role_delegations/{delegationId}": {
+      "schema": { "$ref": "#/entities/RoleDelegation" },
+      "description": "Immutable-history role delegations granted by Super Admin to verified users."
+    },
+    "/users/{uid}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/UserConversation" },
+      "description": "User-owned conversation snapshots guarded by Master Gate existence check on parent /users/{uid}."
+    },
+    "/users/{uid}/conversations/{conversationId}/message_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ConversationMessageChunk" },
+      "description": "Chunked unlimited conversation message history guarded by Master Gate checks on parent /users/{uid} and /conversations/{conversationId}."
+    },
+    "/registration_events/{eventId}": {
+      "schema": { "$ref": "#/entities/RegistrationEvent" },
+      "description": "Append-only sanitized registration and database persistence monitoring events readable only by administrators."
+    }
+  }
+}

@@ -1,0 +1,730 @@
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  FilePlus2,
+  FileText,
+  FolderKanban,
+  FolderPlus,
+  HardDrive,
+  Info,
+  MessageSquare,
+  MessageSquarePlus,
+  Pin,
+  PinOff,
+  Plus,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { OFFICIAL_BRANDING } from '../lib/branding';
+import {
+  ACCEPTED_DEVICE_DOCUMENT_INPUT,
+  type AttachedDocument,
+} from '../lib/documents';
+import { readDeviceFiles } from '../lib/documentClient';
+import {
+  partitionSessions,
+  type ChatSession,
+  type ProjectItem,
+} from '../lib/sessions';
+import { OmniAgentLogo } from './OmniAgentLogo';
+
+interface SidebarProps {
+  sessions: ChatSession[];
+  activeSessionId: string;
+  projects: ProjectItem[];
+  stagedProjectDocs: AttachedDocument[];
+  isBusy: boolean;
+  isOpenMobile: boolean;
+  useDrawerSidebar?: boolean;
+  onCloseMobile: () => void;
+  onNewChat: (projectId?: string | null) => void;
+  onSelectSession: (sessionId: string) => void;
+  onTogglePinSession: (sessionId: string) => void;
+  onAssignSessionProject: (sessionId: string, projectId: string | null) => void;
+  onDeleteSession: (sessionId: string) => void;
+  onAddStagedProjectDocs: (docs: AttachedDocument[]) => void;
+  onRemoveStagedProjectDoc: (docId: string) => void;
+  onClearStagedProjectDocs: () => void;
+  onOpenProjectDocPicker: (mode: 'staged' | string, tab: 'device' | 'cloud') => void;
+  onCreateProject: (name: string, documents?: AttachedDocument[]) => void;
+  onDeleteProject: (projectId: string) => void;
+  onOpenAbout?: () => void;
+  onOpenSettings?: () => void;
+}
+
+function formatShortDate(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+  }).format(parsed);
+}
+
+export function Sidebar({
+  sessions,
+  activeSessionId,
+  projects,
+  stagedProjectDocs,
+  isBusy,
+  isOpenMobile,
+  useDrawerSidebar,
+  onCloseMobile,
+  onNewChat,
+  onSelectSession,
+  onTogglePinSession,
+  onAssignSessionProject,
+  onDeleteSession,
+  onAddStagedProjectDocs,
+  onRemoveStagedProjectDoc,
+  onClearStagedProjectDocs,
+  onOpenProjectDocPicker,
+  onCreateProject,
+  onDeleteProject,
+  onOpenAbout,
+  onOpenSettings,
+}: SidebarProps) {
+  const [isAddingProject, setIsAddingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
+  const [isReadingFiles, setIsReadingFiles] = useState(false);
+  const deviceInputRef = useRef<HTMLInputElement | null>(null);
+
+  const { pinnedChats, recentChats } = partitionSessions(sessions);
+
+  const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
+
+  const handleProjectSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const fallbackFromDoc =
+      stagedProjectDocs[0]?.name.replace(/\.[^.]+$/, '') ?? '';
+    const trimmed = newProjectName.trim() || fallbackFromDoc;
+    if (!trimmed) return;
+    onCreateProject(trimmed, stagedProjectDocs);
+    setNewProjectName('');
+    onClearStagedProjectDocs();
+    setIsAddingProject(false);
+  };
+
+  const handleSidebarDeviceFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setIsReadingFiles(true);
+    try {
+      const docs = await readDeviceFiles(files);
+      onAddStagedProjectDocs(docs);
+    } finally {
+      setIsReadingFiles(false);
+      e.target.value = '';
+    }
+  };
+
+  const toggleProjectExpanded = (projectId: string) => {
+    setExpandedProjectIds((prev) => ({
+      ...prev,
+      [projectId]: !prev[projectId],
+    }));
+  };
+
+  const renderChatRow = (session: ChatSession) => {
+    const isActive = session.id === activeSessionId;
+    const assignedProjectName = session.projectId
+      ? projectNameById.get(session.projectId) ?? null
+      : null;
+
+    return (
+      <li
+        key={session.id}
+        className={`group rounded-xl border p-2 transition-all duration-150 ${
+          isActive
+            ? 'border-[#c3d0f8] bg-gradient-to-r from-[#eef2ff] to-[#eff6ff] shadow-[0_2px_10px_-6px_rgba(79,70,229,0.3)] dark:border-indigo-400/50 dark:from-[#15224c] dark:to-[#122552]'
+            : 'border-[#dce3f2] bg-white/85 hover:border-[#bfcbe8] hover:bg-white dark:border-[#1d2d57] dark:bg-[#0c1631]/85 dark:hover:border-[#2e4682] dark:hover:bg-[#101e42]'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-1.5">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => {
+              onSelectSession(session.id);
+              onCloseMobile();
+            }}
+            className="min-w-0 flex-1 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <div className="flex items-center gap-1.5">
+              {session.executionState === 'interrupted' || session.executionState === 'failed' ? (
+                <AlertTriangle
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    session.executionState === 'failed'
+                      ? 'text-[#be123c] dark:text-rose-400'
+                      : 'text-[#b45309] dark:text-amber-400'
+                  }`}
+                  aria-hidden="true"
+                />
+              ) : session.conversationType === 'autonomous' ? (
+                <Bot
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    isActive ? 'text-[#3730a3] dark:text-indigo-300' : 'text-[#4f46e5]/80 dark:text-indigo-400/80'
+                  }`}
+                  aria-hidden="true"
+                />
+              ) : (
+                <MessageSquare
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    isActive ? 'text-[#2563eb] dark:text-sky-300' : 'text-[#7c89a3] dark:text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                title={
+                  session.executionState === 'interrupted'
+                    ? `${session.title} — Interrupted on restart (recovered)`
+                    : session.conversationType === 'autonomous'
+                      ? `${session.title} — Autonomous workflow chat`
+                      : session.title
+                }
+                className={`truncate text-xs font-medium ${
+                  isActive
+                    ? 'text-[#141b3a] dark:text-white'
+                    : 'text-[#2b364f] group-hover:text-[#141b3a] dark:text-slate-200 dark:group-hover:text-white'
+                }`}
+              >
+                {session.title}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center gap-1.5 pl-5 text-[11px] text-[#64738e] font-mono tabular-nums dark:text-slate-400">
+              <span>{formatShortDate(session.updatedAt)}</span>
+              {session.conversationType === 'autonomous' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-sans text-[10px] font-medium text-[#3730a3] dark:text-indigo-300">
+                    Auto
+                  </span>
+                </>
+              )}
+              {session.executionState === 'interrupted' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-sans text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                    Recovered
+                  </span>
+                </>
+              )}
+              {session.executionState === 'failed' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-sans text-[10px] font-medium text-rose-700 dark:text-rose-300">
+                    Failed
+                  </span>
+                </>
+              )}
+              {assignedProjectName && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate font-sans text-slate-500 dark:text-slate-300">
+                    {assignedProjectName}
+                  </span>
+                </>
+              )}
+            </div>
+          </button>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onTogglePinSession(session.id)}
+              aria-label={
+                session.pinned
+                  ? `Unpin chat '${session.title}'`
+                  : `Pin chat '${session.title}'`
+              }
+              title={session.pinned ? 'Unpin chat' : 'Pin chat'}
+              className={`rounded p-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                session.pinned
+                  ? 'text-blue-700 hover:bg-blue-100 dark:text-sky-300 dark:hover:bg-[#143163]'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-[#132952] dark:hover:text-slate-100'
+              }`}
+            >
+              {session.pinned ? (
+                <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onDeleteSession(session.id)}
+              aria-label={`Delete chat '${session.title}'`}
+              title="Delete chat"
+              className="rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-700 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {projects.length > 0 && (
+          <div className="mt-1.5 flex items-center justify-end border-t border-slate-100 pt-1 dark:border-[#1e3a6d]/60">
+            <select
+              aria-label={`Assign project for '${session.title}'`}
+              value={session.projectId ?? ''}
+              onChange={(e) =>
+                onAssignSessionProject(
+                  session.id,
+                  e.target.value ? e.target.value : null
+                )
+              }
+              className="max-w-full rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-600 focus:border-blue-600 focus:outline-none dark:border-[#24437a] dark:bg-[#071126] dark:text-slate-200 dark:focus:border-sky-400"
+            >
+              <option value="">No project</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const sidebarContent = (
+    <div className="omni-surface-sidebar flex h-full flex-col text-[#141b3a] dark:text-slate-100">
+      {/* Sidebar Header */}
+      <div className="flex items-center justify-between border-b border-[#d9e1f2] px-3.5 py-3 dark:border-[#1d2d57]">
+        <button
+          type="button"
+          onClick={() => {
+            if (!isBusy) {
+              onNewChat(null);
+            }
+            onCloseMobile();
+          }}
+          title="Return to OMNI AGENT home"
+          className="group flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-all duration-150 ease-out hover:bg-[#e5ecfb] hover:text-[#2563eb] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:hover:bg-[#14224a] dark:hover:text-indigo-200"
+        >
+          <OmniAgentLogo className="h-7 w-7 shrink-0 transition-transform duration-150 ease-out group-hover:scale-105" />
+          <span className="font-display text-[15px] font-extrabold uppercase tracking-[0.14em] text-[#141b3a] transition-colors duration-150 group-hover:text-[#1e295b] whitespace-nowrap shrink-0 dark:text-white dark:group-hover:text-indigo-200">
+            OMNI AGENT
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="Close sidebar"
+          className={`rounded-lg p-1.5 text-[#52607a] transition-colors hover:bg-[#dfe7f7] hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#15244d] dark:hover:text-white ${
+            useDrawerSidebar === undefined ? 'lg:hidden' : useDrawerSidebar ? '' : 'hidden'
+          }`}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Primary Action: New Chats */}
+      <div className="border-b border-[#d9e1f2]/90 px-3 py-3 dark:border-[#1d2d57]/85">
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => {
+            onNewChat(null);
+            onCloseMobile();
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#cfd8ec] bg-white px-3 py-2.5 text-xs font-bold tracking-[0.02em] text-[#141b3a] shadow-[0_2px_8px_-5px_rgba(20,27,58,0.18)] transition-all duration-150 ease-out hover:border-[#6366f1]/60 hover:bg-gradient-to-r hover:from-[#eef2ff] hover:to-[#eff6ff] hover:text-[#1e295b] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/60 dark:hover:from-[#16244f] dark:hover:to-[#132656] dark:hover:text-white"
+        >
+          <MessageSquarePlus className="h-4 w-4 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+          <span>New Chats</span>
+        </button>
+      </div>
+
+      {/* Scrollable Sections */}
+      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        {/* Pinned */}
+        <section aria-labelledby="sidebar-pinned-heading">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <div className="flex items-center gap-1.5">
+              <h2
+                id="sidebar-pinned-heading"
+                className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Pinned
+              </h2>
+              {pinnedChats.length > 0 && (
+                <span className="text-xs text-slate-400 font-mono tabular-nums">
+                  · {pinnedChats.length}
+                </span>
+              )}
+            </div>
+          </div>
+          {pinnedChats.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-slate-200 bg-white/60 px-3 py-2.5 text-[11px] text-slate-500 dark:border-[#1e3a6d] dark:bg-[#091834]/60 dark:text-slate-400">
+              Pin important chats to keep them handy.
+            </p>
+          ) : (
+            <ul className="space-y-1.5" aria-label="Pinned chats list">
+              {pinnedChats.map(renderChatRow)}
+            </ul>
+          )}
+        </section>
+
+        {/* Projects */}
+        <section aria-labelledby="sidebar-projects-heading">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <div className="flex items-center gap-1.5">
+              <h2
+                id="sidebar-projects-heading"
+                className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Projects
+              </h2>
+              {projects.length > 0 && (
+                <span className="text-xs text-slate-400 font-mono tabular-nums">
+                  · {projects.length}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsAddingProject((prev) => !prev)}
+              aria-label="Create new project"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 whitespace-nowrap shrink-0 dark:text-sky-300 dark:hover:bg-[#10264c]"
+            >
+              <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New</span>
+            </button>
+          </div>
+
+          {isAddingProject && (
+            <form onSubmit={handleProjectSubmit} className="mb-2.5 space-y-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-[#1e3a6d] dark:bg-[#091834]">
+              <input
+                type="text"
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                aria-label="Project name"
+                placeholder="Project name..."
+                autoFocus
+                className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-[#24437a] dark:bg-[#071126] dark:text-slate-100 dark:focus:border-sky-400"
+              />
+
+              {/* Inline Document Picker: Browse Device or Cloud Saved Formats */}
+              <section aria-label="Attach documents to new project" className="space-y-1.5 rounded-md border border-slate-100 bg-slate-50/80 p-2 dark:border-[#1e3a6d]/70 dark:bg-[#071126]/80">
+                <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  Add documents (all formats)
+                </span>
+                <input
+                  ref={deviceInputRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPTED_DEVICE_DOCUMENT_INPUT}
+                  onChange={(e) => void handleSidebarDeviceFiles(e)}
+                  className="hidden"
+                />
+                <span className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isReadingFiles}
+                    onClick={() => deviceInputRef.current?.click()}
+                    aria-label="Browse documents from device"
+                    className="inline-flex items-center justify-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-[#4886d2] hover:bg-[#eef5fe] hover:text-[#1d4ed8] disabled:opacity-50 whitespace-nowrap dark:border-[#24437a] dark:bg-[#091834] dark:text-slate-200 dark:hover:border-sky-400 dark:hover:bg-[#10264c] dark:hover:text-sky-200"
+                  >
+                    <HardDrive className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{isReadingFiles ? 'Reading...' : 'From device'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenProjectDocPicker('staged', 'cloud')}
+                    aria-label="Add from cloud saved formats"
+                    className="inline-flex items-center justify-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-[#4886d2] hover:bg-[#eef5fe] hover:text-[#1d4ed8] whitespace-nowrap dark:border-[#24437a] dark:bg-[#091834] dark:text-slate-200 dark:hover:border-sky-400 dark:hover:bg-[#10264c] dark:hover:text-sky-200"
+                  >
+                    <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Cloud docs</span>
+                  </button>
+                </span>
+
+                {stagedProjectDocs.length > 0 && (
+                  <ul className="max-h-28 space-y-1 overflow-y-auto pt-1" aria-label="Staged project documents">
+                    {stagedProjectDocs.map((doc) => (
+                      <li
+                        key={doc.id}
+                        className="flex items-center justify-between gap-1.5 rounded-md border border-[#dce3f2] bg-white px-2 py-1 text-[11px] dark:border-[#24396b] dark:bg-[#0d1836]"
+                      >
+                        <span className="flex min-w-0 items-center gap-1 text-[#2b364f] dark:text-slate-200">
+                          {doc.source === 'cloud' ? (
+                            <Cloud className="h-3 w-3 shrink-0 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                          ) : (
+                            <FileText className="h-3 w-3 shrink-0 text-[#52607a] dark:text-slate-400" aria-hidden="true" />
+                          )}
+                          <span className="truncate">{doc.name}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveStagedProjectDoc(doc.id)}
+                          aria-label={`Remove ${doc.name}`}
+                          className="shrink-0 text-[#64738e] transition-colors hover:text-[#be123c] dark:text-slate-400 dark:hover:text-rose-300"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAddingProject(false);
+                    setNewProjectName('');
+                    onClearStagedProjectDocs();
+                  }}
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#15244d]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newProjectName.trim() && stagedProjectDocs.length === 0}
+                  className="omni-btn-primary inline-flex items-center gap-1 rounded-lg px-3.5 py-1.5 text-xs font-semibold tracking-tight active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-none disabled:bg-[#e4e9f5] disabled:text-[#8b98b2] disabled:shadow-none dark:disabled:bg-[#142246] dark:disabled:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Create</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {projects.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#cfd8ec] bg-white/60 px-3 py-2.5 text-[11px] text-[#52607a] dark:border-[#1d2d57] dark:bg-[#0c1631]/60 dark:text-slate-400">
+              Group related chats into projects.
+            </p>
+          ) : (
+            <ul className="space-y-1.5" aria-label="Projects list">
+              {projects.map((project) => {
+                const projectSessions = sessions.filter(
+                  (s) => s.projectId === project.id && (s.messages.length > 0 || s.pinned)
+                );
+                const docCount = project.documents?.length ?? 0;
+                const isExpanded = Boolean(expandedProjectIds[project.id]);
+
+                return (
+                  <li
+                    key={project.id}
+                    className="rounded-xl border border-[#dce3f2] bg-white/90 dark:border-[#1d2d57] dark:bg-[#0c1631]"
+                  >
+                    <div className="flex items-center justify-between gap-1 px-2 py-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleProjectExpanded(project.id)}
+                        aria-expanded={isExpanded}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#64738e] dark:text-slate-400" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#64738e] dark:text-slate-400" aria-hidden="true" />
+                        )}
+                        <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                        <span className="truncate text-xs font-medium text-[#141b3a] dark:text-slate-100">
+                          {project.name}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap text-[11px] text-[#64738e] font-mono tabular-nums dark:text-slate-400">
+                          ({projectSessions.length}{docCount > 0 ? ` · ${docCount}d` : ''})
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onOpenProjectDocPicker(project.id, 'device')}
+                          aria-label={`Add documents to project '${project.name}'`}
+                          title="Add documents (Device or Cloud)"
+                          className="rounded p-1 text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#3730a3] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                        >
+                          <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            onNewChat(project.id);
+                            onCloseMobile();
+                          }}
+                          aria-label={`New chat in project '${project.name}'`}
+                          title="New chat in project"
+                          className="rounded p-1 text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#3730a3] disabled:opacity-50 dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteProject(project.id)}
+                          aria-label={`Delete project '${project.name}'`}
+                          title="Delete project"
+                          className="rounded p-1 text-[#64738e] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="border-t border-[#e5ebf7] px-2 py-1.5 dark:border-[#1d2d57]">
+                        {projectSessions.length === 0 ? (
+                          <p className="px-1 py-1 text-[11px] text-[#64738e] dark:text-slate-400">
+                            No chats in this project yet.
+                          </p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {projectSessions.map((s) => (
+                              <li key={s.id}>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    onSelectSession(s.id);
+                                    onCloseMobile();
+                                  }}
+                                  className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                                    s.id === activeSessionId
+                                      ? 'bg-[#eef2ff] font-medium text-[#141b3a] dark:bg-[#16254f] dark:text-white'
+                                      : 'text-[#2b364f] hover:bg-[#f2f5fc] dark:text-slate-300 dark:hover:bg-[#132044] dark:hover:text-white'
+                                  }`}
+                                >
+                                  <MessageSquare className="h-3 w-3 shrink-0 text-[#64738e] dark:text-slate-400" aria-hidden="true" />
+                                  <span className="truncate">{s.title}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Recent chats */}
+        <section aria-labelledby="sidebar-recent-chats-heading">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <div className="flex items-center gap-1.5">
+              <h2
+                id="sidebar-recent-chats-heading"
+                className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Recent chats
+              </h2>
+              {recentChats.length > 0 && (
+                <span className="text-xs text-slate-400 font-mono tabular-nums">
+                  · {recentChats.length}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {recentChats.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-slate-200 bg-white/60 px-3 py-2.5 text-[11px] text-slate-500 dark:border-[#1e3a6d] dark:bg-[#091834]/60 dark:text-slate-400">
+              Your recent conversations will appear here.
+            </p>
+          ) : (
+            <ul className="space-y-1.5" aria-label="Recent chats list">
+              {recentChats.map(renderChatRow)}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Official Developer Attribution & Quick Settings Footer */}
+      <div className="shrink-0 space-y-1.5 border-t border-[#d9e1f2] bg-white/75 px-3.5 py-2.5 backdrop-blur-xs dark:border-[#1d2d57] dark:bg-[#09122a]">
+        {(onOpenSettings || onOpenAbout) && (
+          <div className="flex items-center gap-2">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSettings();
+                  onCloseMobile();
+                }}
+                aria-label="Open appearance settings"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-[#f4f6fc] px-2.5 py-1.5 text-[11px] font-semibold text-[#2b364f] transition-colors hover:border-[#6366f1]/55 hover:bg-white hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:border-[#213362] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-indigo-200"
+              >
+                <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Settings</span>
+              </button>
+            )}
+            {onOpenAbout && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenAbout();
+                  onCloseMobile();
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-[#f4f6fc] px-2.5 py-1.5 text-[11px] font-semibold text-[#2b364f] transition-colors hover:border-[#6366f1]/55 hover:bg-white hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:border-[#213362] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-indigo-200"
+              >
+                <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>About</span>
+              </button>
+            )}
+          </div>
+        )}
+        <p
+          className="text-center text-[10.5px] font-medium leading-tight text-[#52607a] dark:text-slate-400"
+          title={OFFICIAL_BRANDING.footerAttribution}
+        >
+          {OFFICIAL_BRANDING.footerAttribution}
+        </p>
+      </div>
+    </div>
+  );
+
+  const drawerMode = useDrawerSidebar ?? false;
+
+  return (
+    <>
+      {/* Desktop persistent sidebar */}
+      <aside
+        aria-label="Workspace sidebar"
+        className={`h-full w-[280px] shrink-0 border-r border-[#d9e1f2] dark:border-[#1d2d57] ${
+          useDrawerSidebar === undefined
+            ? 'hidden lg:block'
+            : drawerMode
+              ? 'hidden'
+              : 'block'
+        }`}
+      >
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile / rotated slide-over sidebar */}
+      {isOpenMobile && (
+        <div
+          className={`fixed inset-0 z-40 flex ${
+            useDrawerSidebar === undefined ? 'lg:hidden' : drawerMode ? '' : 'hidden'
+          }`}
+        >
+          <div
+            className="fixed inset-0 bg-[#0b1229]/45 backdrop-blur-[2px] dark:bg-black/65"
+            aria-hidden="true"
+            onClick={onCloseMobile}
+          />
+          <aside
+            aria-label="Workspace sidebar"
+            className="safe-sidebar-drawer relative z-10 h-full w-[285px] max-w-[85%] border-r border-[#d9e1f2] shadow-xl dark:border-[#1d2d57]"
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

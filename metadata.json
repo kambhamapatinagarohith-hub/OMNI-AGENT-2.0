@@ -1,0 +1,10 @@
+{
+  "name": "OmniAgent",
+  "description": "General-purpose AI assistant for writing, coding, research, planning, and analysis using an Understand -> Plan -> Execute -> Verify workflow with built-in calculator, date/time, and persistent notes tools.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

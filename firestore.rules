@@ -1,0 +1,679 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL HARDENED HELPERS ====================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'kambhamapatinagarohith@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && (
+          isBootstrappedOwner()
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isParentUserActive(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.status == 'active';
+    }
+
+    function isParentConversationOwned(uid, conversationId) {
+      return exists(/databases/$(database)/documents/users/$(uid)/conversations/$(conversationId))
+        && get(/databases/$(database)/documents/users/$(uid)/conversations/$(conversationId)).data.ownerId == uid;
+    }
+
+    function isValidRole(role) {
+      return role in ['operator', 'editor', 'analyst', 'architect', 'admin', 'viewer'];
+    }
+
+    function isValidDelegatableRole(role) {
+      return role in ['viewer', 'editor', 'operator', 'analyst', 'architect'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['active', 'pending_verification', 'suspended'];
+    }
+
+    function isValidProvider(provider) {
+      return provider in ['google', 'password'];
+    }
+
+    function isValidSessionPreset(preset) {
+      return preset in ['30m', '1h', '4h', '8h', '24h', '7d', 'manual'];
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+
+    function isValidUserProfile(data, pathUid) {
+      return data.keys().hasAll([
+          'uid',
+          'userId',
+          'email',
+          'displayName',
+          'role',
+          'status',
+          'emailVerified',
+          'authProvider',
+          'loginCount',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'userId',
+          'email',
+          'displayName',
+          'role',
+          'status',
+          'emailVerified',
+          'authProvider',
+          'address',
+          'sessionDurationPreset',
+          'loginCount',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == pathUid
+        && isValidId(data.uid)
+        && data.userId is string
+        && data.userId.size() >= 5
+        && data.userId.size() <= 64
+        && data.userId.matches('^usr_[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 80
+        && data.role is string
+        && isValidRole(data.role)
+        && data.status is string
+        && isValidStatus(data.status)
+        && data.emailVerified is bool
+        && data.authProvider is string
+        && isValidProvider(data.authProvider)
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('sessionDurationPreset' in data) || (data.sessionDurationPreset is string && isValidSessionPreset(data.sessionDurationPreset)))
+        && data.loginCount is int
+        && data.loginCount >= 1
+        && data.loginCount <= 10000000
+        && data.lastLoginAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, pathUid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.uid is string
+        && data.uid == pathUid
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && data.grantedBy is string
+        && data.grantedBy.size() >= 2
+        && data.grantedBy.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserConversation(data, pathUid, pathConvId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'pinned',
+          'messageCount',
+          'preview',
+          'messages',
+          'checksumSha256',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'pinned',
+          'messageCount',
+          'chunkCount',
+          'rollingSummary',
+          'preview',
+          'messages',
+          'checksumSha256',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathConvId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == pathUid
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.pinned is bool
+        && data.messageCount is int
+        && data.messageCount >= 0
+        && data.messageCount <= 50000
+        && (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 2000))
+        && (!('rollingSummary' in data) || (data.rollingSummary is string && data.rollingSummary.size() <= 2500))
+        && data.preview is string
+        && data.preview.size() <= 280
+        && data.messages is list
+        && data.messages.size() <= 200
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && data.checksumSha256 is string
+        && data.checksumSha256.size() == 64
+        && data.checksumSha256.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversationMessageChunk(data, pathUid, pathConvId, pathChunkId) {
+      return data.keys().hasAll([
+          'id',
+          'conversationId',
+          'ownerId',
+          'chunkIndex',
+          'messageCount',
+          'messages',
+          'checksumSha256',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'conversationId',
+          'ownerId',
+          'chunkIndex',
+          'messageCount',
+          'messages',
+          'checksumSha256',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathChunkId
+        && isValidId(data.id)
+        && data.conversationId is string
+        && data.conversationId == pathConvId
+        && isValidId(data.conversationId)
+        && data.ownerId is string
+        && data.ownerId == pathUid
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.chunkIndex is int
+        && data.chunkIndex >= 0
+        && data.chunkIndex <= 2000
+        && data.messageCount is int
+        && data.messageCount >= 1
+        && data.messageCount <= 60
+        && data.messages is list
+        && data.messages.size() >= 1
+        && data.messages.size() <= 60
+        && data.messageCount == data.messages.size()
+        && data.messages[0] is map
+        && data.checksumSha256 is string
+        && data.checksumSha256.size() == 64
+        && data.checksumSha256.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistrationEvent(data, pathEventId) {
+      return data.keys().hasAll([
+          'id',
+          'actorUid',
+          'eventType',
+          'emailMasked',
+          'authProvider',
+          'detail',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'actorUid',
+          'eventType',
+          'emailMasked',
+          'authProvider',
+          'detail',
+          'createdAt'
+        ])
+        && data.id is string
+        && data.id == pathEventId
+        && isValidId(data.id)
+        && data.actorUid is string
+        && data.actorUid == request.auth.uid
+        && isValidId(data.actorUid)
+        && data.eventType is string
+        && data.eventType in [
+          'registered',
+          'reconciled',
+          'login_synced',
+          'profile_write_failed',
+          'sync_mismatch',
+          'duplicate_blocked',
+          'super_admin_blocked'
+        ]
+        && data.emailMasked is string
+        && data.emailMasked.size() >= 3
+        && data.emailMasked.size() <= 120
+        && data.authProvider is string
+        && isValidProvider(data.authProvider)
+        && data.detail is string
+        && data.detail.size() >= 1
+        && data.detail.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSuperAdminIdentity(data, pathUid) {
+      return data.keys().hasAll([
+          'uid',
+          'adminId',
+          'email',
+          'displayName',
+          'role',
+          'identityClass',
+          'status',
+          'emailVerified',
+          'authProvider',
+          'loginCount',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'adminId',
+          'email',
+          'displayName',
+          'role',
+          'identityClass',
+          'status',
+          'emailVerified',
+          'authProvider',
+          'loginCount',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == pathUid
+        && isValidId(data.uid)
+        && data.adminId is string
+        && data.adminId.size() >= 5
+        && data.adminId.size() <= 64
+        && data.adminId.matches('^adm_[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email == 'kambhamapatinagarohith@gmail.com'
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 80
+        && data.role == 'admin'
+        && data.identityClass == 'super_admin'
+        && data.status == 'active'
+        && data.emailVerified == true
+        && data.authProvider is string
+        && isValidProvider(data.authProvider)
+        && data.loginCount is int
+        && data.loginCount >= 1
+        && data.loginCount <= 10000000
+        && data.lastLoginAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoleDelegation(data, pathId) {
+      return data.keys().hasAll([
+          'id',
+          'userUid',
+          'userId',
+          'role',
+          'permissions',
+          'scope',
+          'status',
+          'approvedByEmail',
+          'assignedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userUid',
+          'userId',
+          'role',
+          'permissions',
+          'scope',
+          'status',
+          'approvedByEmail',
+          'assignedAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathId
+        && isValidId(data.id)
+        && data.userUid is string
+        && isValidId(data.userUid)
+        && data.userId is string
+        && data.userId.size() >= 5
+        && data.userId.size() <= 64
+        && data.role is string
+        && isValidDelegatableRole(data.role)
+        && data.permissions is list
+        && data.permissions.size() >= 1
+        && data.permissions.size() <= 20
+        && data.scope is string
+        && data.scope.size() >= 1
+        && data.scope.size() <= 120
+        && data.status is string
+        && data.status in ['active', 'revoked', 'expired']
+        && data.approvedByEmail is string
+        && data.approvedByEmail.size() >= 3
+        && data.approvedByEmail.size() <= 120
+        && data.assignedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Authoritative Normal Registered User Profiles (Super Admin strictly excluded)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && !isBootstrappedOwner()
+        && isValidUserProfile(incoming(), uid)
+        && incoming().email == request.auth.token.email.lower()
+        && incoming().email != 'kambhamapatinagarohith@gmail.com'
+        && incoming().emailVerified == true
+        && incoming().status == 'active'
+        && incoming().role == 'operator'
+        && incoming().loginCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastLoginAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().userId == existing().userId
+        && incoming().email == existing().email
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Owner login counter & timestamp sync (active accounts only)
+          (
+            isOwner(uid)
+            && existing().status == 'active'
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().emailVerified == existing().emailVerified
+            && incoming().loginCount == existing().loginCount + 1
+            && incoming().lastLoginAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'loginCount', 'lastLoginAt', 'updatedAt'])
+          )
+          ||
+          // Action B: Owner self-service profile preference update (RBAC/status immutable)
+          (
+            isOwner(uid)
+            && existing().status == 'active'
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().emailVerified == existing().emailVerified
+            && incoming().loginCount == existing().loginCount
+            && incoming().lastLoginAt == existing().lastLoginAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'address', 'sessionDurationPreset', 'updatedAt'])
+          )
+          ||
+          // Action C: Verified Administrator governance update (reserved owner cannot be demoted/suspended)
+          (
+            isAdmin()
+            && (
+              existing().email != 'kambhamapatinagarohith@gmail.com'
+              || (incoming().role == 'admin' && incoming().status == 'active')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'address', 'sessionDurationPreset', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin()
+        && isValidId(uid)
+        && uid != request.auth.uid
+        && existing().email != 'kambhamapatinagarohith@gmail.com';
+
+      // 2. User-Owned Conversations Subcollection (Master Gate checks active parent /users/{uid})
+      match /conversations/{conversationId} {
+        allow get: if isValidId(uid) && isValidId(conversationId) && isOwner(uid) && isParentUserActive(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid && isParentUserActive(uid);
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(conversationId)
+          && isValidUserConversation(incoming(), uid, conversationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentUserActive(uid);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(conversationId)
+          && isValidUserConversation(incoming(), uid, conversationId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'pinned',
+            'messageCount',
+            'chunkCount',
+            'rollingSummary',
+            'preview',
+            'messages',
+            'checksumSha256',
+            'updatedAt'
+          ])
+          && isParentUserActive(uid);
+
+        allow delete: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(conversationId)
+          && isParentUserActive(uid);
+
+        // 2b. Chunked Conversation Message History (Master Gate checks active user & parent conversation)
+        match /message_chunks/{chunkId} {
+          allow get: if isValidId(uid)
+            && isValidId(conversationId)
+            && isValidId(chunkId)
+            && isOwner(uid)
+            && isParentUserActive(uid)
+            && isParentConversationOwned(uid, conversationId);
+          allow list: if isOwner(uid)
+            && resource.data.ownerId == request.auth.uid
+            && isParentUserActive(uid);
+
+          allow create: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(conversationId)
+            && isValidId(chunkId)
+            && isValidConversationMessageChunk(incoming(), uid, conversationId, chunkId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isParentUserActive(uid)
+            && isParentConversationOwned(uid, conversationId);
+
+          allow update: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(conversationId)
+            && isValidId(chunkId)
+            && isValidConversationMessageChunk(incoming(), uid, conversationId, chunkId)
+            && incoming().id == existing().id
+            && incoming().conversationId == existing().conversationId
+            && incoming().ownerId == existing().ownerId
+            && incoming().chunkIndex == existing().chunkIndex
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'messageCount',
+              'messages',
+              'checksumSha256',
+              'updatedAt'
+            ])
+            && isParentUserActive(uid)
+            && isParentConversationOwned(uid, conversationId);
+
+          allow delete: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(conversationId)
+            && isValidId(chunkId)
+            && isParentUserActive(uid);
+        }
+      }
+    }
+
+    // 3. Trusted Administrator Membership Documents
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (isBootstrappedOwner() || isAdmin())
+        && (
+          request.auth.uid == uid
+          || exists(/databases/$(database)/documents/users/$(uid))
+        );
+
+      allow update: if false;
+      allow delete: if isBootstrappedOwner() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // 4. Append-Only Sanitized Registration & Persistence Telemetry Events
+    match /registration_events/{eventId} {
+      allow get: if isValidId(eventId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidRegistrationEvent(incoming(), eventId)
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+    // 5. Isolated Permanent Super Admin Identities (NEVER merged into /users)
+    match /super_admins/{uid} {
+      allow get: if isValidId(uid) && isBootstrappedOwner() && request.auth.uid == uid;
+      allow list: if isBootstrappedOwner();
+
+      allow create: if isBootstrappedOwner()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidSuperAdminIdentity(incoming(), uid)
+        && incoming().loginCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastLoginAt == request.time;
+
+      allow update: if isBootstrappedOwner()
+        && isValidId(uid)
+        && request.auth.uid == uid
+        && isValidSuperAdminIdentity(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().adminId == existing().adminId
+        && incoming().email == existing().email
+        && incoming().role == 'admin'
+        && incoming().identityClass == 'super_admin'
+        && incoming().status == 'active'
+        && incoming().authProvider == existing().authProvider
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().lastLoginAt == request.time
+        && incoming().loginCount == existing().loginCount + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'loginCount', 'lastLoginAt', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // 6. Controlled Verified User Role Delegations (Super Admin writable; non-transferable ownership)
+    match /role_delegations/{delegationId} {
+      allow get: if isValidId(delegationId)
+        && (isAdmin() || (isVerifiedUser() && existing().userUid == request.auth.uid));
+      allow list: if isAdmin()
+        || (isVerifiedUser() && resource.data.userUid == request.auth.uid);
+
+      allow create: if isBootstrappedOwner()
+        && isValidId(delegationId)
+        && isValidRoleDelegation(incoming(), delegationId)
+        && incoming().status == 'active'
+        && incoming().assignedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().userUid))
+        && get(/databases/$(database)/documents/users/$(incoming().userUid)).data.status == 'active'
+        && get(/databases/$(database)/documents/users/$(incoming().userUid)).data.emailVerified == true;
+
+      allow update: if isBootstrappedOwner()
+        && isValidId(delegationId)
+        && isValidRoleDelegation(incoming(), delegationId)
+        && incoming().id == existing().id
+        && incoming().userUid == existing().userUid
+        && incoming().userId == existing().userId
+        && incoming().assignedAt == existing().assignedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+  }
+}

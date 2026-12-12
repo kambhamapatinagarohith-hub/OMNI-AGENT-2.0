@@ -1,0 +1,1555 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import {
+  AlertCircle,
+  ArrowUpRight,
+  Check,
+  Cloud,
+  Copy,
+  ExternalLink,
+  FolderKanban,
+  HardDrive,
+  Layers,
+  Pencil,
+  RotateCcw,
+  Send,
+  Share2,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  Upload,
+  Volume2,
+  X,
+} from 'lucide-react';
+import type { AutonomousTask, GeneratedOutputArtifact } from '../lib/autonomous';
+import {
+  chunkSpeechText,
+  formatShareableExchange,
+  stripMarkdownForSpeech,
+} from '../lib/chatResponseHelpers';
+import { evaluateIntelligentFollowUps } from '../lib/conversationExperience';
+import type { AttachedDocument } from '../lib/documents';
+import { readDeviceFiles } from '../lib/documentClient';
+import {
+  computeEditorRows,
+  getTurnDeletionScope,
+  validateEditedPrompt,
+  type DeleteMessageMode,
+} from '../lib/messageActions';
+import type { QuickPrompt } from '../lib/prompts';
+import type { ProjectItem } from '../lib/sessions';
+import type { ChatMessage } from '../types/chat';
+import { AutonomousTaskCard } from './AutonomousTaskCard';
+import { renderCategoryIcon } from './DocumentLibraryModal';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { estimateReadTime } from '../lib/readTime';
+import {
+  classifyErrorHeading,
+  STATUS_TONE_STYLES,
+  type SemanticStatusTone,
+} from '../lib/statusTone';
+import { MAX_PROMPT_CHARS } from '../lib/validation';
+
+interface MessageListProps {
+  messages: ChatMessage[];
+  isLoading: boolean;
+  isCompactLandscape?: boolean;
+  quickPrompts: QuickPrompt[];
+  activeProject: ProjectItem | null;
+  attachedDocuments: AttachedDocument[];
+  autonomousTasks: AutonomousTask[];
+  savedCloudArtifactIds?: Set<string>;
+  onSelectQuickPrompt: (prompt: string) => void;
+  onRetryLastError?: () => void;
+  onOpenDocumentPicker: (tab: 'device' | 'cloud') => void;
+  onAttachDroppedDocuments: (docs: AttachedDocument[]) => void;
+  onUploadError?: (err: unknown) => void;
+  onRemoveDocument: (documentId: string) => void;
+  onPreviewDocument: (doc: AttachedDocument) => void;
+  onApproveTaskStep: (taskId: string, stepId: string, decision: 'approved' | 'rejected') => void;
+  onPauseAutonomousTask?: (taskId: string) => void;
+  onResumeAutonomousTask: (taskId: string) => void;
+  onContinueAutonomousTask?: (taskId: string, followUpObjective: string) => Promise<void> | void;
+  onSaveOutputToCloud: (artifact: GeneratedOutputArtifact) => void;
+  onDownloadOutput?: (artifact: GeneratedOutputArtifact) => void;
+  onOpenAutomationDashboard: () => void;
+  onEditMessage?: (messageId: string, newText: string) => Promise<void> | void;
+  onDeleteMessage?: (messageId: string, mode: DeleteMessageMode) => Promise<void> | void;
+  onRegenerateMessage?: (assistantMessageId: string) => Promise<void> | void;
+  onNotify?: (tone: SemanticStatusTone, message: string) => void;
+  onSubmitFeedback?: (payload: {
+    messageId: string;
+    rating: 'positive' | 'negative';
+    category?: 'accuracy' | 'relevance' | 'completeness' | 'formatting' | 'citation' | 'other';
+    comment?: string;
+    modelId?: string;
+    promptVersion?: string;
+    specialistName?: string;
+    promptSnippet?: string;
+    responseSnippet?: string;
+  }) => Promise<void> | void;
+}
+
+function summarizeForAria(text: string, maxLen = 36): string {
+  const cleaned = text.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'message';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen).trimEnd()}…` : cleaned;
+}
+
+function formatMessageTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function MessageList({
+  messages,
+  isLoading,
+  isCompactLandscape = false,
+  activeProject,
+  attachedDocuments,
+  autonomousTasks,
+  savedCloudArtifactIds,
+  onSelectQuickPrompt,
+  onRetryLastError,
+  onOpenDocumentPicker,
+  onAttachDroppedDocuments,
+  onUploadError,
+  onRemoveDocument,
+  onPreviewDocument,
+  onApproveTaskStep,
+  onPauseAutonomousTask,
+  onResumeAutonomousTask,
+  onContinueAutonomousTask,
+  onSaveOutputToCloud,
+  onDownloadOutput,
+  onOpenAutomationDashboard,
+  onEditMessage,
+  onDeleteMessage,
+  onRegenerateMessage,
+  onNotify,
+  onSubmitFeedback,
+}: MessageListProps) {
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const speechRunIdRef = useRef(0);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [sharedMsgId, setSharedMsgId] = useState<string | null>(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editOriginalText, setEditOriginalText] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [feedbackOpenId, setFeedbackOpenId] = useState<string | null>(null);
+  const [feedbackCategory, setFeedbackCategory] = useState<
+    'accuracy' | 'relevance' | 'completeness' | 'formatting' | 'citation' | 'other'
+  >('accuracy');
+  const [feedbackComment, setFeedbackComment] = useState('');
+  const [submittingFeedbackId, setSubmittingFeedbackId] = useState<string | null>(null);
+  const [transparencyOpenId, setTransparencyOpenId] = useState<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(40);
+  const conversationRootId = messages[0]?.id ?? '';
+
+  useEffect(() => {
+    setVisibleLimit(40);
+  }, [conversationRootId]);
+
+  const hiddenCount =
+    messages.length > 45 ? Math.max(0, messages.length - visibleLimit) : 0;
+  const renderedMessages =
+    hiddenCount > 0 ? messages.slice(hiddenCount) : messages;
+
+  // Close transient edit/delete UI if the referenced message disappears or a stream begins
+  useEffect(() => {
+    if (isLoading) {
+      setEditingMsgId(null);
+      setConfirmDeleteId(null);
+      setEditError(null);
+    }
+  }, [isLoading]);
+
+  useEffect(() => {
+    if (editingMsgId && !messages.some((m) => m.id === editingMsgId)) {
+      setEditingMsgId(null);
+      setEditError(null);
+    }
+    if (confirmDeleteId && !messages.some((m) => m.id === confirmDeleteId)) {
+      setConfirmDeleteId(null);
+    }
+  }, [messages, editingMsgId, confirmDeleteId]);
+
+  useEffect(() => {
+    if (!editingMsgId) return;
+    const el = editTextareaRef.current;
+    if (el) {
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }
+  }, [editingMsgId]);
+
+  const startEditingMessage = (msg: ChatMessage) => {
+    if (isLoading) return;
+    setConfirmDeleteId(null);
+    setEditingMsgId(msg.id);
+    setEditDraft(msg.text);
+    setEditOriginalText(msg.text);
+    setEditError(null);
+  };
+
+  const cancelEditingMessage = () => {
+    setEditingMsgId(null);
+    setEditDraft('');
+    setEditOriginalText('');
+    setEditError(null);
+  };
+
+  const commitEditMessage = (messageId: string) => {
+    if (isLoading || !onEditMessage) return;
+    const validation = validateEditedPrompt(editDraft, editOriginalText, MAX_PROMPT_CHARS);
+    if (!validation.valid) {
+      if (validation.unchanged) {
+        setEditError('Edit your prompt to generate an updated answer, or press Cancel.');
+        return;
+      }
+      setEditError(validation.error ?? 'Please enter a valid prompt.');
+      return;
+    }
+    setEditingMsgId(null);
+    setEditDraft('');
+    setEditOriginalText('');
+    setEditError(null);
+    void onEditMessage(messageId, validation.trimmed);
+  };
+
+  const handleEditKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>, messageId: string) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelEditingMessage();
+      return;
+    }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+      e.preventDefault();
+      commitEditMessage(messageId);
+    }
+  };
+
+  const writeToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below for restricted iframe contexts
+    }
+    try {
+      if (typeof document === 'undefined') return false;
+      const helper = document.createElement('textarea');
+      helper.value = text;
+      helper.setAttribute('readonly', 'true');
+      helper.className = 'fixed -left-[9999px] top-0 opacity-0 pointer-events-none';
+      document.body.appendChild(helper);
+      helper.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(helper);
+      return copied;
+    } catch {
+      return false;
+    }
+  };
+
+  const stopReadAloud = () => {
+    speechRunIdRef.current += 1;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speech synthesis cancel errors
+      }
+    }
+    setSpeakingMsgId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      speechRunIdRef.current += 1;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore unmount cleanup error
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (speakingMsgId && !messages.some((m) => m.id === speakingMsgId)) {
+      stopReadAloud();
+    }
+  }, [messages, speakingMsgId]);
+
+  const handleToggleReadAloud = (msgId: string, markdownText: string) => {
+    if (speakingMsgId === msgId) {
+      stopReadAloud();
+      return;
+    }
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      onNotify?.('warning', 'Read aloud is not supported in this browser.');
+      return;
+    }
+
+    const plainText = stripMarkdownForSpeech(markdownText);
+    const chunks = chunkSpeechText(plainText, 240);
+    if (chunks.length === 0) {
+      onNotify?.('warning', 'There is no readable text in this response.');
+      return;
+    }
+
+    stopReadAloud();
+    const runId = speechRunIdRef.current;
+    setSpeakingMsgId(msgId);
+
+    const speakChunk = (chunkIdx: number) => {
+      if (speechRunIdRef.current !== runId) return;
+      if (chunkIdx >= chunks.length) {
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[chunkIdx]);
+      utterance.rate = 1;
+      utterance.onend = () => {
+        if (speechRunIdRef.current !== runId) return;
+        speakChunk(chunkIdx + 1);
+      };
+      utterance.onerror = (ev) => {
+        if (speechRunIdRef.current !== runId) return;
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        if (ev.error && ev.error !== 'interrupted' && ev.error !== 'canceled') {
+          onNotify?.('warning', 'Unable to play audio in this browser context.');
+        }
+      };
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        setSpeakingMsgId((prev) => (prev === msgId ? null : prev));
+        onNotify?.('warning', 'Unable to start read aloud right now.');
+      }
+    };
+
+    speakChunk(0);
+  };
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    const ok = await writeToClipboard(text);
+    if (ok) {
+      setCopiedMsgId(msgId);
+      setTimeout(() => {
+        setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 1800);
+    } else {
+      onNotify?.('warning', 'Unable to access clipboard in this browser.');
+    }
+  };
+
+  const handleShareMessage = async (
+    msgId: string,
+    params: { prompt?: string; response: string; specialistName?: string }
+  ) => {
+    const formatted = formatShareableExchange(params);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'OMNI AGENT 2.0 Response',
+          text: formatted,
+        });
+        setSharedMsgId(msgId);
+        setTimeout(() => {
+          setSharedMsgId((prev) => (prev === msgId ? null : prev));
+        }, 2000);
+        return;
+      } catch (err) {
+        if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError') {
+          return;
+        }
+        // Fall through to clipboard copy fallback in iframe/desktop browsers
+      }
+    }
+    const ok = await writeToClipboard(formatted);
+    if (ok) {
+      setSharedMsgId(msgId);
+      setTimeout(() => {
+        setSharedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 2000);
+      onNotify?.('success', 'Response copied — ready to share.');
+    } else {
+      onNotify?.('warning', 'Unable to share or copy in this browser.');
+    }
+  };
+
+  const intelligentFollowUps = useMemo(() => {
+    if (isLoading || messages.length === 0) {
+      return { messageId: null as string | null, shouldShow: false, suggestions: [] as string[] };
+    }
+    const tail = messages[messages.length - 1];
+    if (!tail || tail.role !== 'assistant' || tail.isError || !tail.text.trim()) {
+      return { messageId: null as string | null, shouldShow: false, suggestions: [] as string[] };
+    }
+    const userMessages = messages.filter((m) => m.role === 'user' && m.text.trim());
+    const lastUser = userMessages[userMessages.length - 1];
+    const priorPrompts = userMessages.slice(0, -1).map((m) => m.text);
+    const decision = evaluateIntelligentFollowUps({
+      userPrompt: lastUser?.text ?? '',
+      assistantText: tail.text,
+      specialistName: tail.specialistName,
+      domainLabel: tail.domainLabel,
+      priorUserPrompts: priorPrompts,
+      toolNames: tail.toolCalls?.map((t) => t.name),
+      hasDocuments: attachedDocuments.length > 0,
+      isCrossPlatform: Boolean(tail.collaboratingAgents && tail.collaboratingAgents.length > 0),
+      isAutonomousTask: Boolean(tail.autonomousTaskId),
+      maxSuggestions: 2,
+    });
+    return {
+      messageId: tail.id,
+      shouldShow: decision.shouldShow,
+      suggestions: decision.suggestions,
+    };
+  }, [messages, isLoading, attachedDocuments.length]);
+
+  const lastMsg = messages[messages.length - 1];
+  const linkedTask = lastMsg?.autonomousTaskId
+    ? autonomousTasks.find((t) => t.id === lastMsg.autonomousTaskId)
+    : undefined;
+  const streamSignature = `${lastMsg?.id ?? ''}:${lastMsg?.text.length ?? 0}:${
+    lastMsg?.toolCalls?.length ?? 0
+  }:${linkedTask?.updatedAt ?? ''}`;
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({
+      behavior: isLoading ? 'auto' : 'smooth',
+      block: 'end',
+    });
+  }, [messages.length, isLoading, streamSignature]);
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      setIsDraggingFiles(true);
+    }
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      e.preventDefault();
+      setIsDraggingFiles(false);
+      try {
+        const parsed = await readDeviceFiles(e.dataTransfer.files);
+        if (parsed.length > 0) {
+          onAttachDroppedDocuments(parsed);
+        } else {
+          onUploadError?.(new Error('Unsupported or empty file dropped.'));
+        }
+      } catch (err) {
+        onUploadError?.(err);
+      }
+    } else {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const showDocumentBar = Boolean(activeProject) || attachedDocuments.length > 0;
+
+  return (
+    <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={(e) => void handleDrop(e)}
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      {isDraggingFiles && (
+        <div className="omni-notice-enter pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#4f46e5] bg-[#eef2ff]/95 text-center shadow-sm backdrop-blur-xs dark:border-indigo-400 dark:bg-[#0d1738]/95">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#dbeafe] text-[#1d4ed8] ring-1 ring-[#bfdbfe] dark:bg-indigo-500/20 dark:text-indigo-200 dark:ring-indigo-400/30">
+            <Upload className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <p className="text-sm font-semibold text-[#141b3a] dark:text-white">
+            Drop documents to attach to {activeProject ? activeProject.name : 'current chat'}
+          </p>
+          <p className="mt-1 text-xs text-[#52607a] dark:text-slate-300">
+            PDF, Word, Excel, CSV, PowerPoint, Markdown, JSON, Code, Images &amp; more
+          </p>
+        </div>
+      )}
+
+      {showDocumentBar && (
+        <div
+          className={`border-b border-[#d9e1f2] bg-[#f1f4fb]/90 backdrop-blur-xs dark:border-[#1d2d57] dark:bg-[#09122a]/90 ${
+            isCompactLandscape ? 'px-3 py-1.5 sm:px-6' : 'px-4 py-2.5 sm:px-8'
+          }`}
+        >
+          <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs">
+                <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                <span className="truncate font-semibold text-[#141b3a] dark:text-slate-100">
+                  {activeProject ? activeProject.name : 'Workspace Documents'}
+                </span>
+                <span className="font-mono text-[11px] text-[#52607a] tabular-nums dark:text-slate-400">
+                  · {attachedDocuments.length}{' '}
+                  {attachedDocuments.length === 1 ? 'document' : 'documents'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenDocumentPicker('device')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#d1daf0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#2b364f] shadow-2xs transition-colors hover:border-[#6366f1]/60 hover:bg-[#eef2ff] hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70 dark:hover:bg-[#15244d] dark:hover:text-indigo-200"
+                >
+                  <HardDrive className="h-3 w-3 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                  <span>Browse Device</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenDocumentPicker('cloud')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#d1daf0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#2b364f] shadow-2xs transition-colors hover:border-[#6366f1]/60 hover:bg-[#eef2ff] hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70 dark:hover:bg-[#15244d] dark:hover:text-indigo-200"
+                >
+                  <Cloud className="h-3 w-3 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                  <span>Cloud Formats</span>
+                </button>
+              </div>
+            </div>
+
+            {attachedDocuments.length === 0 ? (
+              <p className="text-[11px] text-[#52607a] dark:text-slate-400">
+                Add any documents from your device or cloud saved formats so OmniAgent can read and reference them here.
+              </p>
+            ) : (
+              <div
+                className={`flex flex-wrap gap-1.5 ${
+                  isCompactLandscape ? 'max-h-16 overflow-y-auto' : ''
+                }`}
+                aria-label="Attached project documents"
+              >
+                {attachedDocuments.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#dce3f2] bg-white pl-2 pr-1 py-1 text-[11px] shadow-2xs dark:border-[#243766] dark:bg-[#0d1836]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onPreviewDocument(doc)}
+                      title={`Preview ${doc.name}`}
+                      className="flex min-w-0 items-center gap-1.5 text-left text-[#141b3a] hover:text-[#2563eb] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-100 dark:hover:text-sky-300"
+                    >
+                      <span className="text-[#3730a3] shrink-0 dark:text-indigo-300">
+                        {doc.source === 'cloud' ? (
+                          <Cloud className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          renderCategoryIcon(doc.category, 'h-3 w-3')
+                        )}
+                      </span>
+                      <span className="max-w-[160px] truncate font-medium">{doc.name}</span>
+                      <span className="rounded bg-[#eef2ff] px-1.5 py-0.5 font-mono text-[10px] text-[#3730a3] shrink-0 dark:bg-indigo-500/18 dark:text-indigo-200">
+                        {doc.formatLabel}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveDocument(doc.id)}
+                      aria-label={`Remove document ${doc.name}`}
+                      className="rounded p-0.5 text-[#52607a] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {messages.length === 0 ? (
+        <div
+          className={`flex flex-1 overflow-y-auto ${
+            isCompactLandscape ? 'px-4 py-3 sm:px-6 sm:py-4' : 'px-4 py-8 sm:px-8 sm:py-12'
+          }`}
+        >
+          <div className="m-auto w-full max-w-2xl text-center">
+            <h1 className="font-['Outfit',var(--font-display)] text-[clamp(1.2rem,1.6vw+0.82rem,1.75rem)] font-semibold leading-[1.25] tracking-[-0.022em] text-[#141b3a] text-balance dark:text-slate-50">
+              Hi, I'm the Omni Agent how can i help you?
+            </h1>
+          </div>
+        </div>
+      ) : (
+        <div
+          className={`flex-1 overflow-y-auto ${
+            isCompactLandscape ? 'px-4 py-3 sm:px-6' : 'px-4 py-6 sm:px-8'
+          }`}
+        >
+          <div className="mx-auto max-w-3xl space-y-6" role="log" aria-live="polite" aria-label="Chat messages">
+            {hiddenCount > 0 && (
+              <div
+                data-testid="earlier-messages-bar"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#dce3f2] bg-[#f4f7ff]/90 px-3.5 py-2 text-xs text-[#2b364f] dark:border-[#1f315e] dark:bg-[#09142e]/85 dark:text-slate-300"
+              >
+                <span className="font-mono tabular-nums text-[11px] text-[#52607a] dark:text-slate-400">
+                  Showing latest {renderedMessages.length.toLocaleString()} of {messages.length.toLocaleString()} messages ({hiddenCount.toLocaleString()} earlier hidden)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="show-earlier-messages-btn"
+                    onClick={() => setVisibleLimit((prev) => prev + 40)}
+                    className="rounded-lg border border-[#ccd7f0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1e3a8a] transition-colors hover:border-[#6366f1]/60 hover:bg-[#eef2ff] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:border-[#24396b] dark:bg-[#0d1938] dark:text-indigo-200 dark:hover:bg-[#15244d]"
+                  >
+                    Show {Math.min(40, hiddenCount)} earlier
+                  </button>
+                  {hiddenCount > 40 && (
+                    <button
+                      type="button"
+                      data-testid="show-all-messages-btn"
+                      onClick={() => setVisibleLimit(messages.length)}
+                      className="rounded-lg px-2 py-1 text-[11px] font-medium text-[#52607a] transition-colors hover:bg-[#e8eefc] hover:text-[#141b3a] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100"
+                    >
+                      Load all
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {renderedMessages.map((msg, localIdx) => {
+              const idx = hiddenCount + localIdx;
+              const isUser = msg.role === 'user';
+              if (isUser) {
+                const isEditing = editingMsgId === msg.id;
+                const isConfirmingDelete = confirmDeleteId === msg.id;
+                const ariaSnippet = summarizeForAria(msg.text);
+                const editScope = isEditing ? getTurnDeletionScope(messages, msg.id) : null;
+                const deletionScope = isConfirmingDelete
+                  ? getTurnDeletionScope(messages, msg.id)
+                  : null;
+                const editValidation = isEditing
+                  ? validateEditedPrompt(editDraft, editOriginalText, MAX_PROMPT_CHARS)
+                  : null;
+
+                if (isEditing) {
+                  const charCount = editDraft.trim().length;
+                  const showCharCount = charCount > Math.round(MAX_PROMPT_CHARS * 0.75);
+                  return (
+                    <div key={msg.id} className="omni-msg-enter flex justify-end">
+                      <div className="omni-composer-frame w-full rounded-2xl border-2 border-[#4f46e5]/80 p-3.5 dark:border-indigo-400/80">
+                        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[#52607a] dark:text-slate-400">
+                          <span>Edit prompt</span>
+                          {showCharCount && (
+                            <span
+                              className={`font-mono tabular-nums ${
+                                charCount > MAX_PROMPT_CHARS ? 'text-[#be123c] font-semibold dark:text-rose-300' : 'text-[#52607a]'
+                              }`}
+                            >
+                              {charCount.toLocaleString()} / {MAX_PROMPT_CHARS.toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+                        <textarea
+                          ref={editTextareaRef}
+                          value={editDraft}
+                          onChange={(e) => {
+                            setEditDraft(e.target.value);
+                            if (editError) setEditError(null);
+                          }}
+                          onKeyDown={(e) => handleEditKeyDown(e, msg.id)}
+                          rows={computeEditorRows(editDraft)}
+                          aria-label="Edit prompt text"
+                          placeholder="Update your prompt…"
+                          className="min-h-[56px] max-h-[320px] w-full resize-y bg-transparent text-[15px] leading-relaxed text-[#141b3a] placeholder:text-[#7a87a0] focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-400"
+                        />
+                        {editError && (
+                          <p role="alert" className="mt-1 text-xs font-medium text-[#be123c] dark:text-rose-300">
+                            {editError}
+                          </p>
+                        )}
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#e4e9f5] pt-2.5 dark:border-[#1f315e]">
+                          <span className="hidden text-[11px] text-[#52607a] sm:inline dark:text-slate-400">
+                            {editScope?.hasLaterTurns
+                              ? 'Automatically updates answer & clears outdated replies below · Esc to cancel'
+                              : 'Enter to update answer · Shift+Enter for new line · Esc to cancel'}
+                          </span>
+                          <div className="ml-auto flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={cancelEditingMessage}
+                              className="rounded-lg border border-[#d5def0] bg-white px-3 py-1.5 text-xs font-medium text-[#2b364f] transition-colors hover:border-[#b7c5e4] hover:bg-[#f4f6fc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:border-[#243766] dark:bg-[#09132c] dark:text-slate-200 dark:hover:bg-[#132248]"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editValidation?.valid}
+                              onClick={() => commitEditMessage(msg.id)}
+                              title="Update prompt and automatically generate a fresh answer"
+                              className="omni-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-none disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:disabled:bg-[#112042] dark:disabled:text-slate-500"
+                            >
+                              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Update</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={msg.id} className="omni-msg-enter group flex justify-end">
+                    <div className="flex max-w-[88%] flex-col items-end sm:max-w-[78%]">
+                      <div className="omni-user-bubble rounded-2xl rounded-br-md px-4 py-3 text-[15px] leading-relaxed text-white sm:px-5">
+                        <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                      </div>
+
+                      {isConfirmingDelete && onDeleteMessage && deletionScope ? (
+                        <div
+                          role="group"
+                          aria-label="Confirm prompt deletion"
+                          className={`omni-notice-enter mt-1.5 inline-flex flex-wrap items-center justify-end gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] ${STATUS_TONE_STYLES.error.card}`}
+                        >
+                          <span className={`font-semibold ${STATUS_TONE_STYLES.error.heading}`}>
+                            {deletionScope.laterUserTurnCount > 0
+                              ? 'Delete & refresh later answers?'
+                              : deletionScope.hasPairedReply
+                                ? 'Delete prompt & reply?'
+                                : 'Delete prompt?'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              void onDeleteMessage(
+                                msg.id,
+                                deletionScope.hasPairedReply ? 'turn' : 'single'
+                              );
+                            }}
+                            title={
+                              deletionScope.laterUserTurnCount > 0
+                                ? 'Remove this entry and automatically re-answer remaining questions cleanly'
+                                : 'Remove this entry'
+                            }
+                            className={`rounded-md px-2.5 py-0.5 font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-1 ${STATUS_TONE_STYLES.error.primaryButton}`}
+                          >
+                            {deletionScope.laterUserTurnCount > 0 ? 'Delete & refresh' : 'Delete'}
+                          </button>
+                          {deletionScope.hasLaterTurns && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                void onDeleteMessage(msg.id, 'from_here');
+                              }}
+                              title="Remove this prompt and all subsequent messages"
+                              className={`rounded-md border px-2 py-0.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${STATUS_TONE_STYLES.error.secondaryButton}`}
+                            >
+                              From here
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-md px-1.5 py-0.5 font-medium text-[#52607a] transition-colors hover:bg-white/80 hover:text-[#141b3a] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-rose-200/80 dark:hover:bg-rose-900/40 dark:hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-[#5c6a84] dark:text-slate-400">
+                          <div
+                            className={`inline-flex items-center gap-0.5 transition-opacity duration-150 ${
+                              copiedMsgId === msg.id
+                                ? 'opacity-100'
+                                : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                              aria-label={
+                                copiedMsgId === msg.id
+                                  ? 'Prompt copied'
+                                  : `Copy prompt: ${ariaSnippet}`
+                              }
+                              title={copiedMsgId === msg.id ? 'Copied' : 'Copy prompt'}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#e8eefc] hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                            >
+                              {copiedMsgId === msg.id ? (
+                                <Check className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-300" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                            {onEditMessage && (
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => startEditingMessage(msg)}
+                                aria-label={`Edit prompt: ${ariaSnippet}`}
+                                title="Edit prompt"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#e8eefc] hover:text-[#1e295b] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            {onDeleteMessage && (
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  setEditingMsgId(null);
+                                  setConfirmDeleteId(msg.id);
+                                }}
+                                aria-label={`Delete prompt: ${ariaSnippet}`}
+                                title="Delete entry"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#be123c] dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+
+                          <span className="font-mono tabular-nums">
+                            You · {formatMessageTime(msg.createdAt)}
+                            {msg.editedAt ? ' · Edited' : ''}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              const isStreamingThisMessage =
+                isLoading && idx === messages.length - 1 && !msg.isError;
+              const readTime = !msg.isError && msg.text.trim()
+                ? estimateReadTime(msg.text)
+                : null;
+
+              const hasCardBody =
+                !msg.isError &&
+                (Boolean(msg.text) ||
+                  Boolean(msg.toolCalls && msg.toolCalls.length > 0) ||
+                  Boolean(msg.autonomousTaskId));
+              const errorTone = STATUS_TONE_STYLES.error;
+              const processingTone = STATUS_TONE_STYLES.processing;
+              const classifiedError = msg.isError ? classifyErrorHeading(msg.text) : null;
+
+              return (
+                <div
+                  key={msg.id}
+                  className={
+                    hasCardBody
+                      ? 'omni-msg-enter omni-ai-card rounded-2xl px-4 py-4 sm:px-6 sm:py-5'
+                      : 'omni-msg-enter'
+                  }
+                >
+                  {!msg.isError && (readTime?.label || (isStreamingThisMessage && hasCardBody)) && (
+                    <div
+                      data-testid="assistant-message-header"
+                      className="mb-2.5 flex items-center gap-2 text-[11px] text-[#52607a] dark:text-slate-400"
+                    >
+                      {isStreamingThisMessage && !readTime?.label ? (
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#3730a3] dark:text-indigo-300">
+                          <span className="omni-typing-dot h-1.5 w-1.5 rounded-full bg-[#4f46e5] dark:bg-indigo-400" aria-hidden="true" />
+                          <span>Responding</span>
+                        </span>
+                      ) : readTime?.label ? (
+                        <span
+                          className="font-mono tabular-nums tracking-[0.01em]"
+                          title={`${readTime.words} words`}
+                        >
+                          {readTime.label}
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {msg.autonomousTaskId && (() => {
+                    const matchedTask = autonomousTasks.find(
+                      (t) => t.id === msg.autonomousTaskId
+                    );
+                    if (!matchedTask) return null;
+                    return (
+                      <div className="mb-3">
+                        <AutonomousTaskCard
+                          task={matchedTask}
+                          savedCloudArtifactIds={savedCloudArtifactIds}
+                          onApproveStep={onApproveTaskStep}
+                          onPauseTask={onPauseAutonomousTask}
+                          onResumeTask={onResumeAutonomousTask}
+                          onContinueTask={onContinueAutonomousTask}
+                          onSaveOutputToCloud={onSaveOutputToCloud}
+                          onDownloadOutput={onDownloadOutput}
+                          onOpenDashboard={onOpenAutomationDashboard}
+                        />
+                      </div>
+                    );
+                  })()}
+
+                  {msg.isError ? (
+                    <div
+                      role="alert"
+                      data-testid="error-message-card"
+                      className={`omni-notice-enter rounded-2xl border px-4 py-4 sm:px-5 sm:py-4 text-sm break-words overflow-hidden ${errorTone.card}`}
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div
+                          className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${errorTone.iconTile}`}
+                          aria-hidden="true"
+                        >
+                          <AlertCircle className="h-[18px] w-[18px]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3
+                            className={`font-display text-[13.5px] font-semibold tracking-[-0.01em] ${errorTone.heading}`}
+                          >
+                            {classifiedError?.heading ?? 'Unable to complete request'}
+                          </h3>
+                          <p className={`mt-1 text-[13.5px] leading-relaxed ${errorTone.body}`}>
+                            {msg.text}
+                          </p>
+                          <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                            {onRetryLastError &&
+                              msg.retryable !== false &&
+                              msg.id === messages[messages.length - 1]?.id && (
+                                <button
+                                  type="button"
+                                  data-testid="error-retry-btn"
+                                  disabled={isLoading}
+                                  onClick={onRetryLastError}
+                                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 ${errorTone.primaryButton}`}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Retry request</span>
+                                </button>
+                              )}
+                            {onDeleteMessage && (
+                              <button
+                                type="button"
+                                data-testid="error-remove-btn"
+                                disabled={isLoading}
+                                onClick={() => onDeleteMessage(msg.id, 'single')}
+                                aria-label="Remove error message"
+                                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 ${errorTone.secondaryButton}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Remove</span>
+                              </button>
+                            )}
+                            {msg.errorId && (
+                              <span
+                                className={`font-mono text-[11px] tabular-nums sm:ml-auto ${errorTone.refText}`}
+                              >
+                                Ref: {msg.errorId}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : msg.text ? (
+                    <>
+                      <MarkdownRenderer content={msg.text} />
+                      {msg.groundingSources && msg.groundingSources.length > 0 && (
+                        <div className="mt-4 rounded-xl border border-[#dce3f2] bg-[#f3f6fd]/85 px-3.5 py-3 dark:border-[#213362] dark:bg-[#09132c]">
+                          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#3730a3] dark:text-indigo-300">
+                            Verified Web Sources
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {msg.groundingSources.map((src) => (
+                              <a
+                                key={src.url}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1e3a8a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] hover:text-[#141b3a] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:border-[#24396b] dark:bg-[#0d1938] dark:text-sky-300 dark:hover:border-indigo-400/70 dark:hover:bg-[#15244d]"
+                              >
+                                <span className="truncate max-w-[220px]">{src.title}</span>
+                                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {!isStreamingThisMessage && (() => {
+                        const prevUser = messages
+                          .slice(0, idx)
+                          .reverse()
+                          .find((m) => m.role === 'user');
+                        const isSpeaking = speakingMsgId === msg.id;
+                        const isCopied = copiedMsgId === msg.id;
+                        const isShared = sharedMsgId === msg.id;
+                        return (
+                          <div
+                            className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e7ecf6] pt-2.5 dark:border-[#1c2c57]"
+                            role="toolbar"
+                            aria-label="Response actions"
+                          >
+                            <div className="flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                                aria-label={isCopied ? 'Response copied' : 'Copy response'}
+                                title={isCopied ? 'Copied' : 'Copy response'}
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-[#52607a] transition-colors hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                              >
+                                {isCopied ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+                                    <span className="text-[#047857] dark:text-emerald-300">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {onSubmitFeedback && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={submittingFeedbackId === msg.id}
+                                    onClick={() => {
+                                      setFeedbackOpenId(null);
+                                      setSubmittingFeedbackId(msg.id);
+                                      Promise.resolve(
+                                        onSubmitFeedback({
+                                          messageId: msg.id,
+                                          rating: 'positive',
+                                          modelId: msg.modelId,
+                                          promptVersion: msg.promptVersion,
+                                          specialistName: msg.specialistName,
+                                          promptSnippet: prevUser?.text.slice(0, 200),
+                                          responseSnippet: msg.text.slice(0, 200),
+                                        })
+                                      ).finally(() => setSubmittingFeedbackId(null));
+                                    }}
+                                    aria-label="Good response"
+                                    title="Good response"
+                                    className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                                      msg.feedbackRating === 'positive'
+                                        ? 'bg-[#ecfdf5] text-[#047857] dark:bg-emerald-950/60 dark:text-emerald-300'
+                                        : 'text-[#52607a] hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100'
+                                    }`}
+                                  >
+                                    <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={submittingFeedbackId === msg.id}
+                                    onClick={() => {
+                                      if (feedbackOpenId === msg.id) {
+                                        setFeedbackOpenId(null);
+                                      } else {
+                                        setFeedbackCategory('accuracy');
+                                        setFeedbackComment('');
+                                        setFeedbackOpenId(msg.id);
+                                      }
+                                    }}
+                                    aria-label="Send feedback on response"
+                                    title="Feedback / report issue"
+                                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                                      msg.feedbackRating === 'negative' || feedbackOpenId === msg.id
+                                        ? 'bg-[#fffbeb] text-[#b45309] dark:bg-amber-950/60 dark:text-amber-300'
+                                        : 'text-[#52607a] hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100'
+                                    }`}
+                                  >
+                                    <ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Feedback</span>
+                                  </button>
+                                </>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleToggleReadAloud(msg.id, msg.text)}
+                                aria-label={isSpeaking ? 'Stop reading aloud' : 'Read response aloud'}
+                                aria-pressed={isSpeaking}
+                                title={isSpeaking ? 'Stop reading' : 'Read aloud'}
+                                className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                                  isSpeaking
+                                    ? 'bg-[#eef2ff] text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200'
+                                    : 'text-[#52607a] hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100'
+                                }`}
+                              >
+                                {isSpeaking ? (
+                                  <>
+                                    <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                                    <span>Stop</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Read aloud</span>
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleShareMessage(msg.id, {
+                                    prompt: prevUser?.text,
+                                    response: msg.text,
+                                    specialistName: msg.specialistName,
+                                  })
+                                }
+                                aria-label={isShared ? 'Response shared' : 'Share response'}
+                                title={isShared ? 'Ready to share' : 'Share response'}
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-[#52607a] transition-colors hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                              >
+                                {isShared ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+                                    <span className="text-[#047857] dark:text-emerald-300">Shared</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Share</span>
+                                  </>
+                                )}
+                              </button>
+
+                              {onRegenerateMessage && prevUser && (
+                                <button
+                                  type="button"
+                                  disabled={isLoading}
+                                  onClick={() => {
+                                    if (isSpeaking) stopReadAloud();
+                                    void onRegenerateMessage(msg.id);
+                                  }}
+                                  aria-label="Retry response"
+                                  title="Retry response if answer did not come out right"
+                                  className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-[#52607a] transition-colors hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Retry</span>
+                                </button>
+                              )}
+
+                              {(msg.specialistName ||
+                                (msg.collaboratingAgents && msg.collaboratingAgents.length > 0) ||
+                                (msg.executionTrace && msg.executionTrace.length > 0) ||
+                                (msg.sourceCitations && msg.sourceCitations.length > 0)) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setTransparencyOpenId((prev) => (prev === msg.id ? null : msg.id))
+                                  }
+                                  aria-expanded={transparencyOpenId === msg.id}
+                                  aria-label="View agent and source transparency"
+                                  title="View contributing specialist agents and sources"
+                                  data-testid="agent-transparency-toggle"
+                                  className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                                    transparencyOpenId === msg.id
+                                      ? 'bg-[#eef2ff] text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200'
+                                      : 'text-[#52607a] hover:bg-[#edf2ff] hover:text-[#1e295b] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100'
+                                  }`}
+                                >
+                                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span className="hidden sm:inline">
+                                    {msg.sourceCitations && msg.sourceCitations.length > 0
+                                      ? `Sources (${msg.sourceCitations.length})`
+                                      : msg.executionTrace && msg.executionTrace.length > 1
+                                        ? `Agents (${msg.executionTrace.length})`
+                                        : 'Sources'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+
+                            {onDeleteMessage && (
+                              <div className="flex items-center">
+                                {confirmDeleteId === msg.id ? (
+                                  <div
+                                    role="group"
+                                    aria-label="Confirm response deletion"
+                                    className={`omni-notice-enter inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] ${errorTone.card}`}
+                                  >
+                                    <span className={`font-semibold ${errorTone.heading}`}>Delete reply?</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isSpeaking) stopReadAloud();
+                                        setConfirmDeleteId(null);
+                                        void onDeleteMessage(msg.id, 'single');
+                                      }}
+                                      className={`rounded-md px-2 py-0.5 font-semibold transition-all ${errorTone.primaryButton}`}
+                                    >
+                                      Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="rounded-md px-1.5 py-0.5 font-medium text-[#52607a] transition-colors hover:bg-white/80 hover:text-[#141b3a] dark:text-rose-200/80 dark:hover:bg-rose-900/40 dark:hover:text-white"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isLoading}
+                                    onClick={() => {
+                                      setEditingMsgId(null);
+                                      setConfirmDeleteId(msg.id);
+                                    }}
+                                    aria-label="Delete response"
+                                    title="Delete response"
+                                    className="inline-flex items-center justify-center rounded-lg p-1.5 text-[#64738e] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#be123c] dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      {feedbackOpenId === msg.id && onSubmitFeedback && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const prevUser = messages
+                              .slice(0, idx)
+                              .reverse()
+                              .find((m) => m.role === 'user');
+                            setSubmittingFeedbackId(msg.id);
+                            Promise.resolve(
+                              onSubmitFeedback({
+                                messageId: msg.id,
+                                rating: 'negative',
+                                category: feedbackCategory,
+                                comment: feedbackComment.trim() || undefined,
+                                modelId: msg.modelId,
+                                promptVersion: msg.promptVersion,
+                                specialistName: msg.specialistName,
+                                promptSnippet: prevUser?.text.slice(0, 200),
+                                responseSnippet: msg.text.slice(0, 200),
+                              })
+                            ).finally(() => {
+                              setSubmittingFeedbackId(null);
+                              setFeedbackOpenId(null);
+                              setFeedbackComment('');
+                            });
+                          }}
+                          className="omni-notice-enter mt-3 rounded-xl border border-[#dce3f2] bg-[#f4f6fc] p-3 text-xs dark:border-[#213362] dark:bg-[#09132c]"
+                        >
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[#141b3a] dark:text-slate-100">
+                              Share response feedback (queued for human review)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setFeedbackOpenId(null)}
+                              className="rounded p-0.5 text-[#52607a] transition-colors hover:bg-[#e7edf9] hover:text-[#141b3a] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-200"
+                              aria-label="Close feedback form"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="flex flex-col gap-2 sm:flex-row">
+                            <select
+                              value={feedbackCategory}
+                              onChange={(e) =>
+                                setFeedbackCategory(e.target.value as typeof feedbackCategory)
+                              }
+                              aria-label="Feedback category"
+                              className="rounded-lg border border-[#cfd8ec] bg-white px-2.5 py-1.5 text-xs text-[#141b3a] focus:border-[#4f46e5] focus:outline-none dark:border-[#24396b] dark:bg-[#0d1938] dark:text-slate-100 dark:focus:border-indigo-400"
+                            >
+                              <option value="accuracy">Technical accuracy</option>
+                              <option value="relevance">Relevance / routing</option>
+                              <option value="completeness">Completeness</option>
+                              <option value="citation">Source citations</option>
+                              <option value="formatting">Formatting / readability</option>
+                              <option value="other">Other</option>
+                            </select>
+                            <input
+                              type="text"
+                              value={feedbackComment}
+                              onChange={(e) => setFeedbackComment(e.target.value)}
+                              placeholder="Optional note (never modifies prompts automatically)…"
+                              maxLength={400}
+                              className="min-w-0 flex-1 rounded-lg border border-[#cfd8ec] bg-white px-2.5 py-1.5 text-xs text-[#141b3a] placeholder:text-[#7a87a0] focus:border-[#4f46e5] focus:outline-none dark:border-[#24396b] dark:bg-[#0d1938] dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-indigo-400"
+                            />
+                            <button
+                              type="submit"
+                              disabled={submittingFeedbackId === msg.id}
+                              className="omni-btn-primary whitespace-nowrap shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold active:scale-[0.98] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                            >
+                              {submittingFeedbackId === msg.id ? 'Saving…' : 'Submit'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                      {transparencyOpenId === msg.id &&
+                        (msg.specialistName ||
+                          (msg.collaboratingAgents && msg.collaboratingAgents.length > 0) ||
+                          (msg.executionTrace && msg.executionTrace.length > 0) ||
+                          (msg.sourceCitations && msg.sourceCitations.length > 0)) && (
+                          <div
+                            data-testid="agent-transparency-panel"
+                            role="region"
+                            aria-label="Agent and source transparency"
+                            className="omni-notice-enter mt-2.5 rounded-xl border border-[#dce3f2] bg-[#f4f6fc] px-3.5 py-2.5 text-xs text-[#2b364f] dark:border-[#213362] dark:bg-[#09132c] dark:text-slate-300"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                {msg.specialistName && (
+                                  <span>
+                                    <span className="font-medium text-[#52607a] dark:text-slate-400">
+                                      Specialist:{' '}
+                                    </span>
+                                    <span className="font-semibold text-[#141b3a] dark:text-slate-100">
+                                      {msg.specialistName}
+                                    </span>
+                                  </span>
+                                )}
+                                {msg.collaboratingAgents && msg.collaboratingAgents.length > 0 && (
+                                  <span>
+                                    <span aria-hidden="true" className="mr-2 text-[#b9c5df] dark:text-slate-600">
+                                      ·
+                                    </span>
+                                    <span className="font-medium text-[#52607a] dark:text-slate-400">
+                                      Collaborators:{' '}
+                                    </span>
+                                    <span className="text-[#2b364f] dark:text-slate-200">
+                                      {msg.collaboratingAgents.join(', ')}
+                                    </span>
+                                  </span>
+                                )}
+                                {msg.domainLabel && (
+                                  <span>
+                                    <span aria-hidden="true" className="mr-2 text-[#b9c5df] dark:text-slate-600">
+                                      ·
+                                    </span>
+                                    <span className="text-[#52607a] dark:text-slate-400">
+                                      {msg.domainLabel}
+                                    </span>
+                                  </span>
+                                )}
+                                {msg.executionLevel && (
+                                  <span>
+                                    <span aria-hidden="true" className="mr-2 text-[#b9c5df] dark:text-slate-600">
+                                      ·
+                                    </span>
+                                    <span className="font-medium text-[#3730a3] dark:text-indigo-300">
+                                      {msg.executionLevel === 1
+                                        ? 'Level 1 · Single'
+                                        : msg.executionLevel === 2
+                                          ? 'Level 2 · Parallel'
+                                          : 'Level 3 · Sequential'}
+                                    </span>
+                                  </span>
+                                )}
+                                {msg.partialExecution && (
+                                  <span className="text-amber-700 dark:text-amber-300 font-medium">
+                                    · Partial completion
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setTransparencyOpenId(null)}
+                                aria-label="Close transparency details"
+                                className="shrink-0 rounded p-0.5 text-[#52607a] transition-colors hover:bg-[#e5ecfa] hover:text-[#141b3a] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-slate-100"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                            {msg.executionTrace && msg.executionTrace.length > 0 && (
+                              <ul
+                                data-testid="agent-execution-trace"
+                                className="mt-2 space-y-1 border-t border-[#dce3f2] pt-2 text-[11px] dark:border-[#1f315e]"
+                              >
+                                {msg.executionTrace.map((entry) => (
+                                  <li
+                                    key={`${entry.nodeId}_${entry.executingAgentId}_${entry.status}`}
+                                    className="flex flex-wrap items-baseline gap-x-2 text-[#2b364f] dark:text-slate-300"
+                                  >
+                                    <span className="font-medium text-[#141b3a] dark:text-slate-100">
+                                      {entry.agentName}
+                                    </span>
+                                    <span className="text-[#52607a] dark:text-slate-400">
+                                      · {entry.role}
+                                    </span>
+                                    <span
+                                      className={`font-medium ${
+                                        entry.status === 'completed' || entry.status === 'deduplicated'
+                                          ? 'text-emerald-700 dark:text-emerald-300'
+                                          : entry.status === 'reassigned'
+                                            ? 'text-amber-700 dark:text-amber-300'
+                                            : 'text-rose-700 dark:text-rose-300'
+                                      }`}
+                                    >
+                                      · {entry.status}
+                                    </span>
+                                    {entry.durationMs > 0 && (
+                                      <span className="font-mono text-[#52607a] dark:text-slate-400">
+                                        {Math.round(entry.durationMs)}ms
+                                      </span>
+                                    )}
+                                    {entry.handoffFrom && entry.handoffFrom.length > 0 && (
+                                      <span className="text-[#52607a] dark:text-slate-400">
+                                        · handoff from {entry.handoffFrom.join(', ')}
+                                      </span>
+                                    )}
+                                    {entry.detail && (entry.fallbackUsed || entry.status !== 'completed') && (
+                                      <span className="text-[#52607a] dark:text-slate-400">
+                                        ({entry.detail})
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {msg.sourceCitations && msg.sourceCitations.length > 0 && (
+                              <ul className="mt-2 space-y-1 border-t border-[#dce3f2] pt-2 text-[11px] dark:border-[#1f315e]">
+                                {msg.sourceCitations.map((cite) => (
+                                  <li
+                                    key={cite.referenceCode}
+                                    className="flex flex-wrap items-baseline gap-x-2 text-[#2b364f] dark:text-slate-300"
+                                  >
+                                    <span className="font-mono font-medium text-[#3730a3] dark:text-indigo-300">
+                                      [{cite.referenceCode}]
+                                    </span>
+                                    <span className="font-medium text-[#141b3a] dark:text-slate-100">
+                                      {cite.documentTitle}
+                                    </span>
+                                    {cite.module && (
+                                      <span className="text-[#52607a] dark:text-slate-400">
+                                        · {cite.module}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      {isStreamingThisMessage && (
+                        <div
+                          className="mt-3 inline-flex items-center gap-2 text-xs font-medium text-[#3730a3] dark:text-indigo-300"
+                          role="status"
+                        >
+                          <span className="inline-flex items-center gap-1" aria-hidden="true">
+                            <span className="omni-typing-dot h-1.5 w-1.5 rounded-full bg-[#4f46e5] dark:bg-indigo-400" />
+                            <span className="omni-typing-dot omni-typing-dot-2 h-1.5 w-1.5 rounded-full bg-[#3b82f6] dark:bg-sky-400" />
+                            <span className="omni-typing-dot omni-typing-dot-3 h-1.5 w-1.5 rounded-full bg-[#6366f1] dark:bg-indigo-300" />
+                          </span>
+                          <span>{msg.statusMessage || 'Responding…'}</span>
+                        </div>
+                      )}
+                      {intelligentFollowUps.shouldShow &&
+                        intelligentFollowUps.messageId === msg.id &&
+                        intelligentFollowUps.suggestions.length > 0 && (
+                          <div
+                            data-testid="intelligent-followups"
+                            className="mt-3.5 border-t border-[#e7ecf6] pt-3 dark:border-[#1c2c57]"
+                            aria-label="Suggested next steps"
+                          >
+                            <p className="mb-1.5 text-[11px] font-medium text-[#52607a] dark:text-slate-400">
+                              {intelligentFollowUps.suggestions.length === 1
+                                ? 'Suggested next step'
+                                : 'Suggested next steps'}
+                            </p>
+                            <ul className="space-y-1">
+                              {intelligentFollowUps.suggestions.map((suggestion) => (
+                                <li key={suggestion}>
+                                  <button
+                                    type="button"
+                                    disabled={isLoading}
+                                    onClick={() => {
+                                      if (speakingMsgId) stopReadAloud();
+                                      onSelectQuickPrompt(suggestion);
+                                    }}
+                                    className="group/fq flex w-full items-center justify-between gap-3 rounded-xl border border-transparent px-2.5 py-2 text-left text-[13px] leading-snug text-[#2b364f] transition-all hover:border-[#d5def5] hover:bg-[#eef2ff]/70 hover:text-[#141b3a] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-300 dark:hover:border-indigo-400/25 dark:hover:bg-[#13214a] dark:hover:text-white"
+                                  >
+                                    <span className="min-w-0 flex-1">{suggestion}</span>
+                                    <ArrowUpRight
+                                      className="h-3.5 w-3.5 shrink-0 text-[#8694b0] transition-transform duration-150 group-hover/fq:translate-x-0.5 group-hover/fq:-translate-y-0.5 group-hover/fq:text-[#4f46e5] dark:text-slate-500 dark:group-hover/fq:text-indigo-300"
+                                      aria-hidden="true"
+                                    />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                    </>
+                  ) : isStreamingThisMessage && !msg.autonomousTaskId ? (
+                    <div
+                      role="status"
+                      className={`omni-notice-enter inline-flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm ${processingTone.card}`}
+                    >
+                      <span
+                        className="inline-flex items-center gap-1.5"
+                        aria-hidden="true"
+                      >
+                        <span className="omni-typing-dot h-2 w-2 rounded-full bg-[#4f46e5] dark:bg-indigo-400" />
+                        <span className="omni-typing-dot omni-typing-dot-2 h-2 w-2 rounded-full bg-[#2563eb] dark:bg-sky-400" />
+                        <span className="omni-typing-dot omni-typing-dot-3 h-2 w-2 rounded-full bg-[#6366f1] dark:bg-indigo-300" />
+                      </span>
+                      <span className={`font-medium ${processingTone.heading}`}>
+                        {msg.statusMessage
+                          ? msg.statusMessage
+                          : msg.toolCalls && msg.toolCalls.length > 0
+                            ? 'Applying tool results and composing reply…'
+                            : 'OMNI AGENT is thinking…'}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {isLoading && lastMsg?.role === 'user' && (
+              <div
+                role="status"
+                className={`omni-notice-enter inline-flex items-center gap-3 rounded-2xl border px-4 py-3 text-sm ${STATUS_TONE_STYLES.processing.card}`}
+              >
+                <span className="inline-flex items-center gap-1.5" aria-hidden="true">
+                  <span className="omni-typing-dot h-2 w-2 rounded-full bg-[#4f46e5] dark:bg-indigo-400" />
+                  <span className="omni-typing-dot omni-typing-dot-2 h-2 w-2 rounded-full bg-[#2563eb] dark:bg-sky-400" />
+                  <span className="omni-typing-dot omni-typing-dot-3 h-2 w-2 rounded-full bg-[#6366f1] dark:bg-indigo-300" />
+                </span>
+                <span className={`font-medium ${STATUS_TONE_STYLES.processing.heading}`}>
+                  Working on your reply…
+                </span>
+              </div>
+            )}
+
+            <div ref={bottomRef} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

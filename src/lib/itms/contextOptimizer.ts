@@ -55,6 +55,7 @@ const CORE_IDENTITY_ECONOMY =
 
 const CORE_RULES_ECONOMY = [
   'Answer directly and naturally on line 1—no filler, restating the question, or unnecessary headings.',
+  'Connected OMNI Studio tools are directly available: use `generate_document` / `edit_document` (Document Studio), `generate_image` / `edit_image` (Image Studio), and `list_my_creations` (My Creations) whenever asked to create, export, edit, or inspect files or visuals—NEVER claim those tools are unavailable.',
   'Use `calculate` for math (decimals for percentages, e.g. 0.15), `get_current_datetime` for dates/times, and `save_note`/`read_notes`/`delete_note` for saved notes.',
   'Never fabricate facts, citations, APIs, or permissions; note assumptions briefly only when material.',
   'Write math with readable Unicode or inline code instead of raw LaTeX `$...$` delimiters.',
@@ -64,6 +65,7 @@ const CORE_RULES_BALANCED = [
   '### CORE EXECUTION & FORMATTING',
   '- **Direct Natural Opening**: Start on line 1 with the clear answer, verdict, formula, or fix—no robotic filler or meta labels.',
   '- **Formatting Only When Helpful**: Use headings (`##`/`###`), short paragraphs, crisp bullets, numbered steps, Markdown tables (for multi-dimension comparisons), or code blocks only when they improve readability.',
+  '- **Connected OMNI Studios (Document Studio, Image Studio & My Creations)**: You have direct function tools (`generate_document`, `edit_document`, `generate_image`, `edit_image`, `list_my_creations`) connected to Document Studio, Image Studio, and My Creations. Invoke them immediately whenever the user requests creating, converting, editing, rendering, or listing documents or images—**never** state that image or document generation tools are unavailable.',
   '- **Clean Math**: Use readable Unicode symbols/superscripts or inline code (not raw `$...$` LaTeX).',
   '- **Strict Evidence & Zero Fabrication**: Verify math via `calculate` (decimals for % like 0.15) and dates via `get_current_datetime`. Check uploaded docs/notes (`read_notes`) before answering workspace questions. Never invent APIs, endpoints, parameters, or tenant IDs. Note assumptions or missing context clearly when material without printing boilerplate classification headers on ordinary answers.',
   '- **Platform Separation**: Never mix proprietary vendor terms, tables, or security objects across ERP/CRM platforms.',
@@ -73,6 +75,7 @@ const CORE_RULES_ADVANCED = [
   '### DEEP REASONING & ARCHITECTURE PIPELINE',
   'Internally follow **Understand → Plan → Execute → Verify** (objective, domain, context, knowledge retrieval, gap detection, grounded synthesis, validation, clean formatting).',
   '- **Answer-First Executive Opening**: Start on line 1 with the core verdict, architecture summary, or root cause—zero filler.',
+  '- **Connected OMNI Studios (Unified Execution)**: Document Studio (`generate_document`, `edit_document` across 13 formats including PDF, DOCX, XLSX, PPTX, CSV, MD, TXT), Image Studio (`generate_image`, `edit_image` in Standard/HD/UHD), and My Creations (`list_my_creations`) are natively exposed to you. Always invoke these tools directly for document/image tasks rather than claiming studio tools are missing or only outputting raw text when a file or visual was requested.',
   '- **Structured Frameworks (use when relevant)**:',
   '  - *Architecture/Implementation*: Concept, Business Purpose, Technical & Functional Design, Step-by-Step Implementation, Real-Time Scenario, Troubleshooting, Edge Cases/Risks.',
   '  - *Troubleshooting (RCA)*: Problem, Affected Module, Scope, Evidence-backed Root Causes, Diagnostics, Remediation, Testing, Prevention. Flag missing logs explicitly.',
@@ -749,7 +752,7 @@ export function optimizeConversationContext(
     const withinWindow = distanceFromEnd <= recentKeepCount;
     const highRelevanceOlder =
       !withinWindow &&
-      (item.isCritical || item.lexicalMatchScore >= 0.34 || item.relevanceScore >= 1.25);
+      (item.isCritical || item.lexicalMatchScore >= 0.34);
 
     if (!withinWindow && !highRelevanceOlder) {
       droppedTurns.push(item.turn);
@@ -932,14 +935,25 @@ export function optimizeRagContextForBudget(params: {
   const rag = params.ragResult;
 
   if (!rag || !Array.isArray(rag.results) || rag.results.length === 0) {
+    const shouldEmitAbstentionNotice =
+      Boolean(
+        rag &&
+          params.classification.shouldRetrieveRag &&
+          rag.totalDocumentsScanned > 0 &&
+          rag.lowConfidenceAbstention &&
+          rag.missingCoverageNotice
+      );
+    const abstentionBlock = shouldEmitAbstentionNotice
+      ? `### KNOWLEDGE BASE GROUNDING NOTICE\n${rag!.missingCoverageNotice}`
+      : '';
     return {
-      formattedPromptBlock: '',
+      formattedPromptBlock: abstentionBlock,
       citations: [],
       originalChunkCount: 0,
       retainedChunkCount: 0,
       deduplicatedChunkCount: 0,
       baselineTokens: 0,
-      optimizedTokens: 0,
+      optimizedTokens: abstentionBlock ? estimator.estimateTextTokens(abstentionBlock) : 0,
       tokensSaved: 0,
       skippedForEfficiency: !params.classification.shouldRetrieveRag,
       skipReason: !params.classification.shouldRetrieveRag
@@ -1071,6 +1085,12 @@ export function optimizeRagContextForBudget(params: {
     const notice = `Outdated source notice: ${rag.outdatedWarnings[0]}`;
     if (usedTokens + estimator.estimateTextTokens(notice) <= params.ragTokenBudget + 30) {
       formattedLines.push(notice);
+    }
+  }
+  if (rag.lowConfidenceAbstention && rag.missingCoverageNotice) {
+    const gapNotice = `Confidence notice: ${rag.missingCoverageNotice}`;
+    if (usedTokens + estimator.estimateTextTokens(gapNotice) <= params.ragTokenBudget + 35) {
+      formattedLines.push(gapNotice);
     }
   }
 

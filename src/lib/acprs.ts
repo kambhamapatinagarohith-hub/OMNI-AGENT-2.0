@@ -1,6 +1,13 @@
 import type { AutonomousTask, GeneratedOutputArtifact } from './autonomous.ts';
-import type { ChatMessage } from '../types/chat.ts';
+import type { ChatImageAttachment, ChatMessage } from '../types/chat.ts';
 import type { ChatSession, ChatSessionArtifactRef } from './sessions.ts';
+import {
+  isUniversalDocumentFormat,
+  type DocumentCategory,
+  type GeneratedDocumentRecord,
+} from './documentEngineShared.ts';
+
+export type PersistedConversationMessage = ChatMessage;
 
 /**
  * ACPRS — Autonomous Conversation Persistence & Recovery System.
@@ -343,6 +350,100 @@ export function markInterruptedConversationsOnBoot(
   return { records: updated, interruptedCount };
 }
 
+function sanitizeChatImages(raw: unknown): ChatImageAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: ChatImageAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const img = item as Partial<ChatImageAttachment>;
+    const id = typeof img.id === 'string' ? img.id.trim().slice(0, 80) : '';
+    const url = typeof img.url === 'string' ? img.url.trim().slice(0, 220) : '';
+    const mimeType = typeof img.mimeType === 'string' ? img.mimeType.trim().slice(0, 48) : '';
+    if (!id || !url.startsWith('/api/media/') || !/^image\/(png|jpeg|webp|svg\+xml)$/i.test(mimeType)) {
+      continue;
+    }
+    const aspectRatio =
+      img.aspectRatio === '1:1' ||
+      img.aspectRatio === '16:9' ||
+      img.aspectRatio === '4:3' ||
+      img.aspectRatio === '3:4' ||
+      img.aspectRatio === '9:16'
+        ? img.aspectRatio
+        : undefined;
+    out.push({
+      id,
+      url,
+      mimeType: mimeType.toLowerCase(),
+      ...(typeof img.title === 'string' && img.title.trim()
+        ? { title: img.title.trim().slice(0, 140) }
+        : {}),
+      ...(typeof img.fileName === 'string' && img.fileName.trim()
+        ? { fileName: img.fileName.trim().slice(0, 120) }
+        : {}),
+      ...(typeof img.prompt === 'string' && img.prompt.trim()
+        ? { prompt: img.prompt.trim().slice(0, 400) }
+        : {}),
+      ...(aspectRatio ? { aspectRatio } : {}),
+      ...(img.quality === 'uhd' || img.quality === 'hd' || img.quality === 'standard'
+        ? { quality: img.quality }
+        : {}),
+      source:
+        img.source === 'generated' || img.source === 'edited' ? img.source : 'uploaded',
+      ...(typeof img.revisedFromId === 'string' && img.revisedFromId.trim()
+        ? { revisedFromId: img.revisedFromId.trim().slice(0, 80) }
+        : {}),
+      ...(typeof img.conversationId === 'string' && img.conversationId.trim()
+        ? { conversationId: img.conversationId.trim().slice(0, 80) }
+        : {}),
+      createdAt: toIsoSafe(img.createdAt, new Date().toISOString()),
+      ...(typeof img.updatedAt === 'string' && img.updatedAt.trim()
+        ? { updatedAt: toIsoSafe(img.updatedAt, new Date().toISOString()) }
+        : {}),
+    });
+    if (out.length >= 6) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeChatGeneratedDocs(raw: unknown): GeneratedDocumentRecord[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: GeneratedDocumentRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Partial<GeneratedDocumentRecord>;
+    const id = typeof d.id === 'string' ? d.id.trim().slice(0, 80) : '';
+    const fileName = typeof d.fileName === 'string' ? d.fileName.trim().slice(0, 140) : '';
+    const downloadUrl = typeof d.downloadUrl === 'string' ? d.downloadUrl.trim().slice(0, 220) : '';
+    const previewUrl = typeof d.previewUrl === 'string' ? d.previewUrl.trim().slice(0, 220) : '';
+    if (!id || !fileName || !isUniversalDocumentFormat(d.format) || !downloadUrl.startsWith('/api/documents/')) {
+      continue;
+    }
+    out.push({
+      id,
+      title: typeof d.title === 'string' && d.title.trim() ? d.title.trim().slice(0, 140) : fileName,
+      ...(typeof d.subtitle === 'string' && d.subtitle.trim() ? { subtitle: d.subtitle.trim().slice(0, 200) } : {}),
+      fileName,
+      format: d.format,
+      mimeType: typeof d.mimeType === 'string' ? d.mimeType.slice(0, 120) : 'application/octet-stream',
+      category: (typeof d.category === 'string' ? d.category : 'general') as DocumentCategory,
+      sizeBytes: typeof d.sizeBytes === 'number' && Number.isFinite(d.sizeBytes) ? Math.max(0, Math.round(d.sizeBytes)) : 0,
+      verified: Boolean(d.verified),
+      verificationSummary: typeof d.verificationSummary === 'string' ? d.verificationSummary.slice(0, 240) : '',
+      downloadUrl,
+      previewUrl: previewUrl.startsWith('/api/documents/') ? previewUrl : `/api/documents/${id}/preview`,
+      ...(typeof d.groupId === 'string' && d.groupId.trim() ? { groupId: d.groupId.trim().slice(0, 80) } : {}),
+      ...(typeof d.version === 'number' && Number.isFinite(d.version) ? { version: d.version } : {}),
+      ...(typeof d.variantLabel === 'string' && d.variantLabel.trim() ? { variantLabel: d.variantLabel.trim().slice(0, 60) } : {}),
+      ...(typeof d.sourcePrompt === 'string' && d.sourcePrompt.trim() ? { sourcePrompt: d.sourcePrompt.trim().slice(0, 500) } : {}),
+      ...(typeof d.summary === 'string' && d.summary.trim() ? { summary: d.summary.trim().slice(0, 500) } : {}),
+      createdAt: toIsoSafe(d.createdAt, new Date().toISOString()),
+      ...(typeof d.updatedAt === 'string' && d.updatedAt.trim() ? { updatedAt: toIsoSafe(d.updatedAt, new Date().toISOString()) } : {}),
+    });
+    if (out.length >= 10) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function sanitizeChatMessage(raw: unknown): ChatMessage | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Partial<ChatMessage> & { role?: string };
@@ -355,12 +456,16 @@ function sanitizeChatMessage(raw: unknown): ChatMessage | null {
       : `msg_${Math.random().toString(36).slice(2, 10)}`;
   const text = typeof m.text === 'string' ? m.text.slice(0, MAX_MESSAGE_TEXT_CHARS) : '';
   const createdAt = toIsoSafe(m.createdAt, new Date().toISOString());
+  const images = sanitizeChatImages(m.images);
+  const generatedDocuments = sanitizeChatGeneratedDocs(m.generatedDocuments);
 
   return {
     id,
     role,
     text,
     createdAt,
+    ...(images ? { images } : {}),
+    ...(generatedDocuments ? { generatedDocuments } : {}),
     ...(typeof m.editedAt === 'string' ? { editedAt: m.editedAt.slice(0, 40) } : {}),
     ...(Array.isArray(m.toolCalls) ? { toolCalls: m.toolCalls.slice(0, 20) } : {}),
     ...(typeof m.isError === 'boolean' ? { isError: m.isError } : {}),

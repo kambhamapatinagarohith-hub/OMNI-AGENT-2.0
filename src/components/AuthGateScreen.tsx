@@ -14,12 +14,15 @@ import {
   MailCheck,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import {
   LoginFailureError,
   completeMfaLogin,
   confirmPasswordReset,
+  continueAsGuest,
+  convertGuestSessionApi,
   exchangeFirebaseIdTokenForSession,
   isMfaChallengeResponse,
   loginOperator,
@@ -30,6 +33,8 @@ import {
   signupPublicUser,
   verifyEmailCode,
   type AuthStatusState,
+  type GuestConversionApiResult,
+  type GuestConversionPayload,
   type OperatorUser,
 } from '../lib/autonomousClient';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -42,6 +47,11 @@ import {
   OFFICIAL_BRANDING,
   PRIVACY_GOVERNANCE_POINTS,
 } from '../lib/branding';
+import {
+  GUEST_CONVERSION_PROMPTS,
+  GUEST_TRANSFER_COPY,
+  type GuestConversionReason,
+} from '../lib/guestAccess';
 import { shouldSkipLaunchIntro } from '../lib/launchScene';
 import { STATUS_TONE_STYLES } from '../lib/statusTone';
 import {
@@ -64,11 +74,25 @@ type AuthViewMode =
   | 'setup';
 type GateStage = 'launch' | 'auth';
 
+export interface GuestConversionContextProps {
+  activeGuestToken: string;
+  reason: GuestConversionReason;
+  initialMode: 'register' | 'login';
+  guestConversations: Array<{
+    id: string;
+    title: string;
+    messages: Array<{ role: 'user' | 'assistant'; text: string; createdAt?: string }>;
+    updatedAt: string;
+  }>;
+  onCancelToGuest: () => void;
+}
+
 interface AuthGateScreenProps {
   authStatus: AuthStatusState;
   resolvedTheme?: ResolvedTheme;
   sessionNotice?: string;
-  onAuthenticated: (user: OperatorUser) => void;
+  guestConversionContext?: GuestConversionContextProps | null;
+  onAuthenticated: (user: OperatorUser, guestConversion?: GuestConversionApiResult) => void;
   onOpenAbout: () => void;
 }
 
@@ -76,6 +100,7 @@ export function AuthGateScreen({
   authStatus,
   resolvedTheme = 'dark',
   sessionNotice,
+  guestConversionContext = null,
   onAuthenticated,
   onOpenAbout,
 }: AuthGateScreenProps) {
@@ -126,8 +151,177 @@ export function AuthGateScreen({
   const [successMsg, setSuccessMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
+  const [isGuestStarting, setIsGuestStarting] = useState(false);
+  const [guestError, setGuestError] = useState('');
+  const [transferDecision, setTransferDecision] = useState<'transfer' | 'fresh' | null>(null);
+  const [selectedTransferIds, setSelectedTransferIds] = useState<string[]>([]);
   const signupAttemptKeyRef = useRef<{ email: string; key: string } | null>(null);
   const googleAuthEnabled = isFirebaseConfigured && authStatus.firebaseConfigured !== false;
+
+  useEffect(() => {
+    if (!guestConversionContext) {
+      setTransferDecision(null);
+      setSelectedTransferIds([]);
+      return;
+    }
+    setInstantLaunchReveal(true);
+    setStage('auth');
+    setMobileAuthFirst(true);
+    setMode(guestConversionContext.initialMode);
+    setSelectedTransferIds(guestConversionContext.guestConversations.map((c) => c.id));
+    setTransferDecision(null);
+    setError('');
+    setSuccessMsg('');
+  }, [guestConversionContext]);
+
+  const handleContinueAsGuest = async () => {
+    if (isSubmitting || isGoogleSubmitting || isGuestStarting) return;
+    setGuestError('');
+    setError('');
+    setIsGuestStarting(true);
+    try {
+      const res = await continueAsGuest();
+      onAuthenticated(res.user);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start guest preview.';
+      setGuestError(msg);
+      if (stage === 'auth') {
+        setError(msg);
+      }
+    } finally {
+      setIsGuestStarting(false);
+    }
+  };
+
+  const resolveGuestConversionPayload = (
+    requireExplicitIfChatsExist: boolean
+  ): GuestConversionPayload | undefined | 'BLOCKED' => {
+    if (!guestConversionContext) return undefined;
+    if (guestConversionContext.guestConversations.length === 0) {
+      return {
+        guestToken: guestConversionContext.activeGuestToken,
+        decision: 'fresh',
+        consent: false,
+      };
+    }
+    if (transferDecision === null) {
+      if (requireExplicitIfChatsExist) {
+        setError(
+          `Please choose "${GUEST_TRANSFER_COPY.yesLabel}" or "${GUEST_TRANSFER_COPY.noLabel}" before continuing.`
+        );
+        return 'BLOCKED';
+      }
+      return {
+        guestToken: guestConversionContext.activeGuestToken,
+        decision: 'fresh',
+        consent: false,
+      };
+    }
+    if (transferDecision === 'transfer') {
+      if (selectedTransferIds.length === 0) {
+        setError(
+          'Select at least one guest conversation to transfer, or select "NO, START FRESH."'
+        );
+        return 'BLOCKED';
+      }
+      return {
+        guestToken: guestConversionContext.activeGuestToken,
+        decision: 'transfer',
+        consent: true,
+        conversationIds: selectedTransferIds,
+      };
+    }
+    return {
+      guestToken: guestConversionContext.activeGuestToken,
+      decision: 'fresh',
+      consent: false,
+    };
+  };
+
+  const toggleTransferConversationId = (id: string) => {
+    setSelectedTransferIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const renderGuestTransferSection = () => {
+    if (!guestConversionContext || guestConversionContext.guestConversations.length === 0) {
+      return null;
+    }
+    const convs = guestConversionContext.guestConversations;
+    return (
+      <div
+        data-testid="guest-transfer-consent-card"
+        className="rounded-xl border border-blue-200 bg-blue-50/75 p-3.5 text-xs dark:border-sky-400/35 dark:bg-[#0b1f42]"
+      >
+        <p className="font-semibold leading-snug text-slate-900 dark:text-white">
+          {GUEST_TRANSFER_COPY.question}
+        </p>
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+          {GUEST_TRANSFER_COPY.consentHelper}
+        </p>
+
+        <div className="mt-2.5 space-y-2">
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-blue-200/80 bg-white/90 px-3 py-2 font-semibold text-slate-800 transition-colors hover:border-blue-400 dark:border-[#24437a] dark:bg-[#07142b] dark:text-slate-100">
+            <input
+              type="radio"
+              name="guest-transfer-decision"
+              data-testid="guest-transfer-yes-radio"
+              checked={transferDecision === 'transfer'}
+              onChange={() => {
+                setTransferDecision('transfer');
+                if (selectedTransferIds.length === 0) {
+                  setSelectedTransferIds(convs.map((c) => c.id));
+                }
+                setError('');
+              }}
+              className="h-3.5 w-3.5 text-[#2563eb]"
+            />
+            <span>{GUEST_TRANSFER_COPY.yesLabel}</span>
+          </label>
+
+          {transferDecision === 'transfer' && (
+            <div className="ml-2 space-y-1.5 rounded-lg border border-blue-100 bg-white/80 p-2.5 dark:border-[#1c3666] dark:bg-[#061124]">
+              {convs.map((conv) => (
+                <label
+                  key={conv.id}
+                  className="flex cursor-pointer items-center justify-between gap-2 text-[11px] text-slate-700 dark:text-slate-200"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedTransferIds.includes(conv.id)}
+                      onChange={() => toggleTransferConversationId(conv.id)}
+                      className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 text-[#2563eb]"
+                    />
+                    <span className="truncate font-medium">{conv.title || 'Guest Chat'}</span>
+                  </span>
+                  <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
+                    {conv.messages.length} msgs
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white/90 px-3 py-2 font-semibold text-slate-700 transition-colors hover:border-slate-400 dark:border-[#24437a] dark:bg-[#07142b] dark:text-slate-200">
+            <input
+              type="radio"
+              name="guest-transfer-decision"
+              data-testid="guest-transfer-no-radio"
+              checked={transferDecision === 'fresh'}
+              onChange={() => {
+                setTransferDecision('fresh');
+                setError('');
+              }}
+              className="h-3.5 w-3.5 text-[#2563eb]"
+            />
+            <span>{GUEST_TRANSFER_COPY.noLabel}</span>
+          </label>
+        </div>
+      </div>
+    );
+  };
 
   const getOrCreateSignupIdempotencyKey = (normalizedEmail: string): string => {
     if (signupAttemptKeyRef.current?.email === normalizedEmail) {
@@ -175,6 +369,12 @@ export function AuthGateScreen({
         : mode === 'register'
           ? 'register'
           : 'login');
+    const resolvedGuestConv =
+      intent !== 'super_admin_login' ? resolveGuestConversionPayload(true) : undefined;
+    if (resolvedGuestConv === 'BLOCKED') {
+      setIsGoogleSubmitting(false);
+      return;
+    }
     try {
       const { idToken, reconcile } = await signInWithGoogleAndVerifyProfile(intent);
       if (!reconcile.verifiedFromServer) {
@@ -186,8 +386,9 @@ export function AuthGateScreen({
         intent,
         channel: intent === 'super_admin_login' ? 'super_admin' : 'user',
         ...(sessionPreset !== 'saved' ? { sessionDurationPreset: sessionPreset } : {}),
+        ...(resolvedGuestConv ? { guestConversion: resolvedGuestConv } : {}),
       });
-      onAuthenticated(exchanged.user);
+      onAuthenticated(exchanged.user, exchanged.guestConversion);
     } catch (err) {
       await signOutFirebaseIfActive().catch(() => {});
       const errCode =
@@ -259,6 +460,10 @@ export function AuthGateScreen({
       setError('Please enter your email address and password.');
       return;
     }
+    const resolvedGuestConv = resolveGuestConversionPayload(true);
+    if (resolvedGuestConv === 'BLOCKED') {
+      return;
+    }
     setIsSubmitting(true);
     try {
       const result = await loginOperator({
@@ -275,7 +480,15 @@ export function AuthGateScreen({
         switchMode('mfa', { preserveSuccess: true });
         return;
       }
-      onAuthenticated(result);
+      let guestConversionResult: GuestConversionApiResult | undefined;
+      if (resolvedGuestConv) {
+        try {
+          guestConversionResult = await convertGuestSessionApi(resolvedGuestConv);
+        } catch {
+          // Non-fatal fallback: registered login still succeeded
+        }
+      }
+      onAuthenticated(result, guestConversionResult);
     } catch (err) {
       if (err instanceof LoginFailureError && err.code === 'EMAIL_UNVERIFIED') {
         setUnverifiedLoginEmail(trimmedEmail);
@@ -352,7 +565,16 @@ export function AuthGateScreen({
       });
       setMfaChallengeToken(null);
       setMfaCode('');
-      onAuthenticated(completed.user);
+      let guestConversionResult: GuestConversionApiResult | undefined;
+      const resolvedGuestConv = resolveGuestConversionPayload(false);
+      if (resolvedGuestConv && resolvedGuestConv !== 'BLOCKED') {
+        try {
+          guestConversionResult = await convertGuestSessionApi(resolvedGuestConv);
+        } catch {
+          // Non-fatal fallback
+        }
+      }
+      onAuthenticated(completed.user, guestConversionResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid verification code.');
     } finally {
@@ -384,6 +606,10 @@ export function AuthGateScreen({
     }
     if (!privacyConsent) {
       setError('Please accept the Privacy & Data Governance Notice to create your account.');
+      return;
+    }
+    const resolvedGuestConv = resolveGuestConversionPayload(true);
+    if (resolvedGuestConv === 'BLOCKED') {
       return;
     }
 
@@ -441,12 +667,20 @@ export function AuthGateScreen({
       setError('Please enter the 6-digit verification code.');
       return;
     }
+    const resolvedGuestConv = resolveGuestConversionPayload(true);
+    if (resolvedGuestConv === 'BLOCKED') {
+      return;
+    }
     setIsSubmitting(true);
     try {
-      const user = await verifyEmailCode({ email: targetEmail, code: cleanCode });
+      const verified = await verifyEmailCode({
+        email: targetEmail,
+        code: cleanCode,
+        ...(resolvedGuestConv ? { guestConversion: resolvedGuestConv } : {}),
+      });
       setOtpCode('');
       setPreviewCode(null);
-      onAuthenticated(user);
+      onAuthenticated(verified.user, verified.guestConversion);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid or expired verification code.');
     } finally {
@@ -603,8 +837,11 @@ export function AuthGateScreen({
         <CinematicLaunchScreen
           instantReveal={instantLaunchReveal}
           theme={resolvedTheme}
+          isGuestStarting={isGuestStarting}
+          guestError={guestError}
           onSelectRegister={() => openAuthStage('register', true)}
           onSelectLogin={() => openAuthStage('login', true)}
+          onSelectGuest={() => void handleContinueAsGuest()}
           onSelectWhatsNew={() => openAuthStage('register', false)}
           onOpenAbout={onOpenAbout}
         />
@@ -618,7 +855,7 @@ export function AuthGateScreen({
             <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
               <button
                 type="button"
-                onClick={returnToLaunch}
+                onClick={guestConversionContext ? guestConversionContext.onCancelToGuest : returnToLaunch}
                 className="group flex min-w-0 items-center gap-2.5 text-left transition-opacity hover:opacity-90 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 dark:focus-visible:outline-sky-400"
               >
                 <OmniAgentLogo className="h-8 w-8 shrink-0 drop-shadow-[0_2px_8px_rgba(37,99,235,0.2)] dark:drop-shadow-[0_0_12px_rgba(56,189,248,0.35)]" />
@@ -628,15 +865,27 @@ export function AuthGateScreen({
               </button>
 
               <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-                <button
-                  type="button"
-                  onClick={returnToLaunch}
-                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300 dark:hover:text-sky-200 dark:focus-visible:outline-sky-400"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Launch Screen</span>
-                  <span className="sm:hidden">Back</span>
-                </button>
+                {guestConversionContext ? (
+                  <button
+                    type="button"
+                    data-testid="return-to-guest-preview-btn"
+                    onClick={guestConversionContext.onCancelToGuest}
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300 dark:hover:text-sky-200 dark:focus-visible:outline-sky-400"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Return to Guest Preview</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={returnToLaunch}
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300 dark:hover:text-sky-200 dark:focus-visible:outline-sky-400"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Launch Screen</span>
+                    <span className="sm:hidden">Back</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => switchMode('login', { scrollToForm: true })}
@@ -823,6 +1072,25 @@ export function AuthGateScreen({
                     >
                       Admin Setup
                     </button>
+                  </div>
+                )}
+
+                {guestConversionContext && (
+                  <div
+                    role="status"
+                    data-testid="guest-conversion-auth-banner"
+                    className="omni-notice-enter flex items-start gap-2.5 rounded-xl border border-blue-200 bg-blue-50/90 px-3.5 py-2.5 text-xs font-medium text-blue-950 dark:border-sky-400/35 dark:bg-[#0b1f42] dark:text-sky-100"
+                  >
+                    <span
+                      className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-600/10 text-blue-700 dark:bg-sky-400/15 dark:text-sky-300"
+                      aria-hidden="true"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                    </span>
+                    <span className="leading-relaxed">
+                      {GUEST_CONVERSION_PROMPTS[guestConversionContext.reason]?.message ??
+                        GUEST_CONVERSION_PROMPTS.general.message}
+                    </span>
                   </div>
                 )}
 
@@ -1067,6 +1335,28 @@ export function AuthGateScreen({
                         </button>
                         <p className="text-center text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
                           Recommended — persists your profile and chats permanently in Cloud Firestore across redeployments.
+                        </p>
+                      </div>
+                    )}
+
+                    {renderGuestTransferSection()}
+
+                    {!guestConversionContext && (
+                      <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-[#1e3a6d]">
+                        <button
+                          type="button"
+                          data-testid="login-continue-as-guest-btn"
+                          disabled={isSubmitting || isGoogleSubmitting || isGuestStarting}
+                          onClick={() => void handleContinueAsGuest()}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50/80 px-4 py-2 text-xs font-semibold text-[#1d4ed8] whitespace-nowrap transition-colors hover:border-blue-400 hover:bg-blue-100/80 disabled:cursor-not-allowed disabled:opacity-60 dark:border-sky-400/35 dark:bg-[#091d40] dark:text-sky-200 dark:hover:border-sky-300/70 dark:hover:bg-[#0f2957]"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {isGuestStarting ? 'Starting Guest Preview...' : 'Continue as Guest'}
+                          </span>
+                        </button>
+                        <p className="text-center text-[10.5px] text-slate-500 dark:text-slate-400">
+                          Try intelligent AI chat immediately with zero personal information.
                         </p>
                       </div>
                     )}
@@ -1460,13 +1750,15 @@ export function AuthGateScreen({
                       )}
                     </div>
 
+                    {renderGuestTransferSection()}
+
                     <button
                       type="submit"
                       disabled={isSubmitting || isGoogleSubmitting}
                       className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563eb] px-4 py-2.5 text-xs font-bold tracking-wider text-white uppercase transition-colors hover:bg-[#1d4ed8] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isSubmitting ? 'Creating Account...' : 'REGISTER'}</span>
+                      <span>{isSubmitting ? 'Creating Account...' : 'REGISTER FOR FREE'}</span>
                     </button>
 
                     {googleAuthEnabled && (
@@ -1589,6 +1881,8 @@ export function AuthGateScreen({
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-center font-mono text-lg font-bold tracking-[0.35em] text-slate-900 tabular-nums placeholder:text-slate-300 focus:border-[#2563eb] focus:ring-2 focus:ring-[#2563eb]/15 focus:outline-none dark:border-[#24437a] dark:bg-[#0b1b38] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-sky-400"
                       />
                     </div>
+
+                    {renderGuestTransferSection()}
 
                     <button
                       type="submit"

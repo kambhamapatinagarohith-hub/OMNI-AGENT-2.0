@@ -1,18 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   ArrowUpRight,
   Check,
   Cloud,
   Copy,
+  Download,
   ExternalLink,
   FolderKanban,
   HardDrive,
+  ImagePlus,
   Layers,
+  Paperclip,
   Pencil,
   RotateCcw,
   Send,
   Share2,
+  Sparkles,
   Square,
   ThumbsDown,
   ThumbsUp,
@@ -28,8 +33,13 @@ import {
   stripMarkdownForSpeech,
 } from '../lib/chatResponseHelpers';
 import { evaluateIntelligentFollowUps } from '../lib/conversationExperience';
+import type { GeneratedDocumentRecord } from '../lib/documentEngineShared';
 import type { AttachedDocument } from '../lib/documents';
 import { readDeviceFiles } from '../lib/documentClient';
+import {
+  IMAGE_EXPORT_FORMAT_OPTIONS,
+  type ImageExportFormat,
+} from '../lib/imageExportClient';
 import {
   computeEditorRows,
   getTurnDeletionScope,
@@ -38,9 +48,14 @@ import {
 } from '../lib/messageActions';
 import type { QuickPrompt } from '../lib/prompts';
 import type { ProjectItem } from '../lib/sessions';
-import type { ChatMessage } from '../types/chat';
+import type { ChatImageAttachment, ChatMessage } from '../types/chat';
+import {
+  AuthenticatedImage,
+  downloadAuthenticatedImage,
+} from './AuthenticatedImage';
 import { AutonomousTaskCard } from './AutonomousTaskCard';
 import { renderCategoryIcon } from './DocumentLibraryModal';
+import { GeneratedDocumentCard } from './GeneratedDocumentCard';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { estimateReadTime } from '../lib/readTime';
 import {
@@ -54,11 +69,21 @@ interface MessageListProps {
   messages: ChatMessage[];
   isLoading: boolean;
   isCompactLandscape?: boolean;
+  isGuest?: boolean;
   quickPrompts: QuickPrompt[];
   activeProject: ProjectItem | null;
   attachedDocuments: AttachedDocument[];
   autonomousTasks: AutonomousTask[];
   savedCloudArtifactIds?: Set<string>;
+  onInspectDocument?: (doc: GeneratedDocumentRecord) => void;
+  onEditGeneratedImage?: (image: ChatImageAttachment) => void;
+  onRenameDocument?: (doc: GeneratedDocumentRecord, newTitle: string) => Promise<void> | void;
+  onDeleteDocument?: (doc: GeneratedDocumentRecord) => void;
+  onRenameImage?: (image: ChatImageAttachment, newTitle: string) => Promise<void> | void;
+  onRegenerateImage?: (image: ChatImageAttachment) => Promise<void> | void;
+  onDeleteImage?: (image: ChatImageAttachment) => void;
+  onTriggerWelcomeUploadImage?: () => void;
+  onTriggerWelcomeImageStudio?: () => void;
   onSelectQuickPrompt: (prompt: string) => void;
   onRetryLastError?: () => void;
   onOpenDocumentPicker: (tab: 'device' | 'cloud') => void;
@@ -105,14 +130,31 @@ function formatMessageTime(iso: string): string {
   }).format(date);
 }
 
+function formatLatency(latencyMs?: number): string | null {
+  if (typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs <= 0) return null;
+  if (latencyMs >= 1000) return `${(latencyMs / 1000).toFixed(1)}s`;
+  return `${Math.round(latencyMs)}ms`;
+}
+
 export function MessageList({
   messages,
   isLoading,
   isCompactLandscape = false,
+  isGuest = false,
+  quickPrompts,
   activeProject,
   attachedDocuments,
   autonomousTasks,
   savedCloudArtifactIds,
+  onInspectDocument,
+  onEditGeneratedImage,
+  onRenameDocument,
+  onDeleteDocument,
+  onRenameImage,
+  onRegenerateImage,
+  onDeleteImage,
+  onTriggerWelcomeUploadImage,
+  onTriggerWelcomeImageStudio,
   onSelectQuickPrompt,
   onRetryLastError,
   onOpenDocumentPicker,
@@ -134,8 +176,18 @@ export function MessageList({
   onSubmitFeedback,
 }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const autoScrollUntilRef = useRef(0);
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const speechRunIdRef = useRef(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    image: ChatImageAttachment;
+    objectUrl: string;
+  } | null>(null);
+  const [lightboxExportFormat, setLightboxExportFormat] = useState<ImageExportFormat>('png');
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [sharedMsgId, setSharedMsgId] = useState<string | null>(null);
@@ -157,6 +209,8 @@ export function MessageList({
 
   useEffect(() => {
     setVisibleLimit(40);
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
   }, [conversationRootId]);
 
   const hiddenCount =
@@ -432,15 +486,70 @@ export function MessageList({
     ? autonomousTasks.find((t) => t.id === lastMsg.autonomousTaskId)
     : undefined;
   const streamSignature = `${lastMsg?.id ?? ''}:${lastMsg?.text.length ?? 0}:${
-    lastMsg?.toolCalls?.length ?? 0
-  }:${linkedTask?.updatedAt ?? ''}`;
+    lastMsg?.images?.length ?? 0
+  }:${lastMsg?.toolCalls?.length ?? 0}:${linkedTask?.updatedAt ?? ''}`;
+
+  const handleScrollMessages = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 120;
+    const movedUpward = el.scrollTop < lastScrollTopRef.current - 4;
+    const inAutoScrollWindow = Date.now() < autoScrollUntilRef.current;
+    lastScrollTopRef.current = el.scrollTop;
+
+    if (nearBottom) {
+      isNearBottomRef.current = true;
+      setShowJumpToLatest(false);
+      return;
+    }
+
+    if (movedUpward || !inAutoScrollWindow) {
+      isNearBottomRef.current = false;
+      setShowJumpToLatest(true);
+    }
+  };
+
+  const scrollToLatest = (behavior: ScrollBehavior = 'smooth') => {
+    const el = scrollContainerRef.current;
+    isNearBottomRef.current = true;
+    autoScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 500 : 180);
+    setShowJumpToLatest(false);
+    if (behavior === 'auto' && el) {
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior, block: 'end' });
+    }
+  };
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({
-      behavior: isLoading ? 'auto' : 'smooth',
-      block: 'end',
-    });
-  }, [messages.length, isLoading, streamSignature]);
+    if (messages.length === 0) return;
+    const el = scrollContainerRef.current;
+    const userJustSent = lastMsg?.role === 'user';
+    if (userJustSent) {
+      isNearBottomRef.current = true;
+      autoScrollUntilRef.current = Date.now() + 500;
+      setShowJumpToLatest(false);
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+        lastScrollTopRef.current = el.scrollTop;
+      } else {
+        bottomRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+      }
+      return;
+    }
+    if (isNearBottomRef.current) {
+      autoScrollUntilRef.current = Date.now() + 450;
+      setShowJumpToLatest(false);
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+        lastScrollTopRef.current = el.scrollTop;
+      } else {
+        bottomRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+      }
+    }
+  }, [messages.length, isLoading, streamSignature, lastMsg?.role]);
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer?.types?.includes('Files')) {
@@ -588,18 +697,123 @@ export function MessageList({
 
       {messages.length === 0 ? (
         <div
+          data-testid="omni-welcome-screen"
           className={`flex flex-1 overflow-y-auto ${
-            isCompactLandscape ? 'px-4 py-3 sm:px-6 sm:py-4' : 'px-4 py-8 sm:px-8 sm:py-12'
+            isCompactLandscape ? 'px-4 py-4 sm:px-6 sm:py-5' : 'px-4 py-8 sm:px-8 sm:py-12'
           }`}
         >
           <div className="m-auto w-full max-w-2xl text-center">
-            <h1 className="font-['Outfit',var(--font-display)] text-[clamp(1.2rem,1.6vw+0.82rem,1.75rem)] font-semibold leading-[1.25] tracking-[-0.022em] text-[#141b3a] text-balance dark:text-slate-50">
-              Hi, I'm the Omni Agent how can i help you?
+            <p className="font-cinema text-[11px] font-bold tracking-[0.26em] text-[#2563eb] uppercase dark:text-sky-300">
+              OMNI AGENT 2.0
+            </p>
+            <h1 className="omni-welcome-heading font-display mt-2.5 text-[clamp(1.75rem,2.4vw+1rem,2.75rem)] font-bold leading-[1.15] tracking-[-0.03em] text-balance">
+              Intelligence Without Boundaries.
             </h1>
+            <p className="mx-auto mt-3 max-w-xl text-[14.5px] sm:text-[15.5px] leading-relaxed text-[#475569] dark:text-slate-300">
+              One intelligent workspace for conversations, creativity and autonomous productivity.
+            </p>
+            <p className="mt-6 text-xs font-semibold tracking-wide text-[#1e295b] uppercase dark:text-slate-200">
+              What would you like to accomplish today?
+            </p>
+
+            {/* Clean prompt starter links — subtle, zero clutter/badges */}
+            <div className="mx-auto mt-3.5 grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-2 text-left">
+              {(quickPrompts.length > 0
+                ? quickPrompts.slice(0, 4).map((qp) => ({
+                    label: qp.label,
+                    prompt: qp.prompt,
+                  }))
+                : isGuest
+                  ? [
+                      {
+                        label: 'Explain a technical architecture clearly',
+                        prompt: 'Compare event-driven microservices vs modular monoliths with trade-offs and a clear table.',
+                      },
+                      {
+                        label: 'Write production TypeScript code',
+                        prompt: 'Write a resilient TypeScript rate limiter with unit-testable sliding window logic.',
+                      },
+                      {
+                        label: 'Draft an executive launch brief',
+                        prompt: 'Draft a concise launch brief for an AI productivity platform with timeline and milestones.',
+                      },
+                      {
+                        label: 'Explore visual & document analysis',
+                        prompt: 'What insights can you extract from uploaded screenshots, diagrams, or spreadsheets?',
+                      },
+                    ]
+                  : [
+                      {
+                        label: 'Analyze & synthesize strategy',
+                        prompt: 'Create a structured quarterly engineering roadmap with clear deliverables and risks.',
+                      },
+                      {
+                        label: 'Debug & write clean code',
+                        prompt: 'Write a clean async retry helper in TypeScript with exponential backoff and jitter.',
+                      },
+                      {
+                        label: 'Create a visual concept',
+                        prompt: 'Generate a minimalist architectural visualization of a modern cobalt-blue AI workstation.',
+                      },
+                      {
+                        label: 'Analyze attached files',
+                        prompt: 'Summarize key action items, risks, and figures from my attached workspace documents.',
+                      },
+                    ]
+              ).map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => onSelectQuickPrompt(item.prompt)}
+                  className="group/wp flex items-center justify-between gap-2.5 rounded-xl border border-[#dce4f3] bg-white/85 px-3.5 py-2.5 text-[13px] font-medium text-[#1e295b] transition-all hover:border-[#2563eb]/50 hover:bg-[#f4f7ff] dark:border-[#1e315d] dark:bg-[#0b1633]/85 dark:text-slate-200 dark:hover:border-sky-400/50 dark:hover:bg-[#11214a]"
+                >
+                  <span className="truncate">{item.label}</span>
+                  <ArrowUpRight
+                    className="h-3.5 w-3.5 shrink-0 text-[#64748b] transition-transform group-hover/wp:translate-x-0.5 group-hover/wp:-translate-y-0.5 group-hover/wp:text-[#2563eb] dark:text-slate-400 dark:group-hover/wp:text-sky-300"
+                    aria-hidden="true"
+                  />
+                </button>
+              ))}
+            </div>
+
+            {/* Direct multimodal triggers */}
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => onOpenDocumentPicker('device')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
+              >
+                <Paperclip className="h-3.5 w-3.5 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                <span>Attach Documents</span>
+              </button>
+              {onTriggerWelcomeUploadImage && (
+                <button
+                  type="button"
+                  onClick={onTriggerWelcomeUploadImage}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
+                >
+                  <ImagePlus className="h-3.5 w-3.5 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                  <span>Analyze Image</span>
+                </button>
+              )}
+              {onTriggerWelcomeImageStudio && (
+                <button
+                  type="button"
+                  onClick={onTriggerWelcomeImageStudio}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#4f46e5] dark:text-indigo-300" aria-hidden="true" />
+                  <span>Create Image</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       ) : (
         <div
+          ref={scrollContainerRef}
+          onScroll={handleScrollMessages}
+          data-testid="chat-scroll-container"
           className={`flex-1 overflow-y-auto ${
             isCompactLandscape ? 'px-4 py-3 sm:px-6' : 'px-4 py-6 sm:px-8'
           }`}
@@ -718,11 +932,28 @@ export function MessageList({
                 }
 
                 return (
-                  <div key={msg.id} className="omni-msg-enter group flex justify-end">
+                  <div key={msg.id} className="omni-msg-enter group flex justify-end items-start gap-2.5">
                     <div className="flex max-w-[88%] flex-col items-end sm:max-w-[78%]">
-                      <div className="omni-user-bubble rounded-2xl rounded-br-md px-4 py-3 text-[15px] leading-relaxed text-white sm:px-5">
-                        <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                      </div>
+                      {msg.images && msg.images.length > 0 && (
+                        <div className="mb-2 flex flex-wrap justify-end gap-2">
+                          {msg.images.map((img) => (
+                            <AuthenticatedImage
+                              key={img.id}
+                              image={img}
+                              onPreview={(previewImg, objectUrl) =>
+                                setLightboxImage({ image: previewImg, objectUrl })
+                              }
+                              onEditImage={onEditGeneratedImage}
+                              className="max-w-[260px]"
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {msg.text.trim() && (
+                        <div className="omni-user-bubble rounded-2xl rounded-br-md px-4 py-3 text-[15px] leading-relaxed text-white sm:px-5">
+                          <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                        </div>
+                      )}
 
                       {isConfirmingDelete && onDeleteMessage && deletionScope ? (
                         <div
@@ -851,11 +1082,15 @@ export function MessageList({
               const hasCardBody =
                 !msg.isError &&
                 (Boolean(msg.text) ||
+                  Boolean(msg.images && msg.images.length > 0) ||
+                  Boolean(msg.generatedDocuments && msg.generatedDocuments.length > 0) ||
                   Boolean(msg.toolCalls && msg.toolCalls.length > 0) ||
                   Boolean(msg.autonomousTaskId));
               const errorTone = STATUS_TONE_STYLES.error;
               const processingTone = STATUS_TONE_STYLES.processing;
               const classifiedError = msg.isError ? classifyErrorHeading(msg.text) : null;
+              const formattedTime = formatMessageTime(msg.createdAt);
+              const formattedLatency = formatLatency(msg.latencyMs);
 
               return (
                 <div
@@ -866,24 +1101,30 @@ export function MessageList({
                       : 'omni-msg-enter'
                   }
                 >
-                  {!msg.isError && (readTime?.label || (isStreamingThisMessage && hasCardBody)) && (
+                  {!msg.isError && (readTime?.label || formattedTime || (isStreamingThisMessage && hasCardBody)) && (
                     <div
                       data-testid="assistant-message-header"
-                      className="mb-2.5 flex items-center gap-2 text-[11px] text-[#52607a] dark:text-slate-400"
+                      className="omni-readtime-header mb-3 flex items-center gap-3 select-none"
                     >
                       {isStreamingThisMessage && !readTime?.label ? (
-                        <span className="inline-flex items-center gap-1.5 font-medium text-[#3730a3] dark:text-indigo-300">
-                          <span className="omni-typing-dot h-1.5 w-1.5 rounded-full bg-[#4f46e5] dark:bg-indigo-400" aria-hidden="true" />
-                          <span>Responding</span>
+                        <span className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-[#4338ca] dark:text-indigo-300">
+                          Responding…
                         </span>
                       ) : readTime?.label ? (
                         <span
-                          className="font-mono tabular-nums tracking-[0.01em]"
+                          className="omni-readtime-label font-mono text-[11px] font-medium tracking-[0.06em] uppercase tabular-nums text-[#475569] dark:text-slate-300"
                           title={`${readTime.words} words`}
                         >
                           {readTime.label}
                         </span>
                       ) : null}
+                      <span className="omni-readtime-rule h-px flex-1" aria-hidden="true" />
+                      {(formattedTime || formattedLatency) && !isStreamingThisMessage && (
+                        <span className="font-mono text-[10.5px] tabular-nums text-[#64748b] dark:text-slate-400">
+                          {formattedTime}
+                          {formattedLatency ? ` · ${formattedLatency}` : ''}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -970,9 +1211,40 @@ export function MessageList({
                         </div>
                       </div>
                     </div>
-                  ) : msg.text ? (
+                  ) : msg.text || (msg.images && msg.images.length > 0) || (msg.generatedDocuments && msg.generatedDocuments.length > 0) ? (
                     <>
-                      <MarkdownRenderer content={msg.text} />
+                      {msg.images && msg.images.length > 0 && (
+                        <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {msg.images.map((img) => (
+                            <AuthenticatedImage
+                              key={img.id}
+                              image={img}
+                              onPreview={(previewImg, objectUrl) =>
+                                setLightboxImage({ image: previewImg, objectUrl })
+                              }
+                              onEditImage={onEditGeneratedImage}
+                              onRename={onRenameImage}
+                              onRegenerate={onRegenerateImage}
+                              onDelete={onDeleteImage}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {msg.text && <MarkdownRenderer content={msg.text} />}
+                      {msg.generatedDocuments && msg.generatedDocuments.length > 0 && (
+                        <div className="mt-4 space-y-2.5" aria-label="Generated documents">
+                          {msg.generatedDocuments.map((doc) => (
+                            <GeneratedDocumentCard
+                              key={doc.id}
+                              document={doc}
+                              onInspect={(targetDoc) => onInspectDocument?.(targetDoc)}
+                              onRename={onRenameDocument}
+                              onDelete={onDeleteDocument}
+                              onNotify={onNotify}
+                            />
+                          ))}
+                        </div>
+                      )}
                       {msg.groundingSources && msg.groundingSources.length > 0 && (
                         <div className="mt-4 rounded-xl border border-[#dce3f2] bg-[#f3f6fd]/85 px-3.5 py-3 dark:border-[#213362] dark:bg-[#09132c]">
                           <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#3730a3] dark:text-indigo-300">
@@ -1549,7 +1821,104 @@ export function MessageList({
           </div>
         </div>
       )}
+
+      {/* Floating Jump to Latest button when user scrolls up */}
+      {showJumpToLatest && messages.length > 0 && (
+        <button
+          type="button"
+          data-testid="jump-to-latest-btn"
+          onClick={() => scrollToLatest('smooth')}
+          className="omni-notice-enter absolute bottom-4 right-5 z-20 inline-flex items-center gap-1.5 rounded-full border border-[#cfd8ec] bg-white/95 px-3.5 py-2 text-xs font-semibold text-[#1e295b] shadow-lg backdrop-blur-sm transition-all hover:border-[#2563eb] hover:bg-[#eff6ff] dark:border-[#273f77] dark:bg-[#0d1936]/95 dark:text-sky-200 dark:hover:border-sky-400"
+        >
+          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Jump to latest</span>
+        </button>
+      )}
+
+      {/* Fullscreen Image Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Image preview"
+          data-testid="image-lightbox-modal"
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060d1f]/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#cfd8ec] bg-white text-[#141b3a] shadow-2xl dark:border-[#2a407a] dark:bg-[#081127] dark:text-slate-200"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e1e7f5] bg-[#f8faff] px-4 py-3 text-xs dark:border-[#1c2e5b] dark:bg-[#0c1631]">
+              <span className="min-w-0 flex-1 truncate font-semibold">
+                {lightboxImage.image.prompt ||
+                  lightboxImage.image.fileName ||
+                  'Visual Preview'}
+              </span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onEditGeneratedImage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const img = lightboxImage.image;
+                      setLightboxImage(null);
+                      onEditGeneratedImage(img);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#cfd8ec] bg-white px-3 py-1.5 font-semibold text-[#3730a3] hover:bg-[#eef2ff] dark:border-indigo-400/40 dark:bg-indigo-950/70 dark:text-indigo-200 dark:hover:bg-indigo-900"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Edit Image</span>
+                  </button>
+                )}
+                <select
+                  aria-label="Export image format"
+                  value={lightboxExportFormat}
+                  onChange={(e) => setLightboxExportFormat(e.target.value as ImageExportFormat)}
+                  className="rounded-lg border border-[#cfd8ec] bg-white px-2 py-1.5 font-mono text-[11px] font-semibold text-[#141b3a] focus:border-[#2563eb] focus:outline-none dark:border-[#24396b] dark:bg-[#081127] dark:text-slate-100"
+                >
+                  {IMAGE_EXPORT_FORMAT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadAuthenticatedImage(
+                      lightboxImage.image,
+                      lightboxExportFormat
+                    ).then((fileName) => {
+                      onNotify?.('success', `Saved ${fileName}`);
+                    })
+                  }
+                  className="omni-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download .{lightboxExportFormat.toUpperCase()}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(null)}
+                  aria-label="Close preview"
+                  className="rounded-lg p-1.5 text-[#52607a] hover:bg-[#e5ecfa] hover:text-[#141b3a] dark:text-slate-400 dark:hover:bg-[#14234a] dark:hover:text-white"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#eff3fb] p-4 dark:bg-[#040917]">
+              <img
+                src={lightboxImage.objectUrl}
+                alt={lightboxImage.image.prompt || lightboxImage.image.fileName || 'Preview'}
+                className="max-h-[75vh] max-w-full rounded-xl object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
 

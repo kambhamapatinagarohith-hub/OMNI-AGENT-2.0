@@ -458,16 +458,30 @@ function isPermanentConfigOrCancelError(err: unknown): boolean {
 }
 
 function formatRagContextForSpecialist(ragResult?: RagQueryResult | null): string {
-  if (!ragResult || !Array.isArray(ragResult.results) || ragResult.results.length === 0) {
+  if (!ragResult) return '';
+  if (!Array.isArray(ragResult.results) || ragResult.results.length === 0) {
+    if (
+      ragResult.lowConfidenceAbstention &&
+      ragResult.totalDocumentsScanned > 0 &&
+      ragResult.missingCoverageNotice
+    ) {
+      return `[RAG Grounding Notice]: ${ragResult.missingCoverageNotice}`;
+    }
     return '';
   }
-  return ragResult.results
+  const lines = ragResult.results
     .slice(0, 4)
     .map(
       (h, i) =>
-        `[${h.referenceCode || i + 1}] ${h.documentTitle} (${h.platform}): ${h.excerpt.slice(0, 650)}`
-    )
-    .join('\n');
+        `[${h.referenceCode || i + 1}] ${h.documentTitle} (${h.platform} · ${Math.round(h.combinedScore * 100)}%): ${h.excerpt.slice(0, 650)}`
+    );
+  if (ragResult.lowConfidenceAbstention && ragResult.missingCoverageNotice) {
+    lines.push(`[Confidence Caveat]: ${ragResult.missingCoverageNotice}`);
+  }
+  if (ragResult.outdatedWarnings.length > 0) {
+    lines.push(`[Outdated Source Warning]: ${ragResult.outdatedWarnings[0]}`);
+  }
+  return lines.join('\n');
 }
 
 function formatUpstreamOutputsText(upstreamOutputs: Record<string, string>): string {

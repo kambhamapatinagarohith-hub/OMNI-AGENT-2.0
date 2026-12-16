@@ -49,10 +49,12 @@ export const SPECIALIZED_AGENTS: SpecializedAgentProfile[] = [
   {
     id: 'report_generation',
     name: 'Report Generation Agent',
-    specialty: 'Automated creation of Word (.docx), Excel (.xlsx), PowerPoint (.pptx), and summaries',
+    specialty: 'Automated creation of PDF, Word (.docx), Excel (.xlsx), CSV, PowerPoint (.pptx), and summaries',
     allowedTools: [
+      'create_pdf_report',
       'create_word_doc',
       'create_excel_report',
+      'create_csv_export',
       'create_powerpoint_deck',
       'create_markdown_summary',
       'save_note',
@@ -134,7 +136,7 @@ export interface GeneratedOutputArtifact {
   id: string;
   taskId: string;
   fileName: string;
-  format: 'docx' | 'xlsx' | 'pptx' | 'md';
+  format: 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'csv' | 'md';
   mimeType: string;
   sizeBytes: number;
   createdAt: string;
@@ -546,9 +548,11 @@ export function evaluateTaskVerification(
 
   // Validate outputs if any report generation steps ran
   const outputTools = new Set([
+    'create_pdf_report',
     'create_word_doc',
     'create_excel_report',
     'create_powerpoint_deck',
+    'create_csv_export',
     'create_markdown_summary',
   ]);
   const expectedOutputsCount = completedSteps.filter((s) => outputTools.has(s.toolName)).length;

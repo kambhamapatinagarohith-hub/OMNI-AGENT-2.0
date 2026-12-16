@@ -198,6 +198,11 @@ import {
   type IdentityClass,
 } from './src/lib/superAdminGovernance.ts';
 import {
+  GUEST_CONVERSION_PROMPTS,
+  type GuestConversionDecision,
+  type GuestUsageSummary,
+} from './src/lib/guestAccess.ts';
+import {
   canAccessTenantResource,
   DEFAULT_TENANT_ID,
   isCrossTenantSuperAdmin,
@@ -261,6 +266,41 @@ import {
   sendPasswordResetCodeEmail,
   sendVerificationCodeEmail,
 } from './src/lib/emailService.ts';
+import {
+  ConfinedDocumentStore,
+  generateUniversalDocumentsFromPrompt,
+  performDocumentAction,
+  type DocumentOwnerContext,
+} from './src/lib/universalDocumentEngine.ts';
+import {
+  DOCUMENT_FORMAT_META,
+  normalizeUniversalFormat,
+  UNIVERSAL_DOCUMENT_FORMATS,
+  type DocumentCategory,
+  type EmbeddedDocumentVisual,
+  type GeneratedDocumentRecord,
+  type UniversalDocumentFormat,
+} from './src/lib/documentEngineShared.ts';
+import {
+  classifyImageGenerationError,
+  ConfinedMediaStore,
+  generateOrEditImageWithGemini,
+  validateAspectRatio,
+  validateImageQuality,
+  validateImageUploadPayload,
+} from './src/lib/imageService.ts';
+import { CreationsManager } from './src/lib/creationsManager.ts';
+import type {
+  CreationDeleteItemInput,
+  CreationKind,
+  CreationsFilterCategory,
+  CreationsSortMode,
+} from './src/lib/creationsShared.ts';
+import type { ChatImageAttachment } from './src/types/chat.ts';
+import {
+  classifyUnifiedChatIntent,
+  executeUnifiedChatOrchestration,
+} from './src/lib/unifiedAiCore.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -276,6 +316,7 @@ interface ChatRequestBody {
   messages?: IncomingMessage[];
   notes?: NoteItem[];
   documents?: Partial<AttachedDocument>[];
+  mediaIds?: string[];
   timeZone?: string;
   model?: string;
   roleId?: string;
@@ -425,10 +466,164 @@ const TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ['identifier'],
     },
   },
+  {
+    name: 'generate_document',
+    description:
+      'Create one or more real, formatted downloadable documents directly in Document Studio (supports pdf, docx, xlsx, pptx, csv, md, txt, rtf, html, json, xml, ods, odp) and save them to My Creations. Always call this tool when the user asks to generate, build, create, or export a file, report, resume, proposal, spreadsheet, or presentation.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        prompt: {
+          type: Type.STRING,
+          description: 'Full detailed instructions specifying what the document should contain and accomplish.',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Optional crisp title for the generated document.',
+        },
+        category: {
+          type: Type.STRING,
+          description:
+            'Optional category: "report", "proposal", "business_plan", "resume", "cover_letter", "technical_doc", "sop", "meeting_minutes", "project_plan", "invoice", "quotation", "spreadsheet", "presentation", "template", or "general".',
+        },
+        formats: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description:
+            'One or more output formats to generate (e.g. ["pdf"], ["docx", "pdf"], ["xlsx"], ["pptx"]). Defaults to ["pdf"].',
+        },
+        embedVisualMediaIds: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Optional existing generated/uploaded image IDs to embed inside the document.',
+        },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'edit_document',
+    description:
+      'Modify, rewrite sections, convert format, regenerate, or add a generated cover visual to an existing document in Document Studio. Uses the most recent document in this conversation unless docId is specified.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        docId: {
+          type: Type.STRING,
+          description: 'Optional specific document ID (e.g. "doc_..."). Omit to target the most recent document in this chat.',
+        },
+        action: {
+          type: Type.STRING,
+          description: 'One of: "edit", "convert", "regenerate", "add_cover_image". Defaults to "edit".',
+        },
+        instruction: {
+          type: Type.STRING,
+          description: 'Clear natural-language editing or cover visual instructions.',
+        },
+        targetFormat: {
+          type: Type.STRING,
+          description: 'Optional target format when converting or saving (e.g. "pdf", "docx", "pptx", "xlsx").',
+        },
+        coverImagePrompt: {
+          type: Type.STRING,
+          description: 'Optional prompt for generating a cover visual when action="add_cover_image".',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'generate_image',
+    description:
+      'Create an original image, illustration, poster, logo, diagram artwork, or banner directly in Image Studio (Standard, HD, or UHD resolution) and save it to My Creations. Always call this tool when the user asks to generate, draw, render, design, or create any visual.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        prompt: {
+          type: Type.STRING,
+          description: 'Rich visual description of the image to generate.',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Optional short title for the image asset.',
+        },
+        aspectRatio: {
+          type: Type.STRING,
+          description: 'Optional aspect ratio: "1:1", "16:9", "4:3", "3:4", or "9:16". Defaults to "1:1".',
+        },
+        quality: {
+          type: Type.STRING,
+          description: 'Optional quality tier: "standard", "hd", or "uhd". Defaults to "hd".',
+        },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'edit_image',
+    description:
+      'Modify, enhance, recolor, stylize, or transform an existing or uploaded image directly in Image Studio. Uses the most recent image in this conversation unless mediaId is provided.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mediaId: {
+          type: Type.STRING,
+          description: 'Optional media ID (e.g. "med_..."). Omit to edit the latest image in this conversation.',
+        },
+        instruction: {
+          type: Type.STRING,
+          description: 'Clear visual editing instruction describing the desired change.',
+        },
+        aspectRatio: {
+          type: Type.STRING,
+          description: 'Optional aspect ratio override ("1:1", "16:9", "4:3", "3:4", or "9:16").',
+        },
+        quality: {
+          type: Type.STRING,
+          description: 'Optional quality tier ("standard", "hd", or "uhd").',
+        },
+      },
+      required: ['instruction'],
+    },
+  },
+  {
+    name: 'list_my_creations',
+    description:
+      'List the current user or guest session documents and images stored in My Creations. Supports filtering by category ("all", "documents", "images", "recent"), format, or search query.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description: 'One of: "all", "documents", "images", "recent". Defaults to "all".',
+        },
+        query: {
+          type: Type.STRING,
+          description: 'Optional keyword search query matching asset title or filename.',
+        },
+        format: {
+          type: Type.STRING,
+          description: 'Optional format filter (e.g. "pdf", "png", "docx", "svg").',
+        },
+      },
+    },
+  },
 ];
 
+const STUDIO_TOOL_NAMES = new Set([
+  'generate_document',
+  'edit_document',
+  'generate_image',
+  'edit_image',
+  'list_my_creations',
+]);
 const geminiClientPool = new Map<string, GoogleGenAI>();
-const READONLY_CHAT_TOOLS = new Set(['calculate', 'get_current_datetime', 'read_notes']);
+const READONLY_CHAT_TOOLS = new Set([
+  'calculate',
+  'get_current_datetime',
+  'read_notes',
+  'list_my_creations',
+]);
 
 function createGeminiClient(apiVersion?: string): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -480,7 +675,9 @@ function getLastUserPromptText(messages?: IncomingMessage[]): string {
 function filterToolDeclarationsForAgent(allowedTools?: string[]): FunctionDeclaration[] {
   if (!Array.isArray(allowedTools)) return TOOL_DECLARATIONS;
   const allowedSet = new Set(allowedTools);
-  return TOOL_DECLARATIONS.filter((decl) => decl.name && allowedSet.has(decl.name));
+  return TOOL_DECLARATIONS.filter(
+    (decl) => decl.name && (allowedSet.has(decl.name) || STUDIO_TOOL_NAMES.has(decl.name))
+  );
 }
 
 function buildHybridToolParams(
@@ -535,11 +732,47 @@ async function sleepWithCancelCheck(
   return !isCancelled?.();
 }
 
-function executeToolCall(
+interface ToolExecutionState {
+  notes: NoteItem[];
+  notesMutated: boolean;
+  defaultTimeZone?: string;
+  documentStore?: ConfinedDocumentStore;
+  mediaStore?: ConfinedMediaStore;
+  creationsManager?: CreationsManager;
+  owner?: DocumentOwnerContext;
+  requester?: { requesterId: string; requesterEmail: string; isGuest: boolean };
+  conversationId?: string;
+  contextExcerpt?: string;
+  rawMediaIds?: string[];
+  generatedDocuments: GeneratedDocumentRecord[];
+  generatedImages: ChatImageAttachment[];
+  replacedDocumentId?: string;
+  onStudioStatus?: (message: string) => void;
+}
+
+const VALID_DOCUMENT_CATEGORIES = new Set<DocumentCategory>([
+  'report',
+  'proposal',
+  'business_plan',
+  'resume',
+  'cover_letter',
+  'technical_doc',
+  'sop',
+  'meeting_minutes',
+  'project_plan',
+  'invoice',
+  'quotation',
+  'spreadsheet',
+  'presentation',
+  'template',
+  'general',
+]);
+
+async function executeToolCall(
   name: string,
   args: Record<string, unknown>,
-  state: { notes: NoteItem[]; notesMutated: boolean; defaultTimeZone?: string }
-): { output: Record<string, unknown>; ok: boolean } {
+  state: ToolExecutionState
+): Promise<{ output: Record<string, unknown>; ok: boolean }> {
   try {
     switch (name) {
       case 'calculate': {
@@ -631,6 +864,475 @@ function executeToolCall(
           },
         };
       }
+      case 'generate_document': {
+        if (!state.documentStore || !state.owner) {
+          return {
+            ok: false,
+            output: { error: 'Document Studio session context is unavailable.' },
+          };
+        }
+        const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+        if (!prompt) {
+          return {
+            ok: false,
+            output: { error: 'Document generation requires a non-empty prompt.' },
+          };
+        }
+        const rawFormats = Array.isArray(args.formats)
+          ? args.formats.map((f) => String(f))
+          : typeof args.format === 'string'
+            ? [args.format]
+            : ['pdf'];
+        const normalizedFormats: UniversalDocumentFormat[] = [];
+        for (const f of rawFormats) {
+          const norm = normalizeUniversalFormat(f);
+          if (norm && !normalizedFormats.includes(norm) && UNIVERSAL_DOCUMENT_FORMATS.includes(norm)) {
+            normalizedFormats.push(norm);
+          }
+        }
+        const targetFormats: UniversalDocumentFormat[] =
+          normalizedFormats.length > 0 ? normalizedFormats.slice(0, 4) : ['pdf'];
+        const rawCat =
+          typeof args.category === 'string' ? (args.category.trim().toLowerCase() as DocumentCategory) : 'general';
+        const category: DocumentCategory = VALID_DOCUMENT_CATEGORIES.has(rawCat) ? rawCat : 'general';
+        const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : undefined;
+
+        const embeddedVisuals: EmbeddedDocumentVisual[] = [];
+        if (
+          Array.isArray(args.embedVisualMediaIds) &&
+          state.mediaStore &&
+          state.requester
+        ) {
+          for (const rawId of args.embedVisualMediaIds.slice(0, 3)) {
+            const mediaId = String(rawId || '').trim();
+            if (!mediaId) continue;
+            const owned = state.mediaStore.getOwnedMedia({
+              mediaId,
+              ...state.requester,
+            });
+            if (owned.ok) {
+              embeddedVisuals.push({
+                id: owned.entry.id,
+                title: owned.entry.title || 'Visual Asset',
+                caption: owned.entry.prompt || owned.entry.title || 'Embedded visual',
+                mimeType: owned.entry.mimeType,
+                svgMarkup:
+                  owned.entry.mimeType === 'image/svg+xml'
+                    ? owned.buffer.toString('utf8')
+                    : undefined,
+                aspectRatio: owned.entry.aspectRatio,
+                quality: owned.entry.quality,
+              });
+            }
+          }
+        }
+
+        state.onStudioStatus?.(
+          `Generating ${targetFormats.map((f) => f.toUpperCase()).join(' + ')} in Document Studio…`
+        );
+        const generated = await generateUniversalDocumentsFromPrompt({
+          store: state.documentStore,
+          prompt,
+          formats: targetFormats,
+          category,
+          title,
+          contextExcerpt: state.contextExcerpt,
+          embeddedVisuals: embeddedVisuals.length > 0 ? embeddedVisuals : undefined,
+          conversationId: state.conversationId,
+          owner: state.owner,
+        });
+        state.generatedDocuments.push(...generated.documents);
+
+        return {
+          ok: true,
+          output: {
+            status: 'generated',
+            title: generated.spec.title,
+            category: generated.spec.category,
+            summary: generated.spec.summary,
+            documents: generated.documents.map((d) => ({
+              id: d.id,
+              title: d.title,
+              fileName: d.fileName,
+              format: d.format,
+              formatLabel: DOCUMENT_FORMAT_META[d.format].shortLabel,
+              sizeBytes: d.sizeBytes,
+              downloadUrl: d.downloadUrl,
+              version: d.version,
+              verified: d.verified,
+            })),
+          },
+        };
+      }
+      case 'edit_document': {
+        if (!state.documentStore || !state.owner || !state.requester) {
+          return {
+            ok: false,
+            output: { error: 'Document Studio session context is unavailable.' },
+          };
+        }
+        const rawDocId = typeof args.docId === 'string' && args.docId.trim() ? args.docId.trim() : undefined;
+        const rawInstruction = typeof args.instruction === 'string' ? args.instruction.trim() : '';
+        const targetDoc = rawDocId
+          ? (() => {
+              const owned = state.documentStore!.getOwnedDocument({
+                docId: rawDocId,
+                ...state.requester!,
+              });
+              return owned.ok ? owned.entry : null;
+            })()
+          : state.documentStore.findMostRecentOwnedDocument({
+              ...state.requester,
+              conversationId: state.conversationId,
+              hint: rawInstruction,
+            });
+        if (!targetDoc) {
+          return {
+            ok: false,
+            output: {
+              error: 'No existing generated document matched this conversation. Use generate_document to create one first.',
+            },
+          };
+        }
+
+        const rawAction = typeof args.action === 'string' ? args.action.trim().toLowerCase() : 'edit';
+        const targetFormat =
+          typeof args.targetFormat === 'string'
+            ? normalizeUniversalFormat(args.targetFormat) ?? undefined
+            : undefined;
+
+        if (rawAction === 'add_cover_image') {
+          if (!state.mediaStore) {
+            return { ok: false, output: { error: 'Image Studio store is unavailable.' } };
+          }
+          const coverPrompt =
+            typeof args.coverImagePrompt === 'string' && args.coverImagePrompt.trim()
+              ? args.coverImagePrompt.trim()
+              : rawInstruction || `Executive cover artwork for "${targetDoc.title}"`;
+          state.onStudioStatus?.(`Creating cover artwork and embedding into "${targetDoc.title}"…`);
+          const rendered = await generateOrEditImageWithGemini({
+            mode: 'generate',
+            prompt: coverPrompt,
+            aspectRatio: '16:9',
+            quality: 'hd',
+          });
+          const savedImage = state.mediaStore.saveMediaBuffer({
+            buffer: rendered.buffer,
+            mimeType: rendered.mimeType,
+            ownerId: state.owner.ownerId,
+            ownerEmail: state.owner.ownerEmail,
+            ownerClass: state.owner.ownerClass,
+            tenantId: state.owner.tenantId,
+            title: `${targetDoc.title} Cover`,
+            prompt: coverPrompt,
+            aspectRatio: '16:9',
+            quality: 'hd',
+            source: 'generated',
+            conversationId: state.conversationId ?? targetDoc.conversationId,
+          });
+          state.generatedImages.push(savedImage.attachment);
+
+          const attachVisual: EmbeddedDocumentVisual = {
+            id: savedImage.attachment.id,
+            title: `${targetDoc.title} Cover Visual`,
+            caption: rendered.caption || coverPrompt,
+            mimeType: rendered.mimeType,
+            svgMarkup: rendered.mimeType === 'image/svg+xml' ? rendered.buffer.toString('utf8') : undefined,
+            aspectRatio: '16:9',
+            quality: 'hd',
+          };
+          const actionRes = await performDocumentAction({
+            store: state.documentStore,
+            docId: targetDoc.id,
+            ...state.requester,
+            owner: state.owner,
+            action: 'edit',
+            instruction: rawInstruction,
+            targetFormat: targetFormat ?? targetDoc.format,
+            attachVisuals: [attachVisual],
+            conversationId: state.conversationId ?? targetDoc.conversationId,
+          });
+          if (!actionRes.ok) {
+            return { ok: false, output: { error: actionRes.error } };
+          }
+          state.generatedDocuments.push(actionRes.payload.document);
+          state.replacedDocumentId = targetDoc.id;
+          return {
+            ok: true,
+            output: {
+              status: 'updated_with_cover',
+              document: {
+                id: actionRes.payload.document.id,
+                title: actionRes.payload.document.title,
+                fileName: actionRes.payload.document.fileName,
+                format: actionRes.payload.document.format,
+                version: actionRes.payload.document.version,
+                downloadUrl: actionRes.payload.document.downloadUrl,
+              },
+              coverImage: {
+                id: savedImage.attachment.id,
+                title: savedImage.attachment.title,
+                url: savedImage.attachment.url,
+              },
+            },
+          };
+        }
+
+        const safeAction: 'edit' | 'convert' | 'regenerate' =
+          rawAction === 'convert' || rawAction === 'regenerate' ? rawAction : 'edit';
+        state.onStudioStatus?.(
+          safeAction === 'convert'
+            ? `Converting "${targetDoc.title}" to ${(targetFormat || 'pdf').toUpperCase()}…`
+            : `Updating "${targetDoc.title}" in Document Studio…`
+        );
+        const actionRes = await performDocumentAction({
+          store: state.documentStore,
+          docId: targetDoc.id,
+          ...state.requester,
+          owner: state.owner,
+          action: safeAction,
+          instruction: rawInstruction,
+          targetFormat,
+          conversationId: state.conversationId ?? targetDoc.conversationId,
+        });
+        if (!actionRes.ok) {
+          return { ok: false, output: { error: actionRes.error } };
+        }
+        state.generatedDocuments.push(actionRes.payload.document);
+        if (safeAction === 'edit') {
+          state.replacedDocumentId = targetDoc.id;
+        }
+        return {
+          ok: true,
+          output: {
+            status: safeAction === 'convert' ? 'converted' : 'updated',
+            document: {
+              id: actionRes.payload.document.id,
+              title: actionRes.payload.document.title,
+              fileName: actionRes.payload.document.fileName,
+              format: actionRes.payload.document.format,
+              version: actionRes.payload.document.version,
+              sizeBytes: actionRes.payload.document.sizeBytes,
+              downloadUrl: actionRes.payload.document.downloadUrl,
+            },
+          },
+        };
+      }
+      case 'generate_image': {
+        if (!state.mediaStore || !state.owner) {
+          return {
+            ok: false,
+            output: { error: 'Image Studio session context is unavailable.' },
+          };
+        }
+        const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+        if (!prompt) {
+          return {
+            ok: false,
+            output: { error: 'Image generation requires a visual prompt.' },
+          };
+        }
+        const aspectRatio = validateAspectRatio(args.aspectRatio);
+        const quality = validateImageQuality(args.quality ?? 'hd');
+        const customTitle = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : undefined;
+
+        state.onStudioStatus?.(`Generating ${quality.toUpperCase()} (${aspectRatio}) visual in Image Studio…`);
+        try {
+          const rendered = await generateOrEditImageWithGemini({
+            mode: 'generate',
+            prompt,
+            aspectRatio,
+            quality,
+          });
+          const saved = state.mediaStore.saveMediaBuffer({
+            buffer: rendered.buffer,
+            mimeType: rendered.mimeType,
+            ownerId: state.owner.ownerId,
+            ownerEmail: state.owner.ownerEmail,
+            ownerClass: state.owner.ownerClass,
+            tenantId: state.owner.tenantId,
+            title: customTitle,
+            prompt,
+            aspectRatio,
+            quality,
+            source: 'generated',
+            conversationId: state.conversationId,
+          });
+          state.generatedImages.push(saved.attachment);
+          return {
+            ok: true,
+            output: {
+              status: 'generated',
+              image: {
+                id: saved.attachment.id,
+                title: saved.attachment.title,
+                fileName: saved.attachment.fileName,
+                mimeType: saved.attachment.mimeType,
+                aspectRatio: saved.attachment.aspectRatio,
+                quality: saved.attachment.quality,
+                url: saved.attachment.url,
+              },
+              caption: rendered.caption,
+              modelUsed: rendered.modelUsed,
+            },
+          };
+        } catch (imgErr) {
+          const classified = classifyImageGenerationError(imgErr);
+          return {
+            ok: false,
+            output: {
+              error: classified.message,
+              status: classified.status,
+              retryable: classified.status >= 500 || classified.status === 429,
+            },
+          };
+        }
+      }
+      case 'edit_image': {
+        if (!state.mediaStore || !state.owner || !state.requester) {
+          return {
+            ok: false,
+            output: { error: 'Image Studio session context is unavailable.' },
+          };
+        }
+        const instruction = typeof args.instruction === 'string' ? args.instruction.trim() : '';
+        if (!instruction) {
+          return {
+            ok: false,
+            output: { error: 'Image editing requires editing instructions.' },
+          };
+        }
+        const explicitId =
+          typeof args.mediaId === 'string' && args.mediaId.trim()
+            ? args.mediaId.trim()
+            : state.rawMediaIds?.[0]?.trim();
+        const targetEntry = explicitId
+          ? (() => {
+              const owned = state.mediaStore!.getOwnedMedia({
+                mediaId: explicitId,
+                ...state.requester!,
+              });
+              return owned.ok ? owned.entry : null;
+            })()
+          : state.mediaStore.findMostRecentOwnedMedia({
+              ...state.requester,
+              conversationId: state.conversationId,
+              promptHint: instruction,
+            });
+        if (!targetEntry) {
+          return {
+            ok: false,
+            output: {
+              error: 'No existing or uploaded image found in this conversation. Upload an image or call generate_image first.',
+            },
+          };
+        }
+        const owned = state.mediaStore.getOwnedMedia({
+          mediaId: targetEntry.id,
+          ...state.requester,
+        });
+        if (!owned.ok) {
+          return { ok: false, output: { error: owned.error } };
+        }
+        const aspectRatio = args.aspectRatio
+          ? validateAspectRatio(args.aspectRatio)
+          : owned.entry.aspectRatio ?? '1:1';
+        const quality = args.quality
+          ? validateImageQuality(args.quality)
+          : owned.entry.quality ?? 'hd';
+
+        state.onStudioStatus?.(`Editing "${owned.entry.title || owned.entry.fileName || owned.entry.id}" in Image Studio…`);
+        try {
+          const edited = await generateOrEditImageWithGemini({
+            mode: 'edit',
+            prompt: instruction,
+            aspectRatio,
+            quality,
+            sourceImageBuffer: owned.buffer,
+            sourceImageMimeType: owned.entry.mimeType,
+          });
+          const saved = state.mediaStore.saveMediaBuffer({
+            buffer: edited.buffer,
+            mimeType: edited.mimeType,
+            ownerId: state.owner.ownerId,
+            ownerEmail: state.owner.ownerEmail,
+            ownerClass: state.owner.ownerClass,
+            tenantId: state.owner.tenantId,
+            prompt: instruction,
+            aspectRatio,
+            quality,
+            source: 'edited',
+            revisedFromId: owned.entry.id,
+            conversationId: state.conversationId ?? owned.entry.conversationId,
+          });
+          state.generatedImages.push(saved.attachment);
+          return {
+            ok: true,
+            output: {
+              status: 'edited',
+              image: {
+                id: saved.attachment.id,
+                title: saved.attachment.title,
+                fileName: saved.attachment.fileName,
+                mimeType: saved.attachment.mimeType,
+                aspectRatio: saved.attachment.aspectRatio,
+                quality: saved.attachment.quality,
+                url: saved.attachment.url,
+              },
+              revisedFromId: owned.entry.id,
+              modelUsed: edited.modelUsed,
+            },
+          };
+        } catch (imgErr) {
+          const classified = classifyImageGenerationError(imgErr);
+          return {
+            ok: false,
+            output: {
+              error: classified.message,
+              status: classified.status,
+              retryable: classified.status >= 500 || classified.status === 429,
+            },
+          };
+        }
+      }
+      case 'list_my_creations': {
+        if (!state.creationsManager || !state.requester) {
+          return {
+            ok: false,
+            output: { error: 'My Creations session context is unavailable.' },
+          };
+        }
+        const rawCategory =
+          typeof args.category === 'string' ? args.category.trim().toLowerCase() : 'all';
+        const category: CreationsFilterCategory =
+          rawCategory === 'documents' || rawCategory === 'images' || rawCategory === 'recent'
+            ? rawCategory
+            : 'all';
+        const query = typeof args.query === 'string' ? args.query.trim() : undefined;
+        const format = typeof args.format === 'string' ? args.format.trim().toLowerCase() : undefined;
+        const listed = state.creationsManager.listUnifiedCreations(state.requester, {
+          category,
+          query,
+          format,
+          limit: 25,
+        });
+        return {
+          ok: true,
+          output: {
+            counts: listed.counts,
+            items: listed.creations.map((item) => ({
+              id: item.id,
+              kind: item.kind,
+              title: item.title,
+              fileName: item.fileName,
+              format: item.format,
+              sizeBytes: item.sizeBytes,
+              updatedAt: item.updatedAt,
+              downloadUrl: item.downloadUrl,
+            })),
+          },
+        };
+      }
       default:
         return {
           ok: false,
@@ -645,14 +1347,18 @@ function executeToolCall(
   }
 }
 
-function executeAuthorizedToolCall(
+async function executeAuthorizedToolCall(
   name: string,
   args: Record<string, unknown>,
-  state: { notes: NoteItem[]; notesMutated: boolean; defaultTimeZone?: string },
+  state: ToolExecutionState,
   allowedTools?: string[],
   specialistName?: string
-): { output: Record<string, unknown>; ok: boolean; denied?: boolean } {
-  if (Array.isArray(allowedTools) && !allowedTools.includes(name)) {
+): Promise<{ output: Record<string, unknown>; ok: boolean; denied?: boolean }> {
+  if (
+    Array.isArray(allowedTools) &&
+    !allowedTools.includes(name) &&
+    !STUDIO_TOOL_NAMES.has(name)
+  ) {
     return {
       ok: false,
       denied: true,
@@ -874,6 +1580,109 @@ async function startServer() {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const chatWss = new WebSocketServer({ noServer: true, maxPayload: 20 * 1024 * 1024 });
   const workspaceStore = new ServerWorkspaceStore();
+  const mediaStore = new ConfinedMediaStore();
+  const documentStore = new ConfinedDocumentStore();
+  const creationsManager = new CreationsManager({
+    documentStore,
+    mediaStore,
+    workspaceStore,
+  });
+
+  const buildDocumentContextExcerpt = (params: {
+    messages?: IncomingMessage[];
+    attachedDocs: AttachedDocument[];
+    notes: NoteItem[];
+  }): string => {
+    const parts: string[] = [];
+    if (Array.isArray(params.messages) && params.messages.length > 1) {
+      const prior = params.messages.slice(-7, -1);
+      const convoLines = prior
+        .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.text || '').slice(0, 900)}`)
+        .join('\n\n');
+      if (convoLines.trim()) {
+        parts.push(`Recent Conversation Context:\n${convoLines}`);
+      }
+    }
+    if (params.attachedDocs.length > 0) {
+      const docChunks = params.attachedDocs
+        .slice(0, 4)
+        .map((d) => `Document "${d.name}":\n${String(d.textContent || '').slice(0, 2600)}`)
+        .join('\n\n');
+      if (docChunks.trim()) parts.push(`Attached Workspace Documents:\n${docChunks}`);
+    }
+    if (params.notes.length > 0) {
+      const noteChunks = params.notes
+        .slice(0, 4)
+        .map((n) => `Note "${n.title}": ${String(n.content || '').slice(0, 600)}`)
+        .join('\n');
+      if (noteChunks.trim()) parts.push(`Workspace Notes:\n${noteChunks}`);
+    }
+    return parts.join('\n\n').slice(0, 12_000);
+  };
+
+  const resolveDocumentOwnerContext = (params: {
+    userId: string;
+    email: string;
+    isGuest: boolean;
+    identityClass?: string;
+    tenantId?: string;
+  }): DocumentOwnerContext => ({
+    ownerId: params.userId,
+    ownerEmail: params.email,
+    ownerClass:
+      params.identityClass === 'super_admin'
+        ? 'super_admin'
+        : params.isGuest
+          ? 'guest'
+          : 'registered',
+    tenantId: normalizeTenantId(params.tenantId),
+  });
+
+  const attachOwnedMediaIdsToContents = (params: {
+    contents: Content[];
+    rawMediaIds: unknown;
+    requesterId: string;
+    requesterEmail: string;
+    isGuest: boolean;
+  }): void => {
+    if (!Array.isArray(params.rawMediaIds) || params.rawMediaIds.length === 0 || params.contents.length === 0) {
+      return;
+    }
+    const lastUserIdx = [...params.contents].reverse().findIndex((c) => c.role === 'user');
+    const targetIdx = lastUserIdx >= 0 ? params.contents.length - 1 - lastUserIdx : params.contents.length - 1;
+    const targetTurn = params.contents[targetIdx];
+    if (!targetTurn) return;
+
+    const cleanIds = params.rawMediaIds
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .slice(0, 4);
+
+    const extraParts: Part[] = [];
+    for (const mediaId of cleanIds) {
+      const owned = mediaStore.getOwnedMedia({
+        mediaId,
+        requesterId: params.requesterId,
+        requesterEmail: params.requesterEmail,
+        isGuest: params.isGuest,
+      });
+      if (!owned.ok) continue;
+      if (owned.entry.mimeType === 'image/svg+xml') {
+        extraParts.push({
+          text: `[Attached Visual Artwork (${owned.entry.prompt ?? owned.entry.id})]:\n${owned.buffer.toString('utf8').slice(0, 24000)}`,
+        });
+      } else {
+        extraParts.push({
+          inlineData: {
+            mimeType: owned.entry.mimeType,
+            data: owned.buffer.toString('base64'),
+          },
+        });
+      }
+    }
+    if (extraParts.length > 0) {
+      targetTurn.parts = [...(targetTurn.parts ?? []), ...extraParts];
+    }
+  };
 
   // Hydrate ITMS token telemetry from durable disk store so real metrics survive restarts
   const persistedItms = workspaceStore.getItmsState();
@@ -1462,6 +2271,7 @@ async function startServer() {
   const chatRateLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 45 });
   const apiRateLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 180 });
   const authRateLimiter = new SlidingWindowRateLimiter({ windowMs: 5 * 60_000, maxRequests: 15 });
+  const guestRateLimiter = new SlidingWindowRateLimiter({ windowMs: 5 * 60_000, maxRequests: 40 });
   const refreshRateLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 60 });
   const feedbackRateLimiter = new SlidingWindowRateLimiter({ windowMs: 60_000, maxRequests: 30 });
   const userTokenQuotaTracker = new PerUserTokenQuotaTracker({
@@ -1483,13 +2293,19 @@ async function startServer() {
     return `${scope}:ip:${ip}`;
   };
 
-  const resolveOptionalRole = (req?: Request): { role: EnterpriseRole | undefined; actor: string } => {
+  const resolveOptionalRole = (
+    req?: Request
+  ): { role: EnterpriseRole | undefined; actor: string; tenantId?: string } => {
     if (!req) return { role: undefined, actor: 'chat_user' };
     const token = extractBearerToken(req);
     if (!token) return { role: undefined, actor: 'chat_user' };
     const verified = workspaceStore.verifySessionToken(token);
     if (verified.valid && verified.role && verified.actor) {
-      return { role: verified.role, actor: verified.actor };
+      return {
+        role: verified.role,
+        actor: verified.actor,
+        tenantId: verified.tenantId ? normalizeTenantId(verified.tenantId) : DEFAULT_TENANT_ID,
+      };
     }
     return { role: undefined, actor: 'chat_user' };
   };
@@ -1497,16 +2313,26 @@ async function startServer() {
   const runCachedRagQuery = (params: {
     query: string;
     role: EnterpriseRole | undefined;
+    tenantId?: string;
+    includeAllTenants?: boolean;
     filters?: RagFilterOptions;
   }): RagQueryResult => {
     const allowedClassifications = new Set(getAllowedDocClassifications(params.role));
+    const scopedTenantId = params.includeAllTenants
+      ? undefined
+      : normalizeTenantId(params.tenantId ?? DEFAULT_TENANT_ID);
     const eligibleDocs = workspaceStore
-      .listKnowledgeDocs()
+      .listKnowledgeDocs({
+        tenantId: scopedTenantId,
+        includeAllTenants: params.includeAllTenants,
+      })
       .filter((d) => allowedClassifications.has(d.metadata.classification ?? 'internal'));
 
     const cacheKey = JSON.stringify({
       q: params.query.trim().toLowerCase().slice(0, 300),
       r: params.role ?? 'public',
+      t: params.includeAllTenants ? '__all__' : scopedTenantId ?? DEFAULT_TENANT_ID,
+      kv: workspaceStore.getKnowledgeVersion(),
       f: params.filters ?? {},
     });
     const cached = ragCache.get(cacheKey);
@@ -1523,7 +2349,10 @@ async function startServer() {
     const result = retrieveKnowledgeHybrid({
       query: params.query,
       documents: eligibleDocs,
-      filters: params.filters,
+      filters: {
+        ...params.filters,
+        ...(scopedTenantId ? { tenantId: scopedTenantId } : {}),
+      },
     });
     ragCache.set(cacheKey, result);
     systemMonitor.recordRagQuery({
@@ -1593,6 +2422,7 @@ async function startServer() {
         qualityIssues: issues.length,
       },
       encryptionAtRestEnabled: workspaceStore.isEncryptionAtRestEnabled(),
+      encryptionAudit: workspaceStore.verifyStorageEncryptionAtRest(),
       itms: itmsMonitor.getSnapshot(40),
       storageHealth,
       circuitBreakers,
@@ -1737,11 +2567,72 @@ async function startServer() {
     next();
   };
 
+  const isGuestAuthedRequest = (req: Request): boolean => {
+    const user = (req as AuthedRequest).workspaceUser;
+    return Boolean(user && (user.role === 'guest' || user.identityClass === 'guest'));
+  };
+
+  const requireRegisteredUser = (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): void => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user || user.role === 'guest' || user.identityClass === 'guest') {
+      const { requestId } = getReqIds(req);
+      systemMonitor.recordSecurityEvent('rbac_denied');
+      workspaceStore.recordAudit({
+        actor: authed.workspaceActor ?? 'guest',
+        action: 'security.guest_restricted',
+        category: 'security',
+        resource: `${req.method} ${req.path}`,
+        outcome: 'blocked',
+        detail: `Guest session blocked from restricted registered-only endpoint ${req.method} ${req.path}.`,
+      });
+      res.status(403).json({
+        error: GUEST_CONVERSION_PROMPTS.general.message,
+        code: 'GUEST_RESTRICTED',
+        requiresRegistration: true,
+        conversionReason: 'general',
+        requestId,
+      });
+      return;
+    }
+    next();
+  };
+
   const requirePermission = (permission: EnterprisePermission) => {
     return (req: Request, res: Response, next: NextFunction): void => {
       const authed = req as AuthedRequest;
       const user = authed.workspaceUser;
       const role = user?.role;
+      if (role === 'guest' || user?.identityClass === 'guest') {
+        const { requestId } = getReqIds(req);
+        systemMonitor.recordSecurityEvent('rbac_denied');
+        workspaceStore.recordAudit({
+          actor: authed.workspaceActor ?? 'guest',
+          action: 'security.guest_permission_blocked',
+          category: 'security',
+          resource: `${req.method} ${req.path}`,
+          outcome: 'blocked',
+          detail: `Guest role denied permission "${permission}" on ${req.method} ${req.path}.`,
+        });
+        const isAutomationPerm =
+          permission.startsWith('automation.') ||
+          permission.startsWith('schedules.') ||
+          permission.startsWith('workflows.');
+        res.status(403).json({
+          error: isAutomationPerm
+            ? GUEST_CONVERSION_PROMPTS.autonomous.message
+            : GUEST_CONVERSION_PROMPTS.general.message,
+          code: 'GUEST_RESTRICTED',
+          requiresRegistration: true,
+          conversionReason: isAutomationPerm ? 'autonomous' : 'general',
+          requestId,
+        });
+        return;
+      }
       if (
         !hasEffectivePermission(
           { role, effectivePermissions: user?.effectivePermissions },
@@ -1791,7 +2682,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/chat/recovery', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/chat/recovery', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const isAdminScope =
@@ -1803,7 +2694,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/chat/recovery/run', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post('/api/chat/recovery/run', requireWorkspaceAuth, requireRegisteredUser, async (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const batch = await runAiRecoveryBatch();
@@ -2102,13 +2993,24 @@ async function startServer() {
     const cookies = parseCookieHeader(req.headers.cookie);
     const sessionPolicy = workspaceStore.getSessionGovernanceSummary();
     const isAuthed = Boolean(verified && verified.valid && verified.email);
+    const isGuestSession = Boolean(
+      isAuthed && (verified?.role === 'guest' || verified?.identityClass === 'guest')
+    );
     const sessionMeta =
-      isAuthed && verified?.sessionId
+      isAuthed && !isGuestSession && verified?.sessionId
         ? workspaceStore.getSessionMetadata(verified.sessionId)
         : null;
-    const mfaEnabled = isAuthed && verified?.email ? workspaceStore.isUserMfaEnabled(verified.email) : false;
+    const guestUsage =
+      isGuestSession && verified?.sessionId
+        ? workspaceStore.getGuestUsageForSession(verified.sessionId)
+        : null;
+    const mfaEnabled =
+      isAuthed && !isGuestSession && verified?.email
+        ? workspaceStore.isUserMfaEnabled(verified.email)
+        : false;
     const mfaRequiredByPolicy =
       isAuthed &&
+      !isGuestSession &&
       ((sessionPolicy.requireMfaForAllUsers && !mfaEnabled) ||
         (sessionPolicy.requireMfaForAdmins &&
           (verified?.originalRole === 'admin' || verified?.role === 'admin') &&
@@ -2125,7 +3027,10 @@ async function startServer() {
       hasRefreshCookie: Boolean(cookies[REFRESH_COOKIE_NAME]),
       sessionPolicy,
       sessionPreference:
-        isAuthed && verified?.email ? workspaceStore.getUserSessionPreference(verified.email) : null,
+        isAuthed && !isGuestSession && verified?.email
+          ? workspaceStore.getUserSessionPreference(verified.email)
+          : null,
+      ...(guestUsage ? { guestUsage } : {}),
       session: isAuthed && verified
         ? {
             sessionId: verified.sessionId,
@@ -2151,7 +3056,7 @@ async function startServer() {
               email: verified.email,
               displayName: verified.displayName,
               role: verified.role,
-              identityClass: verified.identityClass ?? 'registered_user',
+              identityClass: verified.identityClass ?? (isGuestSession ? 'guest' : 'registered_user'),
               originalRole: verified.originalRole ?? verified.role,
               isAssumingRole: Boolean(verified.isAssumingRole),
               assumedRole: verified.assumedRole ?? null,
@@ -2164,15 +3069,301 @@ async function startServer() {
               activeDelegationExpiresAt: verified.activeDelegationExpiresAt ?? null,
               effectivePermissions: verified.effectivePermissions,
               status: verified.status ?? 'active',
-              emailVerified: verified.emailVerified !== false,
+              emailVerified: isGuestSession ? false : verified.emailVerified !== false,
               createdAt: verified.createdAt,
               actor: verified.actor,
-              themePreference: workspaceStore.getUserThemePreference(verified.email),
-              sessionPreference: workspaceStore.getUserSessionPreference(verified.email),
+              themePreference: isGuestSession
+                ? null
+                : workspaceStore.getUserThemePreference(verified.email),
+              sessionPreference: isGuestSession
+                ? null
+                : workspaceStore.getUserSessionPreference(verified.email),
             }
           : null,
     });
   });
+
+  const handleOptionalGuestConversion = (params: {
+    req: Request;
+    targetUserId?: string;
+    targetEmail: string;
+    rawGuestConversion?: unknown;
+  }) => {
+    const cookies = parseCookieHeader(params.req.headers.cookie);
+    const cookieRefresh = cookies[REFRESH_COOKIE_NAME];
+    const conv =
+      params.rawGuestConversion && typeof params.rawGuestConversion === 'object'
+        ? (params.rawGuestConversion as {
+            guestToken?: unknown;
+            decision?: unknown;
+            consent?: unknown;
+            conversationIds?: unknown;
+          })
+        : null;
+    const guestToken =
+      conv && typeof conv.guestToken === 'string' && conv.guestToken.trim()
+        ? conv.guestToken.trim()
+        : undefined;
+
+    if (conv && (conv.decision === 'transfer' || conv.decision === 'fresh')) {
+      const decision: GuestConversionDecision = conv.decision;
+      const result = workspaceStore.convertGuestSessionToRegisteredUser({
+        guestToken,
+        guestRefreshToken: cookieRefresh,
+        targetUserId: params.targetUserId,
+        targetEmail: params.targetEmail,
+        decision,
+        consent: conv.consent === true,
+        conversationIds: Array.isArray(conv.conversationIds)
+          ? conv.conversationIds.filter((id): id is string => typeof id === 'string')
+          : undefined,
+      });
+      if (result.ok && result.guestId) {
+        if (result.action === 'transferred') {
+          const allowedMediaIds = new Set<string>();
+          const allowedDocIds = new Set<string>();
+          for (const conv of result.transferredConversations) {
+            for (const msg of conv.messages) {
+              for (const img of msg.images ?? []) {
+                if (img.id) allowedMediaIds.add(img.id);
+              }
+              for (const doc of msg.generatedDocuments ?? []) {
+                if (doc.id) allowedDocIds.add(doc.id);
+              }
+            }
+          }
+          if (allowedMediaIds.size > 0) {
+            mediaStore.transferGuestMediaOwnership({
+              guestId: result.guestId,
+              targetUserId: params.targetUserId ?? params.targetEmail,
+              targetEmail: params.targetEmail,
+              targetTenantId: DEFAULT_TENANT_ID,
+              allowedMediaIds,
+            });
+          }
+          if (allowedDocIds.size > 0) {
+            documentStore.transferGuestDocumentsOwnership({
+              guestId: result.guestId,
+              targetUserId: params.targetUserId ?? params.targetEmail,
+              targetEmail: params.targetEmail,
+              targetTenantId: DEFAULT_TENANT_ID,
+              allowedDocIds,
+            });
+          }
+        } else if (result.action === 'fresh') {
+          mediaStore.purgeGuestMedia(result.guestId);
+          documentStore.purgeGuestDocuments(result.guestId);
+        }
+      }
+      if (result.ok && result.action !== 'no_guest_session') {
+        workspaceStore.recordAudit({
+          actor: params.targetEmail,
+          action: 'auth.guest_converted',
+          category: 'security',
+          resource: params.targetUserId,
+          outcome: 'completed',
+          detail: `Converted guest session (${result.revokedGuestSessionId?.slice(0, 8) ?? 'guest'}) to registered user ${params.targetEmail}: action=${result.action}, transferred=${result.transferredCount}.`,
+        });
+      }
+      // Ensure old guest proof/cookie cannot linger if conversion failed validation
+      if (!result.ok) {
+        workspaceStore.revokeGuestSession({
+          guestToken,
+          refreshToken: cookieRefresh,
+        });
+      }
+      return result;
+    }
+
+    // No conversion requested: clean up any prior guest session to prevent session fixation
+    workspaceStore.revokeGuestSession({
+      guestToken,
+      refreshToken: cookieRefresh,
+    });
+    return null;
+  };
+
+  app.post('/api/auth/guest', (req: Request, res: Response) => {
+    const rl = guestRateLimiter.check(getClientRateKey(req, 'auth_guest'));
+    if (!rl.allowed) {
+      systemMonitor.recordSecurityEvent('rate_limited');
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({
+        error: `Too many guest session requests. Please wait ${rl.retryAfterSec} seconds and try again.`,
+        retryable: true,
+      });
+      return;
+    }
+
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const meta = getClientRequestMeta(req);
+    const existingAccessToken = extractBearerToken(req);
+    const issued = workspaceStore.startOrResumeGuestSession({
+      existingAccessToken: existingAccessToken || undefined,
+      existingRefreshToken: cookies[REFRESH_COOKIE_NAME],
+      userAgent: meta.userAgent,
+      ipAddress: meta.ipAddress,
+    });
+
+    setRefreshCookie(res, issued.refreshToken, issued.sessionExpiresAt);
+    workspaceStore.recordAudit({
+      actor: issued.actor,
+      action: issued.resumed ? 'auth.guest_session_resumed' : 'auth.guest_session_started',
+      category: 'security',
+      resource: issued.userId,
+      outcome: 'allowed',
+      detail: `${issued.resumed ? 'Resumed' : 'Started'} isolated guest session (${issued.userId}).`,
+    });
+
+    res.status(issued.resumed ? 200 : 201).json({
+      ...toPublicSessionPayload(issued),
+      sessionPolicy: workspaceStore.getSessionGovernanceSummary(),
+      sessionPreference: null,
+    });
+  });
+
+  app.get('/api/auth/guest/conversations', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    if (!isGuestAuthedRequest(req)) {
+      res.status(403).json({
+        error: 'Guest conversation store is only used by guest preview sessions.',
+        code: 'FORBIDDEN',
+      });
+      return;
+    }
+    const conversations = workspaceStore.listGuestConversations(authed.workspaceSessionId);
+    const guestUsage = workspaceStore.getGuestUsageForSession(authed.workspaceSessionId);
+    res.json({ conversations, guestUsage });
+  });
+
+  app.put('/api/auth/guest/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    if (!isGuestAuthedRequest(req)) {
+      res.status(403).json({
+        error: 'Guest conversation store is only used by guest preview sessions.',
+        code: 'FORBIDDEN',
+      });
+      return;
+    }
+    const id = String(req.params.id ?? '').trim();
+    const outcome = workspaceStore.upsertGuestConversation({
+      sessionId: authed.workspaceSessionId,
+      conversationId: id,
+      raw: (req.body ?? {}) as {
+        title?: unknown;
+        messages?: unknown;
+        pinned?: unknown;
+        createdAt?: unknown;
+        updatedAt?: unknown;
+      },
+    });
+    if (!outcome.ok) {
+      res.status(outcome.status).json({
+        error: outcome.error,
+        code: outcome.code,
+        requiresRegistration: outcome.status === 403 || outcome.status === 401,
+        conversionReason: 'save_conversations',
+        guestUsage: workspaceStore.getGuestUsageForSession(authed.workspaceSessionId),
+      });
+      return;
+    }
+    res.json({ conversation: outcome.record, guestUsage: outcome.usage });
+  });
+
+  app.delete('/api/auth/guest/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    if (!isGuestAuthedRequest(req)) {
+      res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+      return;
+    }
+    const id = String(req.params.id ?? '').trim();
+    const deleted = workspaceStore.deleteGuestConversation(authed.workspaceSessionId, id);
+    res.json({
+      deleted,
+      id,
+      guestUsage: workspaceStore.getGuestUsageForSession(authed.workspaceSessionId),
+    });
+  });
+
+  app.post(
+    '/api/auth/guest/convert',
+    requireWorkspaceAuth,
+    requireRegisteredUser,
+    (req: Request, res: Response) => {
+      const authed = req as AuthedRequest;
+      const body = (req.body ?? {}) as {
+        guestToken?: unknown;
+        decision?: unknown;
+        consent?: unknown;
+        conversationIds?: unknown;
+      };
+      const decision: GuestConversionDecision = body.decision === 'transfer' ? 'transfer' : 'fresh';
+      const cookies = parseCookieHeader(req.headers.cookie);
+      const result = workspaceStore.convertGuestSessionToRegisteredUser({
+        guestToken: typeof body.guestToken === 'string' ? body.guestToken.trim() : undefined,
+        guestRefreshToken: cookies[REFRESH_COOKIE_NAME],
+        targetUserId: authed.workspaceUser?.id,
+        targetEmail: authed.workspaceUser?.email ?? '',
+        decision,
+        consent: body.consent === true,
+        conversationIds: Array.isArray(body.conversationIds)
+          ? body.conversationIds.filter((id): id is string => typeof id === 'string')
+          : undefined,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error, code: result.code });
+        return;
+      }
+      if (result.guestId && authed.workspaceUser) {
+        if (result.action === 'transferred') {
+          const allowedMediaIds = new Set<string>();
+          const allowedDocIds = new Set<string>();
+          for (const conv of result.transferredConversations) {
+            for (const msg of conv.messages) {
+              for (const img of msg.images ?? []) {
+                if (img.id) allowedMediaIds.add(img.id);
+              }
+              for (const doc of msg.generatedDocuments ?? []) {
+                if (doc.id) allowedDocIds.add(doc.id);
+              }
+            }
+          }
+          if (allowedMediaIds.size > 0) {
+            mediaStore.transferGuestMediaOwnership({
+              guestId: result.guestId,
+              targetUserId: authed.workspaceUser.id ?? authed.workspaceUser.email,
+              targetEmail: authed.workspaceUser.email ?? '',
+              targetTenantId: normalizeTenantId(authed.workspaceUser.tenantId),
+              allowedMediaIds,
+            });
+          }
+          if (allowedDocIds.size > 0) {
+            documentStore.transferGuestDocumentsOwnership({
+              guestId: result.guestId,
+              targetUserId: authed.workspaceUser.id ?? authed.workspaceUser.email,
+              targetEmail: authed.workspaceUser.email ?? '',
+              targetTenantId: normalizeTenantId(authed.workspaceUser.tenantId),
+              allowedDocIds,
+            });
+          }
+        } else if (result.action === 'fresh') {
+          mediaStore.purgeGuestMedia(result.guestId);
+          documentStore.purgeGuestDocuments(result.guestId);
+        }
+      }
+      if (result.action !== 'no_guest_session') {
+        workspaceStore.recordAudit({
+          actor: authed.workspaceActor ?? authed.workspaceUser?.email ?? 'user',
+          action: 'auth.guest_converted',
+          category: 'security',
+          resource: authed.workspaceUser?.id,
+          outcome: 'completed',
+          detail: `Converted guest session to ${authed.workspaceUser?.email} (action=${result.action}, transferred=${result.transferredCount}).`,
+        });
+      }
+      res.json(result);
+    }
+  );
 
   app.post('/api/auth/setup', (req: Request, res: Response) => {
     const rl = authRateLimiter.check(getClientRateKey(req, 'auth_setup'));
@@ -2359,6 +3550,7 @@ async function startServer() {
       intent?: unknown;
       channel?: unknown;
       tenantId?: unknown;
+      guestConversion?: unknown;
     };
     const idToken = typeof body.idToken === 'string' ? body.idToken.trim() : '';
     const intent: 'login' | 'register' | 'super_admin_login' =
@@ -2412,6 +3604,12 @@ async function startServer() {
       });
 
       const meta = getClientRequestMeta(req);
+      const guestConversionResult = handleOptionalGuestConversion({
+        req,
+        targetUserId: synced.user.id,
+        targetEmail: synced.user.email,
+        rawGuestConversion: body.guestConversion,
+      });
       const issued = workspaceStore.issueSessionToken({
         id: synced.user.id,
         tenantId: synced.user.tenantId,
@@ -2447,6 +3645,7 @@ async function startServer() {
         identityClass: synced.identityClass,
         sessionPreference: workspaceStore.getUserSessionPreference(synced.user.email),
         sessionPolicy: workspaceStore.getSessionGovernanceSummary(),
+        ...(guestConversionResult ? { guestConversion: guestConversionResult } : {}),
       });
     } catch (err) {
       const status =
@@ -2474,7 +3673,11 @@ async function startServer() {
   });
 
   app.post('/api/auth/verify-email', (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { email?: string; code?: string };
+    const body = (req.body ?? {}) as {
+      email?: string;
+      code?: string;
+      guestConversion?: unknown;
+    };
     const email = typeof body.email === 'string' ? body.email.trim() : '';
     const rl = authRateLimiter.check(
       `${getClientRateKey(req, 'auth_verify')}:${email.toLowerCase().slice(0, 64)}`
@@ -2492,6 +3695,12 @@ async function startServer() {
       const verifiedUser = workspaceStore.verifyUserEmail({
         email,
         code: typeof body.code === 'string' ? body.code : '',
+      });
+      const guestConversionResult = handleOptionalGuestConversion({
+        req,
+        targetUserId: verifiedUser.id,
+        targetEmail: verifiedUser.email,
+        rawGuestConversion: body.guestConversion,
       });
       const meta = getClientRequestMeta(req);
       const issued = workspaceStore.issueSessionToken({
@@ -2512,6 +3721,7 @@ async function startServer() {
         persistenceVerified: true,
         sessionPreference: workspaceStore.getUserSessionPreference(verifiedUser.email),
         sessionPolicy: workspaceStore.getSessionGovernanceSummary(),
+        ...(guestConversionResult ? { guestConversion: guestConversionResult } : {}),
       });
     } catch (err) {
       const status =
@@ -2766,6 +3976,12 @@ async function startServer() {
       return;
     }
 
+    const loginCookies = parseCookieHeader(req.headers.cookie);
+    const loginBearer = extractBearerToken(req);
+    workspaceStore.revokeGuestSession({
+      guestToken: loginBearer || undefined,
+      refreshToken: loginCookies[REFRESH_COOKIE_NAME],
+    });
     const meta = getClientRequestMeta(req);
     const issued = workspaceStore.issueSessionToken({
       ...authResult.user,
@@ -2891,6 +4107,12 @@ async function startServer() {
       return;
     }
 
+    const saCookies = parseCookieHeader(req.headers.cookie);
+    const saBearer = extractBearerToken(req);
+    workspaceStore.revokeGuestSession({
+      guestToken: saBearer || undefined,
+      refreshToken: saCookies[REFRESH_COOKIE_NAME],
+    });
     const meta = getClientRequestMeta(req);
     const issued = workspaceStore.issueSessionToken({
       ...authResult.user,
@@ -2979,6 +4201,12 @@ async function startServer() {
       return;
     }
 
+    const mfaCookies = parseCookieHeader(req.headers.cookie);
+    const mfaBearer = extractBearerToken(req);
+    workspaceStore.revokeGuestSession({
+      guestToken: mfaBearer || undefined,
+      refreshToken: mfaCookies[REFRESH_COOKIE_NAME],
+    });
     const meta = getClientRequestMeta(req);
     const issued = workspaceStore.issueSessionToken({
       ...pending,
@@ -3081,12 +4309,24 @@ async function startServer() {
         detail: `Session flagged on refresh for ${refreshed.email}: ${refreshed.suspiciousReasons.join('; ')}.`,
       });
     }
+    const isGuestRefreshed =
+      refreshed.role === 'guest' || refreshed.identityClass === 'guest';
+    const refreshedGuestUsage = isGuestRefreshed
+      ? workspaceStore.getGuestUsageForSession(refreshed.sessionId)
+      : null;
     res.json({
       ...toPublicSessionPayload(refreshed),
-      sessionPreference: workspaceStore.getUserSessionPreference(refreshed.email),
+      ...(refreshedGuestUsage ? { guestUsage: refreshedGuestUsage } : {}),
+      sessionPreference: isGuestRefreshed
+        ? null
+        : workspaceStore.getUserSessionPreference(refreshed.email),
       sessionPolicy: workspaceStore.getSessionGovernanceSummary(),
-      themePreference: workspaceStore.getUserThemePreference(refreshed.email),
-      personalityPreference: workspaceStore.getUserPersonalityPreference(refreshed.email),
+      themePreference: isGuestRefreshed
+        ? null
+        : workspaceStore.getUserThemePreference(refreshed.email),
+      personalityPreference: isGuestRefreshed
+        ? null
+        : workspaceStore.getUserPersonalityPreference(refreshed.email),
     });
   });
 
@@ -3107,7 +4347,7 @@ async function startServer() {
     res.json({ ok: true, session: updated });
   });
 
-  app.post('/api/auth/logout-all', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/auth/logout-all', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const body = (req.body ?? {}) as { includeCurrent?: unknown };
@@ -3131,7 +4371,7 @@ async function startServer() {
     res.json({ ok: true, includeCurrent, revokedCount });
   });
 
-  app.post('/api/auth/reauthenticate', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/auth/reauthenticate', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const sessionId = authed.workspaceSessionId ?? '';
@@ -3181,7 +4421,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/change-password', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/auth/change-password', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const rl = authRateLimiter.check(getClientRateKey(req, 'auth_change_pw'));
@@ -3232,7 +4472,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auth/sessions', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/auth/sessions', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const currentSessionId = authed.workspaceSessionId;
@@ -3245,7 +4485,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/auth/sessions/:sid', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.delete('/api/auth/sessions/:sid', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = (authed.workspaceUser?.email ?? '').toLowerCase();
     const isAdmin = authed.workspaceUser?.role === 'admin';
@@ -3284,7 +4524,7 @@ async function startServer() {
     res.json({ ok: true, revoked, sessionId: sid, revokedCurrent });
   });
 
-  app.get('/api/auth/me', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/auth/me', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const stored = workspaceStore.getUserByEmail(email);
@@ -3314,7 +4554,7 @@ async function startServer() {
   });
 
   // Structured User Profile Management
-  app.get('/api/auth/profile', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/auth/profile', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const profile = workspaceStore.getUserProfile(email);
@@ -3340,7 +4580,7 @@ async function startServer() {
     res.json({ profile });
   });
 
-  app.patch('/api/auth/profile', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.patch('/api/auth/profile', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const body = (req.body ?? {}) as {
@@ -3379,7 +4619,7 @@ async function startServer() {
   });
 
   // Two-Factor Authentication (2FA / RFC 6238 TOTP MFA) Management
-  app.post('/api/auth/mfa/setup', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/auth/mfa/setup', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     try {
@@ -3399,7 +4639,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/mfa/verify', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/auth/mfa/verify', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const body = (req.body ?? {}) as { code?: string };
@@ -3420,7 +4660,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/mfa/disable', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/auth/mfa/disable', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const role = authed.workspaceUser?.role;
@@ -3465,7 +4705,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auth/preferences', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/auth/preferences', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     res.json({
@@ -3476,7 +4716,7 @@ async function startServer() {
     });
   });
 
-  app.patch('/api/auth/preferences', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.patch('/api/auth/preferences', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const body = req.body;
@@ -3586,7 +4826,7 @@ async function startServer() {
   });
 
   // -------------------- ACPRS: Autonomous Conversation Persistence & Recovery --------------------
-  app.get('/api/conversations', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/conversations', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const tenantId = getCallerTenantId(req);
@@ -3600,7 +4840,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get('/api/conversations/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const tenantId = getCallerTenantId(req);
@@ -3613,7 +4853,7 @@ async function startServer() {
     res.json({ conversation: record });
   });
 
-  app.put('/api/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.put('/api/conversations/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const tenantId = getCallerTenantId(req);
@@ -3637,7 +4877,7 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.delete('/api/conversations/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const tenantId = getCallerTenantId(req);
@@ -3655,7 +4895,7 @@ async function startServer() {
     res.json({ deleted: outcome.deleted, id });
   });
 
-  app.post('/api/conversations/:id/recover', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/conversations/:id/recover', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const email = authed.workspaceUser?.email ?? '';
     const tenantId = getCallerTenantId(req);
@@ -3680,7 +4920,7 @@ async function startServer() {
     res.json({ conversation: record });
   });
 
-  app.delete('/api/auth/account', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.delete('/api/auth/account', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const body = (req.body ?? {}) as { password?: string };
     const password = typeof body.password === 'string' ? body.password : '';
@@ -3721,7 +4961,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/activity/conversation', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/activity/conversation', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const body = (req.body ?? {}) as { conversationId?: string };
     const conversationId =
@@ -3871,6 +5111,7 @@ async function startServer() {
   app.post(
     '/api/admin/role-context/assume',
     requireWorkspaceAuth,
+    requireRegisteredUser,
     (req: Request, res: Response) => {
       if (!verifyCookieCsrf(req)) {
         res.status(403).json({ error: 'Cross-site request rejected.', code: 'CSRF_REJECTED' });
@@ -3944,6 +5185,7 @@ async function startServer() {
   app.post(
     '/api/admin/role-context/restore',
     requireWorkspaceAuth,
+    requireRegisteredUser,
     (req: Request, res: Response) => {
       if (!verifyCookieCsrf(req)) {
         res.status(403).json({ error: 'Cross-site request rejected.', code: 'CSRF_REJECTED' });
@@ -4245,7 +5487,7 @@ async function startServer() {
   app.get(
     '/api/admin/tenants',
     requireWorkspaceAuth,
-    requirePermission('security.read'),
+    requirePermission('security.manage'),
     (req: Request, res: Response) => {
       const authed = req as AuthedRequest;
       const crossTenant = isCrossTenantSuperAdmin(authed.workspaceUser);
@@ -4350,7 +5592,7 @@ async function startServer() {
   app.get(
     '/api/admin/integrity',
     requireWorkspaceAuth,
-    requirePermission('security.read'),
+    requirePermission('security.manage'),
     (req: Request, res: Response) => {
       const authed = req as AuthedRequest;
       const report = workspaceStore.runProactiveDatabaseIntegrityMonitor({
@@ -5352,7 +6594,7 @@ async function startServer() {
     }
   );
 
-  app.post('/api/documents/extract', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/documents/extract', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     try {
       const { fileName, mimeType, base64Data } = (req.body ?? {}) as {
         fileName?: string;
@@ -5403,7 +6645,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/documents/import-cloud', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post('/api/documents/import-cloud', requireWorkspaceAuth, requireRegisteredUser, async (req: Request, res: Response) => {
     try {
       const { url, provider, name } = (req.body ?? {}) as {
         url?: string;
@@ -5557,8 +6799,12 @@ async function startServer() {
     (req: Request, res: Response) => {
       const authed = req as AuthedRequest;
       const allowed = new Set(getAllowedDocClassifications(authed.workspaceUser?.role));
+      const includeAll = isCrossTenantSuperAdmin(authed.workspaceUser);
       const docs = workspaceStore
-        .listKnowledgeDocs()
+        .listKnowledgeDocs({
+          tenantId: includeAll ? undefined : getCallerTenantId(req),
+          includeAllTenants: includeAll,
+        })
         .filter((d) => allowed.has(d.metadata.classification ?? 'internal'));
       const qualityIssues = analyzeKnowledgeQuality(docs);
       const totalChunks = docs.reduce((acc, d) => acc + d.chunks.length, 0);
@@ -5677,6 +6923,7 @@ async function startServer() {
 
         const doc = createKnowledgeDocument({
           id: `kbdoc_${crypto.randomBytes(6).toString('hex')}`,
+          tenantId: getCallerTenantId(req),
           title:
             typeof body.title === 'string' && body.title.trim()
               ? body.title.trim()
@@ -5745,6 +6992,12 @@ async function startServer() {
       const existing = workspaceStore.getKnowledgeDoc(req.params.id);
       if (!existing) {
         res.status(404).json({ error: 'Knowledge document not found.' });
+        return;
+      }
+      if (existing.tenantId && !canAccessTenantResource(authed.workspaceUser, existing.tenantId)) {
+        res.status(403).json({
+          error: 'Cross-tenant access denied for this knowledge document.',
+        });
         return;
       }
       const body = (req.body ?? {}) as {
@@ -5825,6 +7078,12 @@ async function startServer() {
         res.status(404).json({ error: 'Knowledge document not found.' });
         return;
       }
+      if (existing.tenantId && !canAccessTenantResource(authed.workspaceUser, existing.tenantId)) {
+        res.status(403).json({
+          error: 'Cross-tenant access denied for deleting this knowledge document.',
+        });
+        return;
+      }
       workspaceStore.deleteKnowledgeDoc(existing.id);
       ragCache.clear();
       workspaceStore.recordAudit({
@@ -5867,16 +7126,19 @@ async function startServer() {
             ? rawFilters.businessProcess.trim().slice(0, 100)
             : undefined,
         includeOutdated: Boolean(rawFilters.includeOutdated),
-        limit: Math.min(12, Math.max(1, Number(rawFilters.limit) || 6)),
+        limit: Math.min(8, Math.max(1, Number(rawFilters.limit) || 4)),
         minScore:
           typeof rawFilters.minScore === 'number' && Number.isFinite(rawFilters.minScore)
-            ? Math.max(0.01, Math.min(0.95, rawFilters.minScore))
-            : 0.08,
+            ? Math.max(0.18, Math.min(0.95, rawFilters.minScore))
+            : 0.24,
       };
 
+      const includeAll = isCrossTenantSuperAdmin(authed.workspaceUser);
       const result = runCachedRagQuery({
         query,
         role: authed.workspaceUser?.role,
+        tenantId: includeAll ? undefined : getCallerTenantId(req),
+        includeAllTenants: includeAll,
         filters: cleanFilters,
       });
       res.json(result);
@@ -6071,11 +7333,14 @@ async function startServer() {
             ? body.format
             : template.defaultFormat;
 
-        // Ground deliverable via hybrid RAG
+        // Ground deliverable via hybrid RAG scoped to caller tenant
+        const includeAllDeliverableTenants = isCrossTenantSuperAdmin(authed.workspaceUser);
         const ragResult = runCachedRagQuery({
           query: `${platform} ${mod} ${businessProcess} ${title} ${scenarioContext.slice(0, 300)}`,
           role: authed.workspaceUser?.role,
-          filters: { limit: 5, includeOutdated: false, minScore: 0.08 },
+          tenantId: includeAllDeliverableTenants ? undefined : getCallerTenantId(req),
+          includeAllTenants: includeAllDeliverableTenants,
+          filters: { limit: 4, includeOutdated: false, minScore: 0.24 },
         });
 
         let aiMarkdownOverride: string | undefined;
@@ -6382,7 +7647,7 @@ async function startServer() {
     }
   );
 
-  app.post('/api/evaluation/feedback', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post('/api/evaluation/feedback', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
     const rl = feedbackRateLimiter.check(getClientRateKey(req, 'feedback'));
     if (!rl.allowed) {
       systemMonitor.recordSecurityEvent('rate_limited');
@@ -6795,6 +8060,7 @@ async function startServer() {
   app.post(
     '/api/security/sessions/:sid/revoke',
     requireWorkspaceAuth,
+    requireRegisteredUser,
     (req: Request, res: Response) => {
       const authed = req as AuthedRequest;
       const sid = req.params.sid;
@@ -7495,6 +8761,9 @@ async function startServer() {
     }
 
     const authedUser = (req as AuthedRequest).workspaceUser;
+    const isGuestChat = isGuestAuthedRequest(req);
+    const guestSessionId = isGuestChat ? (req as AuthedRequest).workspaceSessionId : undefined;
+    let guestTurnConsumed = false;
     const chatQuotaKey = getClientRateKey(req, 'quota');
     const chatQuotaCheck = userTokenQuotaTracker.check(chatQuotaKey, {
       isPrivileged: authedUser?.role === 'admin',
@@ -7513,7 +8782,7 @@ async function startServer() {
       return;
     }
 
-    if (authedUser?.email) {
+    if (!isGuestChat && authedUser?.email) {
       const convId =
         typeof (req.body as ChatRequestBody | undefined)?.conversationId === 'string'
           ? (req.body as ChatRequestBody).conversationId
@@ -7586,8 +8855,48 @@ async function startServer() {
         return;
       }
 
+      if (isGuestChat) {
+        const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+          sessionId: guestSessionId,
+          addMessages: 1,
+        });
+        if (!guestTurn.allowed) {
+          if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+            res.status(403).json({
+              error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+              code: 'GUEST_LIMIT_REACHED',
+              requiresRegistration: true,
+              conversionReason: 'limit_reached',
+              guestUsage: guestTurn.usage,
+              requestId,
+            });
+          } else {
+            res.status(401).json({
+              error:
+                guestTurn.reason ??
+                'Your guest session has expired. Register for free or start a new guest preview.',
+              code: 'GUEST_SESSION_EXPIRED',
+              requiresRegistration: true,
+              requestId,
+            });
+          }
+          return;
+        }
+        guestTurnConsumed = true;
+      }
+
       const attachedDocs = sanitizeIncomingDocuments(body.documents);
       attachDocumentsToContents(contents, attachedDocs);
+      const chatOwner = (req as AuthedRequest).workspaceUser;
+      if (chatOwner) {
+        attachOwnedMediaIdsToContents({
+          contents,
+          rawMediaIds: body.mediaIds,
+          requesterId: chatOwner.id ?? chatOwner.email,
+          requesterEmail: chatOwner.email ?? '',
+          isGuest: isGuestChat,
+        });
+      }
 
       const initialNotes: NoteItem[] = sanitizeIncomingNotes(body.notes);
 
@@ -7596,7 +8905,10 @@ async function startServer() {
       const selectedRole = resolveChatbotRole(body.roleId);
       const requestedThinkingMode = resolveThinkingMode(body.thinkingMode);
       const latestPromptRaw = getLastUserPromptText(body.messages);
-      const { role: callerRole, actor: callerActor } = resolveOptionalRole(req);
+      const { role: callerRole, actor: callerActor, tenantId: resolvedTenantId } = resolveOptionalRole(req);
+      const chatUser = (req as AuthedRequest).workspaceUser;
+      const callerTenantId = chatUser ? getCallerTenantId(req) : resolvedTenantId;
+      const callerIncludeAllTenants = isCrossTenantSuperAdmin(chatUser);
       const secPolicy = workspaceStore.getSecurityPolicy();
 
       // Prompt-injection defense check
@@ -7638,9 +8950,10 @@ async function startServer() {
       const frameworkDetection = detectEnterpriseFrameworks(latestPrompt);
       const frameworkDirective = buildEnterpriseFrameworkDirective(frameworkDetection);
       const callerEmail = (req as AuthedRequest).workspaceUser?.email ?? '';
-      const personalityPref = callerEmail
-        ? workspaceStore.getUserPersonalityPreference(callerEmail)
-        : null;
+      const personalityPref =
+        !isGuestChat && callerEmail
+          ? workspaceStore.getUserPersonalityPreference(callerEmail)
+          : null;
       const toneAnalysis = analyzeConversationalTone(latestPrompt, personalityPref);
       const personalityDirective = buildPersonalityDirective(toneAnalysis);
 
@@ -7670,31 +8983,36 @@ async function startServer() {
         messageCount: contents.length,
         thinkingMode: requestedThinkingMode,
       }).complexity;
-      const plannedStartModel = resolveOptimalModelForAutoMode({
-        requestedModel: initialRequestedModel,
-        thinkingMode: requestedThinkingMode,
-        itmsMode: preClass.mode,
-        complexity: preComplexity,
-        needsMultiAgent: preClass.needsMultiAgent,
-        hasDocuments: attachedDocs.length > 0,
-        isCrossPlatform: specialistDecision.isCrossPlatform,
-        isDeliverableRequest: preClass.signals.isDeliverableRequest,
-        isFlashLiteBreakerOpen:
-          sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
-      });
+      const plannedStartModel: AllowedModelId = isGuestChat
+        ? 'gemini-3.5-flash-lite'
+        : resolveOptimalModelForAutoMode({
+            requestedModel: initialRequestedModel,
+            thinkingMode: requestedThinkingMode,
+            itmsMode: preClass.mode,
+            complexity: preComplexity,
+            needsMultiAgent: preClass.needsMultiAgent,
+            hasDocuments: attachedDocs.length > 0,
+            isCrossPlatform: specialistDecision.isCrossPlatform,
+            isDeliverableRequest: preClass.signals.isDeliverableRequest,
+            isFlashLiteBreakerOpen:
+              sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
+          });
       activeModel = plannedStartModel;
 
-      const ragResult: RagQueryResult = preClass.shouldRetrieveRag
-        ? runCachedRagQuery({
-            query: latestPrompt,
-            role: callerRole,
-            filters: {
-              limit: preClass.ragChunkLimit,
-              includeOutdated: false,
-              minScore: preClass.ragMinScore,
-            },
-          })
-        : {
+      const ragResult: RagQueryResult =
+        !isGuestChat && preClass.shouldRetrieveRag
+          ? runCachedRagQuery({
+              query: latestPrompt,
+              role: callerRole,
+              tenantId: callerIncludeAllTenants ? undefined : callerTenantId,
+              includeAllTenants: callerIncludeAllTenants,
+              filters: {
+                limit: preClass.ragChunkLimit,
+                includeOutdated: false,
+                minScore: preClass.ragMinScore,
+              },
+            })
+          : {
             query: latestPrompt,
             filters: {
               limit: preClass.ragChunkLimit,
@@ -7710,6 +9028,102 @@ async function startServer() {
             outdatedWarnings: [],
             missingCoverageNotice: null,
           };
+
+      const authedReq = req as AuthedRequest;
+      const chatUserId = authedReq.workspaceUser?.id ?? authedReq.workspaceUser?.email ?? callerActor;
+      const chatRequester = {
+        requesterId: chatUserId,
+        requesterEmail: callerEmail,
+        isGuest: isGuestChat,
+      };
+      const chatConversationId =
+        typeof body.conversationId === 'string' && body.conversationId.trim()
+          ? body.conversationId.trim().slice(0, 80)
+          : undefined;
+      const rawMediaIds = Array.isArray(body.mediaIds)
+        ? body.mediaIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        : [];
+      const hasPriorDoc = Boolean(
+        documentStore.findMostRecentOwnedDocument({
+          ...chatRequester,
+          conversationId: chatConversationId,
+        })
+      );
+      const hasPriorImg = Boolean(
+        rawMediaIds.length > 0 ||
+          mediaStore.findMostRecentOwnedMedia({
+            ...chatRequester,
+            conversationId: chatConversationId,
+          })
+      );
+      const unifiedIntent = classifyUnifiedChatIntent({
+        prompt: latestPrompt,
+        hasPriorGeneratedDoc: hasPriorDoc,
+        hasPriorImage: hasPriorImg,
+        hasUploadedImages: rawMediaIds.length > 0,
+      });
+
+      if (unifiedIntent.kind !== 'chat') {
+        const docOwner = resolveDocumentOwnerContext({
+          userId: chatUserId,
+          email: callerEmail,
+          isGuest: isGuestChat,
+          identityClass: authedReq.workspaceUser?.identityClass,
+          tenantId: callerTenantId,
+        });
+        const contextExcerpt = buildDocumentContextExcerpt({
+          messages: body.messages,
+          attachedDocs,
+          notes: sanitizeIncomingNotes(body.notes),
+        });
+        const orchestrated = await executeUnifiedChatOrchestration({
+          intent: unifiedIntent,
+          prompt: latestPrompt,
+          contextExcerpt,
+          rawMediaIds,
+          conversationId: chatConversationId,
+          documentStore,
+          mediaStore,
+          owner: docOwner,
+          requester: chatRequester,
+        });
+        if (orchestrated?.handled) {
+          const updatedGuestUsage = isGuestChat
+            ? workspaceStore.recordGuestChatTokens(guestSessionId, orchestrated.estimatedGuestTokens)
+            : undefined;
+          const latencyMs = Date.now() - startedAt;
+          res.json({
+            text: orchestrated.text,
+            ...(orchestrated.generatedDocuments
+              ? { generatedDocuments: orchestrated.generatedDocuments }
+              : {}),
+            ...(orchestrated.generatedImages
+              ? { generatedImages: orchestrated.generatedImages }
+              : {}),
+            ...(orchestrated.replacedDocumentId
+              ? { replacedDocumentId: orchestrated.replacedDocumentId }
+              : {}),
+            toolCalls: [],
+            updatedNotes: sanitizeIncomingNotes(body.notes),
+            notesMutated: false,
+            model: orchestrated.modelUsed,
+            roleId: selectedRole.id,
+            roleLabel: selectedRole.label,
+            domainLabel: detectedDomain.label,
+            thinkingLabel: orchestrated.thinkingLabel,
+            searchGrounded: false,
+            groundingSources: [],
+            specialistId: orchestrated.specialistId,
+            specialistName: orchestrated.specialistName,
+            collaboratingAgents: [],
+            executionLevel: 1,
+            latencyMs,
+            requestId,
+            ...(updatedGuestUsage ? { guestUsage: updatedGuestUsage } : {}),
+          });
+          return;
+        }
+      }
 
       const rawDomainAndFrameworkDirective = [
         detectedDomain.directive,
@@ -7762,10 +9176,33 @@ async function startServer() {
 
       const ai = createGeminiClient();
 
-      const toolState = {
+      const chatDocOwner = resolveDocumentOwnerContext({
+        userId: chatUserId,
+        email: callerEmail,
+        isGuest: isGuestChat,
+        identityClass: authedReq.workspaceUser?.identityClass,
+        tenantId: callerTenantId,
+      });
+      const chatContextExcerpt = buildDocumentContextExcerpt({
+        messages: body.messages,
+        attachedDocs,
+        notes: initialNotes,
+      });
+
+      const toolState: ToolExecutionState = {
         notes: [...initialNotes],
         notesMutated: false,
         defaultTimeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
+        documentStore,
+        mediaStore,
+        creationsManager,
+        owner: chatDocOwner,
+        requester: chatRequester,
+        conversationId: chatConversationId,
+        contextExcerpt: chatContextExcerpt,
+        rawMediaIds,
+        generatedDocuments: [],
+        generatedImages: [],
       };
       const toolTrace: ExecutedToolTrace[] = [];
       const collectedGroundingChunks: unknown[] = [];
@@ -8081,23 +9518,24 @@ async function startServer() {
       };
 
       const activeCollabIds = new Set(preparedExec.multiAgent.activeCollaborators.map((c) => c.id));
-      const effectiveRoutingDecision: AgentRoutingDecision = {
-        ...specialistDecision,
-        collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
-          activeCollabIds.has(c.id)
-        ),
-        executionLevel: activeCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
-      };
-      const chatConversationId =
-        typeof body.conversationId === 'string' && body.conversationId.trim()
-          ? body.conversationId.trim()
-          : undefined;
-
+      const effectiveRoutingDecision: AgentRoutingDecision = isGuestChat
+        ? {
+            ...specialistDecision,
+            collaboratingAgents: [],
+            executionLevel: 1,
+          }
+        : {
+            ...specialistDecision,
+            collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
+              activeCollabIds.has(c.id)
+            ),
+            executionLevel: activeCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
+          };
       orchestrationRecorded = true;
       const orchestrationResult = await masterOrchestrator.orchestrate({
         requestId,
         userScope: callerCoalesceScope,
-        ownerEmail: callerEmail ? callerEmail.toLowerCase() : undefined,
+        ownerEmail: !isGuestChat && callerEmail ? callerEmail.toLowerCase() : undefined,
         conversationId: chatConversationId,
         userPrompt: latestPrompt,
         baseInstruction: systemInstruction,
@@ -8165,7 +9603,9 @@ async function startServer() {
               });
             }
 
-            const responseParts = functionCalls.map((call, idx) => {
+            const responseParts: Part[] = [];
+            for (let idx = 0; idx < functionCalls.length; idx++) {
+              const call = functionCalls[idx];
               const callName = call.name ?? 'unknown_tool';
               const callArgs = (call.args ?? {}) as Record<string, unknown>;
               const callId = call.id ?? `tool_${round}_${idx}`;
@@ -8174,11 +9614,11 @@ async function startServer() {
               if (READONLY_CHAT_TOOLS.has(callName)) {
                 const toolCacheKey = `${callName}|${JSON.stringify(callArgs)}`;
                 const cached = readOnlyToolCache.get(toolCacheKey);
-                if (cached && callInput.allowedTools.includes(callName)) {
+                if (cached && (callInput.allowedTools.includes(callName) || STUDIO_TOOL_NAMES.has(callName))) {
                   chatDedupCalls += 1;
                   executed = cached;
                 } else {
-                  executed = executeAuthorizedToolCall(
+                  executed = await executeAuthorizedToolCall(
                     callName,
                     callArgs,
                     toolState,
@@ -8190,7 +9630,7 @@ async function startServer() {
                   }
                 }
               } else {
-                executed = executeAuthorizedToolCall(
+                executed = await executeAuthorizedToolCall(
                   callName,
                   callArgs,
                   toolState,
@@ -8221,14 +9661,14 @@ async function startServer() {
                 ok: executed.ok,
               });
 
-              return {
+              responseParts.push({
                 functionResponse: {
                   ...(call.id ? { id: call.id } : {}),
                   name: callName,
                   response: executed.output,
                 },
-              };
-            });
+              });
+            }
 
             nodeContents.push({
               role: 'user',
@@ -8396,16 +9836,18 @@ async function startServer() {
       });
 
       finalText = orchestrationResult.finalText;
-      try {
-        const chatTenantId = getCallerTenantId(req);
-        workspaceStore.recordAgentExecutionLogs(
-          orchestrationResult.executionLogs.map((entry) => ({
-            ...entry,
-            tenantId: chatTenantId,
-          }))
-        );
-      } catch {
-        // Non-blocking audit log write failure must never fail completed chat response
+      if (!isGuestChat) {
+        try {
+          const chatTenantId = getCallerTenantId(req);
+          workspaceStore.recordAgentExecutionLogs(
+            orchestrationResult.executionLogs.map((entry) => ({
+              ...entry,
+              tenantId: chatTenantId,
+            }))
+          );
+        } catch {
+          // Non-blocking audit log write failure must never fail completed chat response
+        }
       }
 
       const completedTraces = orchestrationResult.trace.filter(
@@ -8474,9 +9916,16 @@ async function startServer() {
         hadUnclosedFenceRepaired: validatedOutput.fixes.includes('closed_unterminated_code_fence'),
         isCrossPlatform: specialistDecision.isCrossPlatform,
       });
-      workspaceStore.addEvaluation(evaluation);
+      if (!isGuestChat) {
+        workspaceStore.addEvaluation(evaluation);
+      }
 
       const finalProviderUsage = accumulatedProviderUsage as ProviderTokenUsage | null;
+      const updatedGuestUsage = isGuestChat
+        ? finalProviderUsage?.totalTokens
+          ? workspaceStore.recordGuestChatTokens(guestSessionId, finalProviderUsage.totalTokens)
+          : workspaceStore.getGuestUsageForSession(guestSessionId)
+        : null;
       const incompleteCheck = detectIncompleteResponse(
         finalResponseText,
         finalProviderUsage?.finishReason
@@ -8522,6 +9971,15 @@ async function startServer() {
 
       res.json({
         text: finalResponseText,
+        ...(toolState.generatedDocuments.length > 0
+          ? { generatedDocuments: toolState.generatedDocuments }
+          : {}),
+        ...(toolState.generatedImages.length > 0
+          ? { generatedImages: toolState.generatedImages }
+          : {}),
+        ...(toolState.replacedDocumentId
+          ? { replacedDocumentId: toolState.replacedDocumentId }
+          : {}),
         toolCalls: toolTrace,
         updatedNotes: toolState.notes,
         notesMutated: toolState.notesMutated,
@@ -8544,8 +10002,12 @@ async function startServer() {
         evaluationId: evaluation.id,
         latencyMs,
         requestId,
+        ...(updatedGuestUsage ? { guestUsage: updatedGuestUsage } : {}),
       });
     } catch (err) {
+      if (isGuestChat && guestTurnConsumed) {
+        workspaceStore.refundGuestChatTurn(guestSessionId, 1);
+      }
       if (clientDisconnected || isAbortOrCancelError(err)) {
         systemMonitor.recordAiGeneration({
           durationMs: Date.now() - startedAt,
@@ -8599,7 +10061,10 @@ async function startServer() {
       }
       const promptForRecovery = getLastUserPromptText(bodyForRecovery?.messages);
       const queuedRecovery =
-        authedUser?.email && promptForRecovery && isRecoverableAiFailure(failureReason, err)
+        !isGuestChat &&
+        authedUser?.email &&
+        promptForRecovery &&
+        isRecoverableAiFailure(failureReason, err)
           ? aiRecoveryCoordinator.enqueue({
               requestId,
               idempotencyKey: dedupKey || requestId,
@@ -8642,7 +10107,13 @@ async function startServer() {
     correlationId?: string;
     callerRole?: EnterpriseRole;
     callerActor?: string;
+    callerTenantId?: string;
+    includeAllTenants?: boolean;
     quotaKey?: string;
+    isGuest?: boolean;
+    guestSessionId?: string;
+    requesterId?: string;
+    requesterEmail?: string;
     signal?: AbortSignal;
     isDisconnected: () => boolean;
     setActiveAbortController: (controller: AbortController | null) => void;
@@ -8673,6 +10144,23 @@ async function startServer() {
 
     const attachedDocs = sanitizeIncomingDocuments(body.documents);
     attachDocumentsToContents(contents, attachedDocs);
+    if (params.requesterId || params.callerActor) {
+      const callerEmailFromActor = (params.callerActor ?? '').split('#')[0];
+      const callerIdFromGuest = params.isGuest
+        ? (callerEmailFromActor.match(/^guest_(gst_[a-f0-9]+)/i)?.[1] ?? '')
+        : '';
+      const resolvedUser =
+        !params.isGuest && !params.requesterId && callerEmailFromActor
+          ? workspaceStore.getUserByEmail(callerEmailFromActor)
+          : null;
+      attachOwnedMediaIdsToContents({
+        contents,
+        rawMediaIds: body.mediaIds,
+        requesterId: params.requesterId || (params.isGuest ? callerIdFromGuest : (resolvedUser?.id ?? '')),
+        requesterEmail: params.requesterEmail || callerEmailFromActor,
+        isGuest: Boolean(params.isGuest),
+      });
+    }
 
     const initialNotes: NoteItem[] = sanitizeIncomingNotes(body.notes);
     const initialRequestedModel: AllowedModelId = resolveAllowedModel(body.model);
@@ -8721,9 +10209,10 @@ async function startServer() {
     const frameworkDetection = detectEnterpriseFrameworks(latestPrompt);
     const frameworkDirective = buildEnterpriseFrameworkDirective(frameworkDetection);
     const streamCallerEmail = (params.callerActor ?? '').split('#')[0].trim().toLowerCase();
-    const streamPersonalityPref = streamCallerEmail.includes('@')
-      ? workspaceStore.getUserPersonalityPreference(streamCallerEmail)
-      : null;
+    const streamPersonalityPref =
+      !params.isGuest && streamCallerEmail.includes('@')
+        ? workspaceStore.getUserPersonalityPreference(streamCallerEmail)
+        : null;
     const streamToneAnalysis = analyzeConversationalTone(latestPrompt, streamPersonalityPref);
     const streamPersonalityDirective = buildPersonalityDirective(streamToneAnalysis);
 
@@ -8752,31 +10241,36 @@ async function startServer() {
       messageCount: contents.length,
       thinkingMode: requestedThinkingMode,
     }).complexity;
-    const plannedStreamStartModel = resolveOptimalModelForAutoMode({
-      requestedModel: initialRequestedModel,
-      thinkingMode: requestedThinkingMode,
-      itmsMode: streamPreClass.mode,
-      complexity: streamPreComplexity,
-      needsMultiAgent: streamPreClass.needsMultiAgent,
-      hasDocuments: attachedDocs.length > 0,
-      isCrossPlatform: specialistDecision.isCrossPlatform,
-      isDeliverableRequest: streamPreClass.signals.isDeliverableRequest,
-      isFlashLiteBreakerOpen:
-        sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
-    });
+    const plannedStreamStartModel: AllowedModelId = params.isGuest
+      ? 'gemini-3.5-flash-lite'
+      : resolveOptimalModelForAutoMode({
+          requestedModel: initialRequestedModel,
+          thinkingMode: requestedThinkingMode,
+          itmsMode: streamPreClass.mode,
+          complexity: streamPreComplexity,
+          needsMultiAgent: streamPreClass.needsMultiAgent,
+          hasDocuments: attachedDocs.length > 0,
+          isCrossPlatform: specialistDecision.isCrossPlatform,
+          isDeliverableRequest: streamPreClass.signals.isDeliverableRequest,
+          isFlashLiteBreakerOpen:
+            sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
+        });
     activeModel = plannedStreamStartModel;
 
-    const ragResult: RagQueryResult = streamPreClass.shouldRetrieveRag
-      ? runCachedRagQuery({
-          query: latestPrompt,
-          role: params.callerRole,
-          filters: {
-            limit: streamPreClass.ragChunkLimit,
-            includeOutdated: false,
-            minScore: streamPreClass.ragMinScore,
-          },
-        })
-      : {
+    const ragResult: RagQueryResult =
+      !params.isGuest && streamPreClass.shouldRetrieveRag
+        ? runCachedRagQuery({
+            query: latestPrompt,
+            role: params.callerRole,
+            tenantId: params.includeAllTenants ? undefined : params.callerTenantId,
+            includeAllTenants: params.includeAllTenants,
+            filters: {
+              limit: streamPreClass.ragChunkLimit,
+              includeOutdated: false,
+              minScore: streamPreClass.ragMinScore,
+            },
+          })
+        : {
           query: latestPrompt,
           filters: {
             limit: streamPreClass.ragChunkLimit,
@@ -8841,25 +10335,191 @@ async function startServer() {
     let streamRoundsExecuted = 0;
     const ai = createGeminiClient();
 
-    const toolState = {
+    const streamActiveCollabIds = new Set(
+      streamPreparedExec.multiAgent.activeCollaborators.map((c) => c.id)
+    );
+    const streamRoutingDecision: AgentRoutingDecision = params.isGuest
+      ? {
+          ...specialistDecision,
+          collaboratingAgents: [],
+          executionLevel: 1,
+        }
+      : {
+          ...specialistDecision,
+          collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
+            streamActiveCollabIds.has(c.id)
+          ),
+          executionLevel: streamActiveCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
+        };
+
+    const streamUserId = params.requesterId ?? (streamCallerEmail || params.callerActor || 'stream_user');
+    const streamRequester = {
+      requesterId: streamUserId,
+      requesterEmail: streamCallerEmail,
+      isGuest: Boolean(params.isGuest),
+    };
+    const streamConversationId =
+      typeof body.conversationId === 'string' && body.conversationId.trim()
+        ? body.conversationId.trim().slice(0, 80)
+        : undefined;
+    const streamMediaIds = Array.isArray(body.mediaIds)
+      ? body.mediaIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      : [];
+    const streamDocOwner = resolveDocumentOwnerContext({
+      userId: streamUserId,
+      email: streamCallerEmail,
+      isGuest: Boolean(params.isGuest),
+      tenantId: params.callerTenantId,
+    });
+    const streamContextExcerpt = buildDocumentContextExcerpt({
+      messages: body.messages,
+      attachedDocs,
+      notes: initialNotes,
+    });
+
+    const toolState: ToolExecutionState = {
       notes: [...initialNotes],
       notesMutated: false,
       defaultTimeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
+      documentStore,
+      mediaStore,
+      creationsManager,
+      owner: streamDocOwner,
+      requester: streamRequester,
+      conversationId: streamConversationId,
+      contextExcerpt: streamContextExcerpt,
+      rawMediaIds: streamMediaIds,
+      generatedDocuments: [],
+      generatedImages: [],
+      onStudioStatus: (message) => {
+        if (!isDisconnected()) {
+          onEvent({ type: 'status', message, model: activeModel });
+        }
+      },
     };
     const toolTrace: ExecutedToolTrace[] = [];
     const collectedGroundingChunks: unknown[] = [];
     let fullText = '';
-
-    const streamActiveCollabIds = new Set(
-      streamPreparedExec.multiAgent.activeCollaborators.map((c) => c.id)
+    const streamHasPriorDoc = Boolean(
+      documentStore.findMostRecentOwnedDocument({
+        ...streamRequester,
+        conversationId: streamConversationId,
+      })
     );
-    const streamRoutingDecision: AgentRoutingDecision = {
-      ...specialistDecision,
-      collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
-        streamActiveCollabIds.has(c.id)
-      ),
-      executionLevel: streamActiveCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
-    };
+    const streamHasPriorImg = Boolean(
+      streamMediaIds.length > 0 ||
+        mediaStore.findMostRecentOwnedMedia({
+          ...streamRequester,
+          conversationId: streamConversationId,
+        })
+    );
+    const unifiedStreamIntent = classifyUnifiedChatIntent({
+      prompt: latestPrompt,
+      hasPriorGeneratedDoc: streamHasPriorDoc,
+      hasPriorImage: streamHasPriorImg,
+      hasUploadedImages: streamMediaIds.length > 0,
+    });
+
+    if (unifiedStreamIntent.kind !== 'chat') {
+      const initialSpecialistId =
+        unifiedStreamIntent.kind === 'image_generate' || unifiedStreamIntent.kind === 'modify_image'
+          ? 'visual_studio_agent'
+          : unifiedStreamIntent.kind === 'combined_document_and_image' ||
+              (unifiedStreamIntent.kind === 'modify_document' &&
+                unifiedStreamIntent.action === 'add_cover_image')
+            ? 'unified_studio_orchestrator'
+            : 'documentation_report_agent';
+      const initialSpecialistName =
+        initialSpecialistId === 'visual_studio_agent'
+          ? 'Image Studio Engine'
+          : initialSpecialistId === 'unified_studio_orchestrator'
+            ? 'OMNI Unified Studios'
+            : 'Document Studio Engine';
+      onEvent({
+        type: 'meta',
+        model: activeModel,
+        roleId: selectedRole.id,
+        roleLabel: selectedRole.label,
+        domainLabel: detectedDomain.label,
+        thinkingLabel: initialSpecialistName,
+        searchGrounded: false,
+        specialistId: initialSpecialistId,
+        specialistName: initialSpecialistName,
+        collaboratingAgents: [],
+        executionLevel: 1,
+        requestId,
+      });
+      const streamDocOwner = resolveDocumentOwnerContext({
+        userId: streamUserId,
+        email: streamCallerEmail,
+        isGuest: Boolean(params.isGuest),
+        tenantId: params.callerTenantId,
+      });
+      const contextExcerpt = buildDocumentContextExcerpt({
+        messages: body.messages,
+        attachedDocs,
+        notes: initialNotes,
+      });
+      const orchestrated = await executeUnifiedChatOrchestration({
+        intent: unifiedStreamIntent,
+        prompt: latestPrompt,
+        contextExcerpt,
+        rawMediaIds: streamMediaIds,
+        conversationId: streamConversationId,
+        documentStore,
+        mediaStore,
+        owner: streamDocOwner,
+        requester: streamRequester,
+        onStatus: (message) => {
+          if (!isDisconnected()) {
+            onEvent({ type: 'status', message, model: activeModel });
+          }
+        },
+      });
+      if (orchestrated?.handled) {
+        if (!isDisconnected()) {
+          onEvent({ type: 'delta', text: orchestrated.text });
+          const updatedStreamGuestUsage =
+            params.isGuest && params.guestSessionId
+              ? workspaceStore.recordGuestChatTokens(
+                  params.guestSessionId,
+                  orchestrated.estimatedGuestTokens
+                )
+              : undefined;
+          onEvent({
+            type: 'done',
+            text: orchestrated.text,
+            ...(orchestrated.generatedDocuments
+              ? { generatedDocuments: orchestrated.generatedDocuments }
+              : {}),
+            ...(orchestrated.generatedImages
+              ? { generatedImages: orchestrated.generatedImages }
+              : {}),
+            ...(orchestrated.replacedDocumentId
+              ? { replacedDocumentId: orchestrated.replacedDocumentId }
+              : {}),
+            toolCalls: [],
+            updatedNotes: toolState.notes,
+            notesMutated: false,
+            model: orchestrated.modelUsed,
+            roleId: selectedRole.id,
+            roleLabel: selectedRole.label,
+            domainLabel: detectedDomain.label,
+            thinkingLabel: orchestrated.thinkingLabel,
+            searchGrounded: false,
+            groundingSources: [],
+            specialistId: orchestrated.specialistId,
+            specialistName: orchestrated.specialistName,
+            collaboratingAgents: [],
+            executionLevel: 1,
+            latencyMs: Date.now() - startedAt,
+            requestId,
+            ...(updatedStreamGuestUsage ? { guestUsage: updatedStreamGuestUsage } : {}),
+          });
+        }
+        return;
+      }
+    }
 
     onEvent({
       type: 'meta',
@@ -9522,16 +11182,12 @@ async function startServer() {
       throw lastNodeErr;
     };
 
-    const streamConversationId =
-      typeof (body as { conversationId?: unknown }).conversationId === 'string'
-        ? String((body as { conversationId?: string }).conversationId)
-        : undefined;
     let synthesizedStreamedText = '';
 
     const orchestrationResult = await masterOrchestrator.orchestrate({
       requestId,
       userScope: `${streamCallerEmail || params.callerActor || 'stream_anon'}|${params.callerRole ?? 'viewer'}`,
-      ownerEmail: streamCallerEmail.includes('@') ? streamCallerEmail : undefined,
+      ownerEmail: !params.isGuest && streamCallerEmail.includes('@') ? streamCallerEmail : undefined,
       conversationId: streamConversationId,
       userPrompt: latestPrompt,
       baseInstruction: systemInstruction,
@@ -9582,7 +11238,9 @@ async function startServer() {
               });
             }
 
-            const responseParts = roundCalls.map((call, idx) => {
+            const responseParts: Part[] = [];
+            for (let idx = 0; idx < roundCalls.length; idx++) {
+              const call = roundCalls[idx];
               const callName = call.name ?? 'unknown_tool';
               const callArgs = (call.args ?? {}) as Record<string, unknown>;
               const callId = call.id ?? `tool_${round}_${idx}`;
@@ -9591,11 +11249,11 @@ async function startServer() {
               if (READONLY_CHAT_TOOLS.has(callName)) {
                 const toolCacheKey = `${callName}|${JSON.stringify(callArgs)}`;
                 const cached = streamReadOnlyToolCache.get(toolCacheKey);
-                if (cached && callInput.allowedTools.includes(callName)) {
+                if (cached && (callInput.allowedTools.includes(callName) || STUDIO_TOOL_NAMES.has(callName))) {
                   streamDedupToolCalls += 1;
                   executed = cached;
                 } else {
-                  executed = executeAuthorizedToolCall(
+                  executed = await executeAuthorizedToolCall(
                     callName,
                     callArgs,
                     toolState,
@@ -9607,7 +11265,7 @@ async function startServer() {
                   }
                 }
               } else {
-                executed = executeAuthorizedToolCall(
+                executed = await executeAuthorizedToolCall(
                   callName,
                   callArgs,
                   toolState,
@@ -9639,14 +11297,14 @@ async function startServer() {
               toolTrace.push(record);
               onEvent({ type: 'tool_call', toolCall: record });
 
-              return {
+              responseParts.push({
                 functionResponse: {
                   ...(call.id ? { id: call.id } : {}),
                   name: callName,
                   response: executed.output,
                 },
-              };
-            });
+              });
+            }
 
             contents.push({
               role: 'user',
@@ -9724,11 +11382,13 @@ async function startServer() {
             });
           }
 
-          const responseParts = functionCalls.map((call, idx) => {
+          const responseParts: Part[] = [];
+          for (let idx = 0; idx < functionCalls.length; idx++) {
+            const call = functionCalls[idx];
             const callName = call.name ?? 'unknown_tool';
             const callArgs = (call.args ?? {}) as Record<string, unknown>;
             const callId = call.id ?? `tool_node_${round}_${idx}`;
-            const executed = executeAuthorizedToolCall(
+            const executed = await executeAuthorizedToolCall(
               callName,
               callArgs,
               toolState,
@@ -9756,14 +11416,14 @@ async function startServer() {
             };
             toolTrace.push(record);
             onEvent({ type: 'tool_call', toolCall: record });
-            return {
+            responseParts.push({
               functionResponse: {
                 ...(call.id ? { id: call.id } : {}),
                 name: callName,
                 response: executed.output,
               },
-            };
-          });
+            });
+          }
 
           nodeContents.push({
             role: 'user',
@@ -9960,18 +11620,20 @@ async function startServer() {
       },
     });
 
-    try {
-      const streamTenantId = streamCallerEmail.includes('@')
-        ? normalizeTenantId(workspaceStore.getUserByEmail(streamCallerEmail)?.tenantId ?? DEFAULT_TENANT_ID)
-        : DEFAULT_TENANT_ID;
-      workspaceStore.recordAgentExecutionLogs(
-        orchestrationResult.executionLogs.map((entry) => ({
-          ...entry,
-          tenantId: streamTenantId,
-        }))
-      );
-    } catch {
-      // Non-blocking audit log write failure must never interrupt stream delivery
+    if (!params.isGuest) {
+      try {
+        const streamTenantId = streamCallerEmail.includes('@')
+          ? normalizeTenantId(workspaceStore.getUserByEmail(streamCallerEmail)?.tenantId ?? DEFAULT_TENANT_ID)
+          : DEFAULT_TENANT_ID;
+        workspaceStore.recordAgentExecutionLogs(
+          orchestrationResult.executionLogs.map((entry) => ({
+            ...entry,
+            tenantId: streamTenantId,
+          }))
+        );
+      } catch {
+        // Non-blocking audit log write failure must never interrupt stream delivery
+      }
     }
 
     const streamCompletedTraces = orchestrationResult.trace.filter(
@@ -10036,10 +11698,28 @@ async function startServer() {
         validatedOutput.text ||
         'I completed the tool actions, though no additional summary text was returned.';
 
+      const streamFinalTokens =
+        (streamAccumulatedUsage as ProviderTokenUsage | null)?.totalTokens ?? 0;
+      const updatedStreamGuestUsage =
+        params.isGuest && params.guestSessionId
+          ? streamFinalTokens > 0
+            ? workspaceStore.recordGuestChatTokens(params.guestSessionId, streamFinalTokens)
+            : workspaceStore.getGuestUsageForSession(params.guestSessionId)
+          : null;
+
       // Emit completion to client immediately before background quality scoring & disk writes
       onEvent({
         type: 'done',
         text: finalResponseText,
+        ...(toolState.generatedDocuments.length > 0
+          ? { generatedDocuments: toolState.generatedDocuments }
+          : {}),
+        ...(toolState.generatedImages.length > 0
+          ? { generatedImages: toolState.generatedImages }
+          : {}),
+        ...(toolState.replacedDocumentId
+          ? { replacedDocumentId: toolState.replacedDocumentId }
+          : {}),
         toolCalls: toolTrace,
         updatedNotes: toolState.notes,
         notesMutated: toolState.notesMutated,
@@ -10062,6 +11742,7 @@ async function startServer() {
         evaluationId,
         latencyMs,
         requestId,
+        ...(updatedStreamGuestUsage ? { guestUsage: updatedStreamGuestUsage } : {}),
       });
 
       systemMonitor.recordAiGeneration({
@@ -10118,23 +11799,25 @@ async function startServer() {
             rounds: Math.max(1, streamRoundsExecuted),
           });
 
-          const evaluation = evaluateAiResponseQuality({
-            id: evaluationId,
-            requestId,
-            prompt: latestPrompt,
-            responseText: finalResponseText,
-            modelId: activeModel,
-            specialistId: finalStreamSpecialistId,
-            specialistName: finalStreamSpecialistName,
-            domainLabel: detectedDomain.label,
-            latencyMs,
-            ragChunksUsed: ragResult.results.length,
-            ragReferenceCodes: ragResult.results.map((r) => r.referenceCode),
-            hadOutdatedSource: ragResult.outdatedWarnings.length > 0,
-            hadUnclosedFenceRepaired: validatedOutput.fixes.includes('closed_unterminated_code_fence'),
-            isCrossPlatform: specialistDecision.isCrossPlatform,
-          });
-          workspaceStore.addEvaluation(evaluation);
+          if (!params.isGuest) {
+            const evaluation = evaluateAiResponseQuality({
+              id: evaluationId,
+              requestId,
+              prompt: latestPrompt,
+              responseText: finalResponseText,
+              modelId: activeModel,
+              specialistId: finalStreamSpecialistId,
+              specialistName: finalStreamSpecialistName,
+              domainLabel: detectedDomain.label,
+              latencyMs,
+              ragChunksUsed: ragResult.results.length,
+              ragReferenceCodes: ragResult.results.map((r) => r.referenceCode),
+              hadOutdatedSource: ragResult.outdatedWarnings.length > 0,
+              hadUnclosedFenceRepaired: validatedOutput.fixes.includes('closed_unterminated_code_fence'),
+              isCrossPlatform: specialistDecision.isCrossPlatform,
+            });
+            workspaceStore.addEvaluation(evaluation);
+          }
         } catch {
           // Non-critical post-stream telemetry & scoring must never interrupt completed stream delivery
         }
@@ -10182,6 +11865,10 @@ async function startServer() {
     };
 
     let bodyForRecovery: ChatRequestBody | null = null;
+    const isGuestStream = isGuestAuthedRequest(req);
+    const guestStreamSessionId = isGuestStream ? (req as AuthedRequest).workspaceSessionId : undefined;
+    let guestTurnConsumed = false;
+    let streamCompleted = false;
     try {
       const body = (req.body ?? {}) as ChatRequestBody;
       bodyForRecovery = body;
@@ -10270,7 +11957,37 @@ async function startServer() {
         return;
       }
 
-      if (streamAuthedUser?.email) {
+      if (isGuestStream) {
+        const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+          sessionId: guestStreamSessionId,
+          addMessages: 1,
+        });
+        if (!guestTurn.allowed) {
+          if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+            res.status(403).json({
+              error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+              code: 'GUEST_LIMIT_REACHED',
+              requiresRegistration: true,
+              conversionReason: 'limit_reached',
+              guestUsage: guestTurn.usage,
+              requestId,
+            });
+          } else {
+            res.status(401).json({
+              error:
+                guestTurn.reason ??
+                'Your guest session has expired. Register for free or start a new guest preview.',
+              code: 'GUEST_SESSION_EXPIRED',
+              requiresRegistration: true,
+              requestId,
+            });
+          }
+          return;
+        }
+        guestTurnConsumed = true;
+      }
+
+      if (!isGuestStream && streamAuthedUser?.email) {
         workspaceStore.recordUserActivity({
           userId: streamAuthedUser.id,
           email: streamAuthedUser.email,
@@ -10291,6 +12008,7 @@ async function startServer() {
       }, 12_000);
 
       const { role: streamRole, actor: streamActor } = resolveOptionalRole(req);
+      const streamIncludeAllTenants = isCrossTenantSuperAdmin(streamAuthedUser);
 
       await executeStreamingChat({
         body,
@@ -10298,7 +12016,13 @@ async function startServer() {
         correlationId,
         callerRole: streamRole,
         callerActor: streamActor,
+        callerTenantId: streamIncludeAllTenants ? undefined : getCallerTenantId(req),
+        includeAllTenants: streamIncludeAllTenants,
         quotaKey: streamQuotaKey,
+        isGuest: isGuestStream,
+        guestSessionId: guestStreamSessionId,
+        requesterId: streamAuthedUser?.id,
+        requesterEmail: streamAuthedUser?.email,
         signal: reqAbortController.signal,
         isDisconnected: () => clientDisconnected,
         setActiveAbortController: (c) => {
@@ -10307,8 +12031,12 @@ async function startServer() {
         onEvent: sendSse,
       });
 
+      streamCompleted = true;
       if (!res.writableEnded) res.end();
     } catch (err) {
+      if (isGuestStream && guestTurnConsumed && !streamCompleted) {
+        workspaceStore.refundGuestChatTurn(guestStreamSessionId, 1);
+      }
       if (clientDisconnected || res.writableEnded || isAbortOrCancelError(err)) {
         if (!res.writableEnded) res.end();
         return;
@@ -10330,7 +12058,10 @@ async function startServer() {
       const failureReason = classifyAiFailureReason(err);
       const promptForRecovery = getLastUserPromptText(bodyForRecovery?.messages);
       const queuedRecovery =
-        streamAuthed?.email && promptForRecovery && isRecoverableAiFailure(failureReason, err)
+        !isGuestStream &&
+        streamAuthed?.email &&
+        promptForRecovery &&
+        isRecoverableAiFailure(failureReason, err)
           ? aiRecoveryCoordinator.enqueue({
               requestId,
               idempotencyKey: dedupKey || requestId,
@@ -10384,6 +12115,985 @@ async function startServer() {
         dedupKey = '';
       }
     }
+  });
+
+  // -------------------- Multimodal Media Upload, Protected Serving, Image Generation & Document Export --------------------
+
+  app.post('/api/media/upload', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      base64Data?: unknown;
+      mimeType?: unknown;
+      fileName?: unknown;
+      conversationId?: unknown;
+    };
+    const validated = validateImageUploadPayload({
+      base64Data: typeof body.base64Data === 'string' ? body.base64Data : '',
+      declaredMimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+    });
+    if (!validated.ok) {
+      res.status(validated.status).json({ error: validated.error });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const ownerClass =
+      user.identityClass === 'super_admin'
+        ? 'super_admin'
+        : isGuest
+          ? 'guest'
+          : 'registered';
+    const saved = mediaStore.saveMediaBuffer({
+      buffer: validated.buffer,
+      mimeType: validated.mimeType,
+      ownerId: user.id ?? user.email,
+      ownerEmail: user.email ?? '',
+      ownerClass,
+      tenantId: normalizeTenantId(user.tenantId),
+      fileName: typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 120) : undefined,
+      source: 'uploaded',
+      conversationId:
+        typeof body.conversationId === 'string' && body.conversationId.trim()
+          ? body.conversationId.trim().slice(0, 80)
+          : undefined,
+    });
+    res.status(201).json({ image: saved.attachment });
+  });
+
+  app.get('/api/media/:mediaId', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const mediaId = String(req.params.mediaId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(mediaId)) {
+      res.status(400).json({ error: 'Invalid media identifier.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const owned = mediaStore.getOwnedMedia({
+      mediaId,
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+    });
+    if (!owned.ok) {
+      res.status(owned.status).json({ error: owned.error });
+      return;
+    }
+    res.setHeader('Content-Type', owned.entry.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (owned.entry.mimeType === 'image/svg+xml') {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
+      );
+    }
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(owned.buffer);
+  });
+
+  app.post('/api/images/generate', requireWorkspaceAuth, async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const { requestId } = getReqIds(req);
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.', requestId });
+      return;
+    }
+    const rl = chatRateLimiter.check(getClientRateKey(req, 'img_gen'));
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({
+        error: `Image generation rate limit reached. Please retry in ${rl.retryAfterSec} seconds.`,
+        requestId,
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      prompt?: unknown;
+      aspectRatio?: unknown;
+      quality?: unknown;
+      conversationId?: unknown;
+    };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt || prompt.length < 3 || prompt.length > 2000) {
+      res.status(400).json({
+        error: 'Please enter a descriptive image prompt (3 to 2,000 characters).',
+        requestId,
+      });
+      return;
+    }
+    const aspectRatio = validateAspectRatio(body.aspectRatio);
+    const quality = validateImageQuality(body.quality);
+
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    let guestTurnConsumed = false;
+    if (isGuest) {
+      const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+        sessionId: authed.workspaceSessionId ?? '',
+        addMessages: 1,
+      });
+      if (!guestTurn.allowed) {
+        if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+          res.status(403).json({
+            error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+            code: 'GUEST_LIMIT_REACHED',
+            requiresRegistration: true,
+            conversionReason: 'limit_reached',
+            guestUsage: guestTurn.usage,
+            requestId,
+          });
+        } else {
+          res.status(401).json({
+            error:
+              guestTurn.reason ??
+              'Your guest session has expired. Register for free or start a new guest preview.',
+            code: 'GUEST_SESSION_EXPIRED',
+            requiresRegistration: true,
+            requestId,
+          });
+        }
+        return;
+      }
+      guestTurnConsumed = true;
+    }
+
+    try {
+      const generated = await generateOrEditImageWithGemini({
+        mode: 'generate',
+        prompt,
+        aspectRatio,
+        quality,
+      });
+      const ownerClass =
+        user.identityClass === 'super_admin'
+          ? 'super_admin'
+          : isGuest
+            ? 'guest'
+            : 'registered';
+      const saved = mediaStore.saveMediaBuffer({
+        buffer: generated.buffer,
+        mimeType: generated.mimeType,
+        ownerId: user.id ?? user.email,
+        ownerEmail: user.email ?? '',
+        ownerClass,
+        tenantId: normalizeTenantId(user.tenantId),
+        prompt,
+        aspectRatio,
+        quality,
+        source: 'generated',
+        conversationId:
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim().slice(0, 80)
+            : undefined,
+      });
+      const guestUsage = isGuest
+        ? workspaceStore.recordGuestChatTokens(authed.workspaceSessionId ?? '', 650)
+        : undefined;
+
+      res.status(201).json({
+        image: saved.attachment,
+        caption: generated.caption,
+        modelUsed: generated.modelUsed,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        ...(guestUsage ? { guestUsage } : {}),
+      });
+    } catch (err) {
+      if (isGuest && guestTurnConsumed) {
+        workspaceStore.refundGuestChatTurn(authed.workspaceSessionId ?? '', 1);
+      }
+      const classified = classifyImageGenerationError(err);
+      res.status(classified.status).json({
+        error: classified.message,
+        requestId,
+      });
+    }
+  });
+
+  app.post('/api/images/edit', requireWorkspaceAuth, async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const { requestId } = getReqIds(req);
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.', requestId });
+      return;
+    }
+    const rl = chatRateLimiter.check(getClientRateKey(req, 'img_edit'));
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({
+        error: `Image edit rate limit reached. Please retry in ${rl.retryAfterSec} seconds.`,
+        requestId,
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      prompt?: unknown;
+      sourceMediaId?: unknown;
+      sourceBase64?: unknown;
+      sourceMimeType?: unknown;
+      aspectRatio?: unknown;
+      quality?: unknown;
+      conversationId?: unknown;
+    };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt || prompt.length < 3 || prompt.length > 2000) {
+      res.status(400).json({
+        error: 'Please enter a clear edit instruction (3 to 2,000 characters).',
+        requestId,
+      });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    let sourceBuffer: Buffer | null = null;
+    let sourceMime = 'image/png';
+    let revisedFromId: string | undefined;
+
+    if (typeof body.sourceMediaId === 'string' && body.sourceMediaId.trim()) {
+      const owned = mediaStore.getOwnedMedia({
+        mediaId: body.sourceMediaId.trim(),
+        requesterId: user.id ?? user.email,
+        requesterEmail: user.email ?? '',
+        isGuest,
+      });
+      if (!owned.ok) {
+        res.status(owned.status).json({ error: owned.error, requestId });
+        return;
+      }
+      sourceBuffer = owned.buffer;
+      sourceMime = owned.entry.mimeType;
+      revisedFromId = owned.entry.id;
+    } else if (typeof body.sourceBase64 === 'string' && body.sourceBase64.trim()) {
+      const validated = validateImageUploadPayload({
+        base64Data: body.sourceBase64,
+        declaredMimeType:
+          typeof body.sourceMimeType === 'string' ? body.sourceMimeType : undefined,
+      });
+      if (!validated.ok) {
+        res.status(validated.status).json({ error: validated.error, requestId });
+        return;
+      }
+      sourceBuffer = validated.buffer;
+      sourceMime = validated.mimeType;
+    } else {
+      res.status(400).json({
+        error: 'A source image upload or media reference is required for editing.',
+        requestId,
+      });
+      return;
+    }
+
+    const aspectRatio = validateAspectRatio(body.aspectRatio);
+    const quality = validateImageQuality(body.quality);
+
+    let guestTurnConsumed = false;
+    if (isGuest) {
+      const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+        sessionId: authed.workspaceSessionId ?? '',
+        addMessages: 1,
+      });
+      if (!guestTurn.allowed) {
+        if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+          res.status(403).json({
+            error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+            code: 'GUEST_LIMIT_REACHED',
+            requiresRegistration: true,
+            conversionReason: 'limit_reached',
+            guestUsage: guestTurn.usage,
+            requestId,
+          });
+        } else {
+          res.status(401).json({
+            error:
+              guestTurn.reason ??
+              'Your guest session has expired. Register for free or start a new guest preview.',
+            code: 'GUEST_SESSION_EXPIRED',
+            requiresRegistration: true,
+            requestId,
+          });
+        }
+        return;
+      }
+      guestTurnConsumed = true;
+    }
+
+    try {
+      const edited = await generateOrEditImageWithGemini({
+        mode: 'edit',
+        prompt,
+        aspectRatio,
+        quality,
+        sourceImageBuffer: sourceBuffer,
+        sourceImageMimeType: sourceMime,
+      });
+      const ownerClass =
+        user.identityClass === 'super_admin'
+          ? 'super_admin'
+          : isGuest
+            ? 'guest'
+            : 'registered';
+      const saved = mediaStore.saveMediaBuffer({
+        buffer: edited.buffer,
+        mimeType: edited.mimeType,
+        ownerId: user.id ?? user.email,
+        ownerEmail: user.email ?? '',
+        ownerClass,
+        tenantId: normalizeTenantId(user.tenantId),
+        prompt,
+        aspectRatio,
+        quality,
+        source: 'edited',
+        revisedFromId,
+        conversationId:
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim().slice(0, 80)
+            : undefined,
+      });
+      const guestUsage = isGuest
+        ? workspaceStore.recordGuestChatTokens(authed.workspaceSessionId ?? '', 750)
+        : undefined;
+
+      res.status(201).json({
+        image: saved.attachment,
+        caption: edited.caption,
+        modelUsed: edited.modelUsed,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        ...(guestUsage ? { guestUsage } : {}),
+      });
+    } catch (err) {
+      if (isGuest && guestTurnConsumed) {
+        workspaceStore.refundGuestChatTurn(authed.workspaceSessionId ?? '', 1);
+      }
+      const classified = classifyImageGenerationError(err);
+      res.status(classified.status).json({
+        error: classified.message,
+        requestId,
+      });
+    }
+  });
+
+  app.get('/api/images/list', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const entries = mediaStore.listOwnerMedia({
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+      limit: 150,
+    });
+    res.json({
+      images: entries.map((e) => mediaStore.toPublicAttachment(e)),
+    });
+  });
+
+  app.post('/api/images/regenerate', requireWorkspaceAuth, async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const { requestId } = getReqIds(req);
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.', requestId });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      sourceMediaId?: unknown;
+      prompt?: unknown;
+      aspectRatio?: unknown;
+      quality?: unknown;
+      conversationId?: unknown;
+    };
+    const sourceMediaId =
+      typeof body.sourceMediaId === 'string' ? body.sourceMediaId.trim() : '';
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(sourceMediaId)) {
+      res.status(400).json({ error: 'Valid source media ID is required.', requestId });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const owned = mediaStore.getOwnedMedia({
+      mediaId: sourceMediaId,
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+    });
+    if (!owned.ok) {
+      res.status(owned.status).json({ error: owned.error, requestId });
+      return;
+    }
+
+    const effectivePrompt =
+      (typeof body.prompt === 'string' && body.prompt.trim()) ||
+      owned.entry.prompt ||
+      owned.entry.title ||
+      'High-detail visual variation';
+    const aspectRatio = validateAspectRatio(body.aspectRatio ?? owned.entry.aspectRatio);
+    const quality = validateImageQuality(body.quality ?? owned.entry.quality);
+
+    let guestTurnConsumed = false;
+    if (isGuest) {
+      const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+        sessionId: authed.workspaceSessionId ?? '',
+        addMessages: 1,
+      });
+      if (!guestTurn.allowed) {
+        res.status(403).json({
+          error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+          code: 'GUEST_LIMIT_REACHED',
+          requiresRegistration: true,
+          conversionReason: 'limit_reached',
+          guestUsage: guestTurn.usage,
+          requestId,
+        });
+        return;
+      }
+      guestTurnConsumed = true;
+    }
+
+    try {
+      const regenerated = await generateOrEditImageWithGemini({
+        mode: 'generate',
+        prompt: `${effectivePrompt} (fresh creative variation preserving theme and visual clarity)`,
+        aspectRatio,
+        quality,
+      });
+      const ownerClass =
+        user.identityClass === 'super_admin'
+          ? 'super_admin'
+          : isGuest
+            ? 'guest'
+            : 'registered';
+      const saved = mediaStore.saveMediaBuffer({
+        buffer: regenerated.buffer,
+        mimeType: regenerated.mimeType,
+        ownerId: user.id ?? user.email,
+        ownerEmail: user.email ?? '',
+        ownerClass,
+        tenantId: normalizeTenantId(user.tenantId),
+        title: owned.entry.title ? `${owned.entry.title} (Variant)` : undefined,
+        prompt: effectivePrompt,
+        aspectRatio,
+        quality,
+        source: 'generated',
+        revisedFromId: owned.entry.id,
+        conversationId:
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim().slice(0, 120)
+            : owned.entry.conversationId,
+      });
+      const guestUsage = isGuest
+        ? workspaceStore.recordGuestChatTokens(authed.workspaceSessionId ?? '', 650)
+        : undefined;
+      res.status(201).json({
+        image: saved.attachment,
+        caption: regenerated.caption,
+        modelUsed: regenerated.modelUsed,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        ...(guestUsage ? { guestUsage } : {}),
+      });
+    } catch (err) {
+      if (isGuest && guestTurnConsumed) {
+        workspaceStore.refundGuestChatTurn(authed.workspaceSessionId ?? '', 1);
+      }
+      const classified = classifyImageGenerationError(err);
+      res.status(classified.status).json({ error: classified.message, requestId });
+    }
+  });
+
+  app.get('/api/documents/list', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const documents = documentStore.listOwnerDocuments({
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+      limit: 100,
+    });
+    res.json({ documents });
+  });
+
+  app.post('/api/documents/generate', requireWorkspaceAuth, async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const { requestId } = getReqIds(req);
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.', requestId });
+      return;
+    }
+    const rl = chatRateLimiter.check(getClientRateKey(req, 'doc_gen'));
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({
+        error: `Document generation rate limit reached. Please retry in ${rl.retryAfterSec} seconds.`,
+        requestId,
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      prompt?: unknown;
+      formats?: unknown;
+      category?: unknown;
+      title?: unknown;
+      contextExcerpt?: unknown;
+      conversationId?: unknown;
+    };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (prompt.length < 3 || prompt.length > 8000) {
+      res.status(400).json({
+        error: 'Please enter a document description (3 to 8,000 characters).',
+        requestId,
+      });
+      return;
+    }
+
+    const requestedFormats: UniversalDocumentFormat[] = Array.isArray(body.formats)
+      ? body.formats
+          .map((f) => normalizeUniversalFormat(f))
+          .filter((f): f is UniversalDocumentFormat => f !== null)
+          .slice(0, 5)
+      : [];
+
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    let guestTurnConsumed = false;
+    if (isGuest) {
+      const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+        sessionId: authed.workspaceSessionId ?? '',
+        addMessages: 1,
+      });
+      if (!guestTurn.allowed) {
+        if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+          res.status(403).json({
+            error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+            code: 'GUEST_LIMIT_REACHED',
+            requiresRegistration: true,
+            conversionReason: 'limit_reached',
+            guestUsage: guestTurn.usage,
+            requestId,
+          });
+        } else {
+          res.status(401).json({
+            error:
+              guestTurn.reason ??
+              'Your guest session has expired. Register for free or start a new guest preview.',
+            code: 'GUEST_SESSION_EXPIRED',
+            requiresRegistration: true,
+            requestId,
+          });
+        }
+        return;
+      }
+      guestTurnConsumed = true;
+    }
+
+    try {
+      const owner = resolveDocumentOwnerContext({
+        userId: user.id ?? user.email,
+        email: user.email ?? '',
+        isGuest,
+        identityClass: user.identityClass,
+        tenantId: user.tenantId,
+      });
+      const result = await generateUniversalDocumentsFromPrompt({
+        store: documentStore,
+        prompt,
+        formats: requestedFormats.length > 0 ? requestedFormats : undefined,
+        category:
+          typeof body.category === 'string' && body.category.trim()
+            ? (body.category.trim() as DocumentCategory)
+            : undefined,
+        title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : undefined,
+        contextExcerpt:
+          typeof body.contextExcerpt === 'string' ? body.contextExcerpt.slice(0, 12_000) : undefined,
+        conversationId:
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim().slice(0, 80)
+            : undefined,
+        owner,
+      });
+      const guestUsage = isGuest
+        ? workspaceStore.recordGuestChatTokens(authed.workspaceSessionId ?? '', 600)
+        : undefined;
+
+      res.status(201).json({
+        spec: result.spec,
+        documents: result.documents,
+        modelUsed: result.modelUsed,
+        assistantSummary: result.assistantSummary,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        ...(guestUsage ? { guestUsage } : {}),
+      });
+    } catch (err) {
+      if (isGuest && guestTurnConsumed) {
+        workspaceStore.refundGuestChatTurn(authed.workspaceSessionId ?? '', 1);
+      }
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to generate document right now. Please try again.';
+      res.status(502).json({ error: msg, requestId });
+    }
+  });
+
+  app.get('/api/documents/:docId/preview', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const docId = String(req.params.docId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(docId)) {
+      res.status(400).json({ error: 'Invalid document identifier.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const owned = documentStore.getOwnedDocument({
+      docId,
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+    });
+    if (!owned.ok) {
+      res.status(owned.status).json({ error: owned.error });
+      return;
+    }
+    const fmt = owned.entry.format;
+    const extractedText =
+      fmt === 'pdf' ||
+      fmt === 'docx' ||
+      fmt === 'xlsx' ||
+      fmt === 'pptx' ||
+      fmt === 'ods' ||
+      fmt === 'odp' ||
+      fmt === 'rtf'
+        ? extractOfficeTextFromBuffer(owned.buffer, owned.entry.fileName)
+        : owned.buffer.toString('utf8').slice(0, 32_000);
+    res.json({
+      document: documentStore.toPublicRecord(owned.entry),
+      spec: owned.spec,
+      extractedText,
+    });
+  });
+
+  app.get('/api/documents/:docId/download', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const docId = String(req.params.docId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(docId)) {
+      res.status(400).json({ error: 'Invalid document identifier.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const owned = documentStore.getOwnedDocument({
+      docId,
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+    });
+    if (!owned.ok) {
+      res.status(owned.status).json({ error: owned.error });
+      return;
+    }
+    const safeName = owned.entry.fileName.replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Type', owned.entry.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('X-Document-Filename', safeName);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (owned.entry.format === 'html') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    }
+    res.send(owned.buffer);
+  });
+
+  app.post('/api/documents/:docId/action', requireWorkspaceAuth, async (req: Request, res: Response) => {
+    const startedAt = Date.now();
+    const { requestId } = getReqIds(req);
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.', requestId });
+      return;
+    }
+    const docId = String(req.params.docId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(docId)) {
+      res.status(400).json({ error: 'Invalid document identifier.', requestId });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      action?: unknown;
+      instruction?: unknown;
+      targetFormat?: unknown;
+    };
+    const action =
+      body.action === 'edit' ||
+      body.action === 'convert' ||
+      body.action === 'regenerate' ||
+      body.action === 'alternative'
+        ? body.action
+        : null;
+    if (!action) {
+      res.status(400).json({ error: 'Unsupported document action.', requestId });
+      return;
+    }
+    const targetFormat = body.targetFormat
+      ? normalizeUniversalFormat(body.targetFormat) ?? undefined
+      : undefined;
+
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    let guestTurnConsumed = false;
+    if (isGuest && action !== 'convert') {
+      const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+        sessionId: authed.workspaceSessionId ?? '',
+        addMessages: 1,
+      });
+      if (!guestTurn.allowed) {
+        if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+          res.status(403).json({
+            error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+            code: 'GUEST_LIMIT_REACHED',
+            requiresRegistration: true,
+            conversionReason: 'limit_reached',
+            guestUsage: guestTurn.usage,
+            requestId,
+          });
+        } else {
+          res.status(401).json({
+            error: guestTurn.reason ?? 'Guest session expired.',
+            code: 'GUEST_SESSION_EXPIRED',
+            requiresRegistration: true,
+            requestId,
+          });
+        }
+        return;
+      }
+      guestTurnConsumed = true;
+    }
+
+    try {
+      const owner = resolveDocumentOwnerContext({
+        userId: user.id ?? user.email,
+        email: user.email ?? '',
+        isGuest,
+        identityClass: user.identityClass,
+        tenantId: user.tenantId,
+      });
+      const result = await performDocumentAction({
+        store: documentStore,
+        docId,
+        requesterId: user.id ?? user.email,
+        requesterEmail: user.email ?? '',
+        isGuest,
+        owner,
+        action,
+        instruction: typeof body.instruction === 'string' ? body.instruction.trim() : undefined,
+        targetFormat,
+      });
+      if (!result.ok) {
+        if (isGuest && guestTurnConsumed) {
+          workspaceStore.refundGuestChatTurn(authed.workspaceSessionId ?? '', 1);
+        }
+        res.status(result.status).json({ error: result.error, requestId });
+        return;
+      }
+      const guestUsage =
+        isGuest && action !== 'convert'
+          ? workspaceStore.recordGuestChatTokens(authed.workspaceSessionId ?? '', 500)
+          : undefined;
+      res.status(201).json({
+        ...result.payload,
+        modelUsed: result.modelUsed,
+        latencyMs: Date.now() - startedAt,
+        requestId,
+        ...(guestUsage ? { guestUsage } : {}),
+      });
+    } catch (err) {
+      if (isGuest && guestTurnConsumed) {
+        workspaceStore.refundGuestChatTurn(authed.workspaceSessionId ?? '', 1);
+      }
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Document action failed.',
+        requestId,
+      });
+    }
+  });
+
+  // -------------------- Centralized Asset Management (`My Creations`) --------------------
+
+  app.get('/api/creations', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const rawCat = typeof req.query.category === 'string' ? req.query.category.trim() : 'all';
+    const category: CreationsFilterCategory =
+      rawCat === 'documents' || rawCat === 'images' || rawCat === 'recent' ? rawCat : 'all';
+    const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'newest';
+    const sort: CreationsSortMode =
+      rawSort === 'oldest' || rawSort === 'name' || rawSort === 'size' ? rawSort : 'newest';
+    const rawLimit = Number(req.query.limit ?? 240);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(300, Math.round(rawLimit))) : 240;
+
+    const payload = creationsManager.listUnifiedCreations(
+      {
+        requesterId: user.id ?? user.email,
+        requesterEmail: user.email ?? '',
+        isGuest,
+        guestSessionId: authed.workspaceSessionId,
+      },
+      {
+        category,
+        query: typeof req.query.query === 'string' ? req.query.query : undefined,
+        format: typeof req.query.format === 'string' ? req.query.format : undefined,
+        sort,
+        limit,
+      }
+    );
+    res.json(payload);
+  });
+
+  app.patch(
+    '/api/creations/:kind/:id/rename',
+    requireWorkspaceAuth,
+    (req: Request, res: Response) => {
+      const authed = req as AuthedRequest;
+      const user = authed.workspaceUser;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const kind = String(req.params.kind ?? '').trim() as CreationKind;
+      const assetId = String(req.params.id ?? '').trim();
+      if (kind !== 'document' && kind !== 'image') {
+        res.status(400).json({ error: 'Invalid creation kind.' });
+        return;
+      }
+      if (!/^[a-zA-Z0-9_-]{4,100}$/.test(assetId)) {
+        res.status(400).json({ error: 'Invalid asset identifier.' });
+        return;
+      }
+      const body = (req.body ?? {}) as { title?: unknown };
+      const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+      const outcome = creationsManager.renameOwnedCreation({
+        requester: {
+          requesterId: user.id ?? user.email,
+          requesterEmail: user.email ?? '',
+          isGuest,
+          guestSessionId: authed.workspaceSessionId,
+        },
+        kind,
+        id: assetId,
+        newTitle: typeof body.title === 'string' ? body.title : '',
+      });
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      res.json(outcome.result);
+    }
+  );
+
+  app.delete('/api/creations/:kind/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const kind = String(req.params.kind ?? '').trim() as CreationKind;
+    const assetId = String(req.params.id ?? '').trim();
+    if (kind !== 'document' && kind !== 'image') {
+      res.status(400).json({ error: 'Invalid creation kind.' });
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(assetId)) {
+      res.status(400).json({ error: 'Invalid asset identifier.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const outcome = creationsManager.deleteOwnedCreation({
+      requester: {
+        requesterId: user.id ?? user.email,
+        requesterEmail: user.email ?? '',
+        isGuest,
+        guestSessionId: authed.workspaceSessionId,
+      },
+      kind,
+      id: assetId,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.status ?? 404).json({ error: outcome.error ?? 'Creation not found.' });
+      return;
+    }
+    res.json(outcome);
+  });
+
+  app.post('/api/creations/bulk-delete', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { items?: unknown };
+    if (!Array.isArray(body.items) || body.items.length === 0) {
+      res.status(400).json({ error: 'Select at least one creation to delete.' });
+      return;
+    }
+    const validItems: CreationDeleteItemInput[] = body.items
+      .filter((item): item is CreationDeleteItemInput => {
+        if (!item || typeof item !== 'object') return false;
+        const candidate = item as { kind?: unknown; id?: unknown };
+        return (
+          (candidate.kind === 'document' || candidate.kind === 'image') &&
+          typeof candidate.id === 'string' &&
+          /^[a-zA-Z0-9_-]{4,100}$/.test(candidate.id.trim())
+        );
+      })
+      .slice(0, 100);
+    if (validItems.length === 0) {
+      res.status(400).json({ error: 'No valid creation identifiers provided.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const result = creationsManager.bulkDeleteOwnedCreations({
+      requester: {
+        requesterId: user.id ?? user.email,
+        requesterEmail: user.email ?? '',
+        isGuest,
+        guestSessionId: authed.workspaceSessionId,
+      },
+      items: validItems,
+    });
+    res.json(result);
   });
 
   // Centralized Express error-handling middleware (never leaks stack traces or secrets)
@@ -10694,18 +13404,61 @@ async function startServer() {
           return;
         }
 
-        workspaceStore.recordUserActivity({
-          userId: verified.userId,
-          email: verified.email,
-          type: 'query',
-          conversationId:
-            typeof parsed.payload?.conversationId === 'string'
-              ? parsed.payload.conversationId
-              : undefined,
-        });
+        const isGuestWs = verified.role === 'guest' || verified.identityClass === 'guest';
+        let wsGuestTurnConsumed = false;
+        let wsCompleted = false;
+
+        if (isGuestWs) {
+          const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
+            sessionId: verified.sessionId,
+            addMessages: 1,
+          });
+          if (!guestTurn.allowed) {
+            if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
+              safeSend({
+                type: 'error',
+                requestId,
+                code: 'GUEST_LIMIT_REACHED',
+                requiresRegistration: true,
+                conversionReason: 'limit_reached',
+                guestUsage: guestTurn.usage,
+                error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
+                retryable: false,
+              });
+            } else {
+              safeSend({
+                type: 'error',
+                requestId,
+                code: 'GUEST_SESSION_EXPIRED',
+                requiresRegistration: true,
+                error:
+                  guestTurn.reason ??
+                  'Your guest session has expired. Register for free or start a new guest preview.',
+                retryable: false,
+              });
+            }
+            return;
+          }
+          wsGuestTurnConsumed = true;
+        }
+
+        if (!isGuestWs) {
+          workspaceStore.recordUserActivity({
+            userId: verified.userId,
+            email: verified.email,
+            type: 'query',
+            conversationId:
+              typeof parsed.payload?.conversationId === 'string'
+                ? parsed.payload.conversationId
+                : undefined,
+          });
+        }
 
         // Idempotent guard: ignore duplicate requestId while already running
         if (activeRequests.has(requestId)) {
+          if (isGuestWs && wsGuestTurnConsumed) {
+            workspaceStore.refundGuestChatTurn(verified.sessionId, 1);
+          }
           systemMonitor.recordDuplicatePrevented();
           return;
         }
@@ -10716,6 +13469,9 @@ async function startServer() {
         };
         activeRequests.set(requestId, entry);
 
+        const wsTenantId = verified.tenantId ? normalizeTenantId(verified.tenantId) : DEFAULT_TENANT_ID;
+        const wsUserRecord = isGuestWs ? null : workspaceStore.getUserByEmail(verified.email);
+        const wsIncludeAllTenants = isCrossTenantSuperAdmin(wsUserRecord);
         try {
           await executeStreamingChat({
             body: parsed.payload ?? {},
@@ -10723,7 +13479,13 @@ async function startServer() {
             correlationId: requestId,
             callerRole,
             callerActor,
+            callerTenantId: wsIncludeAllTenants ? undefined : wsTenantId,
+            includeAllTenants: wsIncludeAllTenants,
             quotaKey: wsQuotaKey,
+            isGuest: isGuestWs,
+            guestSessionId: verified.sessionId,
+            requesterId: verified.userId,
+            requesterEmail: verified.email,
             signal: entry.requestAbort.signal,
             isDisconnected: () => isClosed || entry.cancelled,
             setActiveAbortController: (c) => {
@@ -10733,7 +13495,11 @@ async function startServer() {
               safeSend({ ...event, requestId });
             },
           });
+          wsCompleted = true;
         } catch (err) {
+          if (isGuestWs && wsGuestTurnConsumed && !wsCompleted) {
+            workspaceStore.refundGuestChatTurn(verified.sessionId, 1);
+          }
           if (!isClosed && !entry.cancelled && !isAbortOrCancelError(err)) {
             const { httpCode, message: rawFormatted } = formatGeminiError(err);
             const record = systemMonitor.recordError({
@@ -10750,7 +13516,10 @@ async function startServer() {
             const failureReason = classifyAiFailureReason(err);
             const promptForRecovery = getLastUserPromptText(parsed.payload?.messages);
             const queuedRecovery =
-              verified.email && promptForRecovery && isRecoverableAiFailure(failureReason, err)
+              !isGuestWs &&
+              verified.email &&
+              promptForRecovery &&
+              isRecoverableAiFailure(failureReason, err)
                 ? aiRecoveryCoordinator.enqueue({
                     requestId,
                     idempotencyKey: requestId,
@@ -10865,6 +13634,29 @@ async function startServer() {
       return;
     }
 
+    if (verifiedLive.role === 'guest' || verifiedLive.identityClass === 'guest') {
+      systemMonitor.recordSecurityEvent('rbac_denied');
+      workspaceStore.recordAudit({
+        actor: verifiedLive.actor ?? verifiedLive.email,
+        action: 'security.rejected_ws_live_guest',
+        category: 'security',
+        resource: '/live',
+        outcome: 'blocked',
+        detail: 'Rejected guest access to Voice Live WebSocket.',
+      });
+      safeSend({
+        type: 'error',
+        code: 'GUEST_RESTRICTED',
+        requiresRegistration: true,
+        conversionReason: 'general',
+        message: GUEST_CONVERSION_PROMPTS.general.message,
+      });
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.close(4403, 'Registration required');
+      }
+      return;
+    }
+
     try {
       const requestUrl = new URL(
         request.url ?? '/live',
@@ -10874,10 +13666,29 @@ async function startServer() {
       const selectedVoice = resolveLiveVoice(requestUrl.searchParams.get('voiceName') ?? undefined);
       const timeZone = requestUrl.searchParams.get('timeZone') ?? undefined;
 
-      const toolState = {
+      const liveUser = verifiedLive.email ? workspaceStore.getUserByEmail(verifiedLive.email) : undefined;
+      const liveUserId = liveUser?.id ?? verifiedLive.email;
+      const toolState: ToolExecutionState = {
         notes: [] as NoteItem[],
         notesMutated: false,
         defaultTimeZone: timeZone,
+        documentStore,
+        mediaStore,
+        creationsManager,
+        owner: resolveDocumentOwnerContext({
+          userId: liveUserId,
+          email: verifiedLive.email,
+          isGuest: false,
+          identityClass: verifiedLive.identityClass,
+          tenantId: liveUser?.tenantId,
+        }),
+        requester: {
+          requesterId: liveUserId,
+          requesterEmail: verifiedLive.email,
+          isGuest: false,
+        },
+        generatedDocuments: [],
+        generatedImages: [],
       };
 
       const ai = createGeminiClient('v1beta');
@@ -10936,45 +13747,46 @@ async function startServer() {
 
             const functionCalls = message.toolCall?.functionCalls;
             if (functionCalls && functionCalls.length > 0 && liveSessionPromise) {
-              const functionResponses = functionCalls.map((call, idx) => {
-                const callName = call.name ?? 'unknown_tool';
-                const callArgs = (call.args ?? {}) as Record<string, unknown>;
-                const callId = call.id ?? `live_tool_${Date.now()}_${idx}`;
-                const executed = executeToolCall(callName, callArgs, toolState);
+              void (async () => {
+                const functionResponses = [];
+                for (let idx = 0; idx < functionCalls.length; idx++) {
+                  const call = functionCalls[idx];
+                  const callName = call.name ?? 'unknown_tool';
+                  const callArgs = (call.args ?? {}) as Record<string, unknown>;
+                  const callId = call.id ?? `live_tool_${Date.now()}_${idx}`;
+                  const executed = await executeToolCall(callName, callArgs, toolState);
 
-                safeSend({
-                  type: 'tool_call',
-                  toolCall: {
-                    id: callId,
+                  safeSend({
+                    type: 'tool_call',
+                    toolCall: {
+                      id: callId,
+                      name: callName,
+                      args: callArgs,
+                      result: executed.output,
+                      ok: executed.ok,
+                    },
+                  });
+
+                  functionResponses.push({
+                    id: call.id,
                     name: callName,
-                    args: callArgs,
-                    result: executed.output,
-                    ok: executed.ok,
-                  },
-                });
+                    response: executed.output,
+                  });
+                }
 
-                return {
-                  id: call.id,
-                  name: callName,
-                  response: executed.output,
-                };
+                if (toolState.notesMutated) {
+                  safeSend({ type: 'notes_updated', notes: toolState.notes });
+                  toolState.notesMutated = false;
+                }
+
+                const session = await liveSessionPromise;
+                if (!isClosed && session) {
+                  session.sendToolResponse({ functionResponses });
+                }
+              })().catch((err) => {
+                const formatted = formatGeminiError(err);
+                safeSend({ type: 'error', message: formatted.message });
               });
-
-              if (toolState.notesMutated) {
-                safeSend({ type: 'notes_updated', notes: toolState.notes });
-                toolState.notesMutated = false;
-              }
-
-              liveSessionPromise
-                .then((session) => {
-                  if (!isClosed) {
-                    session.sendToolResponse({ functionResponses });
-                  }
-                })
-                .catch((err) => {
-                  const formatted = formatGeminiError(err);
-                  safeSend({ type: 'error', message: formatted.message });
-                });
             }
           },
           onerror: (err: unknown) => {

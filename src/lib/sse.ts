@@ -1,7 +1,9 @@
 import type { NoteItem } from './notes';
 import type { GroundingSource } from './intelligenceEngine';
 import type { ChatSourceCitation } from './ragEngine';
-import type { AgentExecutionTraceItem, ToolCallRecord } from '../types/chat';
+import type { GuestConversionReason, GuestUsageSummary } from './guestAccess';
+import type { GeneratedDocumentRecord } from './documentEngineShared';
+import type { AgentExecutionTraceItem, ChatImageAttachment, ToolCallRecord } from '../types/chat';
 
 export type ChatStreamEvent =
   | {
@@ -48,8 +50,22 @@ export type ChatStreamEvent =
       evaluationId?: string;
       latencyMs?: number;
       requestId?: string;
+      guestUsage?: GuestUsageSummary;
+      generatedDocuments?: GeneratedDocumentRecord[];
+      generatedImages?: ChatImageAttachment[];
+      replacedDocumentId?: string;
     }
-  | { type: 'error'; error: string; errorId?: string; requestId?: string; retryable?: boolean };
+  | {
+      type: 'error';
+      error: string;
+      errorId?: string;
+      requestId?: string;
+      retryable?: boolean;
+      code?: string;
+      requiresRegistration?: boolean;
+      conversionReason?: GuestConversionReason;
+      guestUsage?: GuestUsageSummary;
+    };
 
 /**
  * Parses Server-Sent Events frames separated by blank lines (`\n\n` or `\r\n\r\n`),

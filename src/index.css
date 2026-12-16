@@ -177,36 +177,64 @@
     0 12px 28px -12px rgba(37, 99, 235, 0.48);
 }
 
-/* AI Response Surface: refined, lightly tinted cool-white container */
+/* AI Response Surface: crisp modern layered surface with subtle top-edge luminance */
 .omni-ai-card {
-  background-color: #fbfcff;
-  background-image: linear-gradient(180deg, #ffffff 0%, #fafbff 65%, #f5f7fd 100%);
-  border: 1px solid #e1e7f4;
+  position: relative;
+  background-color: #ffffff;
+  background-image: linear-gradient(180deg, #ffffff 0%, #fbfcff 70%, #f5f7fe 100%);
+  border: 1px solid #dde4f3;
   box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
     0 1px 2px rgba(20, 27, 58, 0.03),
-    0 8px 24px -20px rgba(30, 41, 91, 0.2);
+    0 12px 30px -22px rgba(30, 41, 91, 0.22);
   transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
 .omni-ai-card:hover {
-  border-color: #d2dcf0;
+  border-color: #cbd7f0;
   box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 2px 6px rgba(20, 27, 58, 0.04),
-    0 12px 28px -20px rgba(37, 99, 235, 0.2);
+    0 16px 34px -22px rgba(37, 99, 235, 0.2);
 }
 
 .dark .omni-ai-card {
-  background-color: #0e1836;
-  background-image: linear-gradient(180deg, rgba(16, 27, 58, 0.94) 0%, rgba(11, 20, 45, 0.96) 100%);
-  border-color: #1f315e;
+  background-color: #0c1633;
+  background-image: linear-gradient(180deg, rgba(17, 29, 64, 0.96) 0%, rgba(10, 19, 44, 0.98) 100%);
+  border-color: #1f3263;
   box-shadow:
-    inset 0 1px 0 rgba(148, 163, 184, 0.05),
-    0 10px 26px -18px rgba(2, 6, 23, 0.65);
+    inset 0 1px 0 rgba(165, 180, 252, 0.1),
+    0 12px 30px -18px rgba(2, 6, 23, 0.72);
 }
 
 .dark .omni-ai-card:hover {
-  border-color: #2b427d;
+  border-color: #2f498b;
 }
+
+/* Editorial read-time metadata bar (zero pill capsules, clean hairline gradient divider) */
+.omni-readtime-label {
+  color: #4338ca;
+  background: linear-gradient(90deg, #312e81 0%, #2563eb 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.dark .omni-readtime-label {
+  background: linear-gradient(90deg, #c7d2fe 0%, #7dd3fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.omni-readtime-rule {
+  background-image: linear-gradient(90deg, rgba(79, 70, 229, 0.22) 0%, rgba(148, 163, 184, 0.14) 55%, transparent 100%);
+}
+
+.dark .omni-readtime-rule {
+  background-image: linear-gradient(90deg, rgba(129, 140, 248, 0.28) 0%, rgba(56, 189, 248, 0.12) 55%, transparent 100%);
+}
+
 
 /* Unified Indigo-to-Electric-Blue Primary Action Button */
 .omni-btn-primary {
@@ -888,3 +916,65 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Syntax highlighting palette tuned for #0e1530 / #080f24 dark code blocks */
+.omni-code-keyword {
+  color: #c084fc;
+  font-weight: 500;
+}
+
+.omni-code-string {
+  color: #6ee7b7;
+}
+
+.omni-code-number {
+  color: #fcd34d;
+}
+
+.omni-code-comment {
+  color: #7b8db5;
+  font-style: italic;
+}
+
+.omni-code-type {
+  color: #67e8f9;
+}
+
+.omni-code-function {
+  color: #7dd3fc;
+}
+
+.omni-code-operator {
+  color: #93c5fd;
+}
+
+.omni-code-punctuation {
+  color: #94a3b8;
+}
+
+.omni-code-property {
+  color: #a5b4fc;
+}
+
+.omni-code-tag {
+  color: #f472b6;
+}
+
+.omni-code-plain {
+  color: #eef2ff;
+}
+
+.omni-welcome-heading {
+  background-image: linear-gradient(135deg, #0f172a 0%, #1e3a8a 52%, #2563eb 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.dark .omni-welcome-heading {
+  background-image: linear-gradient(135deg, #ffffff 0%, #dbeafe 54%, #7dd3fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+

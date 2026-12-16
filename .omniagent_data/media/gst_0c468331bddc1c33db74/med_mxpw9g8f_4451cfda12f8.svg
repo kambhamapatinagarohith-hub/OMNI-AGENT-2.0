@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1536" width="1536" height="1536">
+  <defs>
+    <!-- Background Gradient -->
+    <radialGradient id="obsidianBg" cx="50%" cy="50%" r="70%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#09101f"/>
+      <stop offset="50%" stop-color="#04070d"/>
+      <stop offset="100%" stop-color="#010204"/>
+    </radialGradient>
+
+    <!-- Ambient Glow Filter -->
+    <filter id="neonGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="16" result="blur1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="32" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Intense Core Glow -->
+    <filter id="coreGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="24" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Drop Shadow for 3D Layers -->
+    <filter id="dropShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.85"/>
+    </filter>
+
+    <!-- Sapphire Facet Gradients -->
+    <linearGradient id="sapphireDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#002b66"/>
+      <stop offset="100%" stop-color="#00112c"/>
+    </linearGradient>
+
+    <linearGradient id="sapphireMid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0066ff"/>
+      <stop offset="50%" stop-color="#003db3"/>
+      <stop offset="100%" stop-color="#001a4d"/>
+    </linearGradient>
+
+    <linearGradient id="sapphireBright" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0099ff"/>
+      <stop offset="50%" stop-color="#33bbff"/>
+      <stop offset="100%" stop-color="#80d4ff"/>
+    </linearGradient>
+
+    <linearGradient id="neonCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00f2fe"/>
+      <stop offset="100%" stop-color="#4facfe"/>
+    </linearGradient>
+
+    <linearGradient id="energyGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00ffff"/>
+      <stop offset="50%" stop-color="#0080ff"/>
+      <stop offset="100%" stop-color="#9900ff"/>
+    </linearGradient>
+
+    <!-- Orbital Ring Gradients -->
+    <linearGradient id="orbitGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f2fe" stop-opacity="0.8"/>
+      <stop offset="50%" stop-color="#003db3" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#4facfe" stop-opacity="0.9"/>
+    </linearGradient>
+
+    <linearGradient id="orbitGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#33bbff" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#00112c" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#00f2fe" stop-opacity="0.8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1536" height="1536" fill="url(#obsidianBg)"/>
+
+  <!-- Background Ambient Glows & Tech Grid -->
+  <g opacity="0.4">
+    <!-- Radial energy burst behind crest -->
+    <circle cx="768" cy="768" r="500" fill="url(#sapphireDark)" filter="url(#neonGlow)" opacity="0.3"/>
+    
+    <!-- Concentric Quantum Grid Circles -->
+    <circle cx="768" cy="768" r="620" fill="none" stroke="#0055ff" stroke-width="1.5" stroke-dasharray="4 12" opacity="0.3"/>
+    <circle cx="768" cy="768" r="540" fill="none" stroke="#00f2fe" stroke-width="1" stroke-dasharray="2 8" opacity="0.4"/>
+    <circle cx="768" cy="768" r="460" fill="none" stroke="#33bbff" stroke-width="2" stroke-dasharray="120 20 40 20" opacity="0.25"/>
+    <circle cx="768" cy="768" r="300" fill="none" stroke="#0099ff" stroke-width="1" stroke-dasharray="8 8" opacity="0.35"/>
+  </g>
+
+  <!-- Quantum Orbital Energy Rings (Back Layer) -->
+  <g filter="url(#neonGlow)">
+    <!-- Ring 1 (Tilted X) -->
+    <ellipse cx="768" cy="768" rx="580" ry="220" fill="none" stroke="url(#orbitGrad1)" stroke-width="4" transform="rotate(-30 768 768)"/>
+    <!-- Ring 2 (Tilted Y) -->
+    <ellipse cx="768" cy="768" rx="580" ry="220" fill="none" stroke="url(#orbitGrad2)" stroke-width="3" transform="rotate(30 768 768)"/>
+    <!-- Ring 3 (Equatorial) -->
+    <ellipse cx="768" cy="768" rx="660" ry="180" fill="none" stroke="url(#neonCyan)" stroke-width="1.5" stroke-dasharray="12 24" transform="rotate(90 768 768)" opacity="0.7"/>
+  </g>
+
+  <!-- Quantum Nodes along Orbits -->
+  <g filter="url(#coreGlow)">
+    <!-- Node 1 -->
+    <circle cx="1270" cy="518" r="8" fill="#ffffff"/>
+    <circle cx="1270" cy="518" r="16" fill="none" stroke="#00f2fe" stroke-width="2"/>
+    <!-- Node 2 -->
+    <circle cx="266" cy="1018" r="6" fill="#33bbff"/>
+    <circle cx="266" cy="1018" r="14" fill="none" stroke="#00f2fe" stroke-width="2"/>
+    <!-- Node 3 -->
+    <circle cx="1018" cy="1270" r="7" fill="#ffffff"/>
+    <circle cx="1018" cy="1270" r="15" fill="none" stroke="#33bbff" stroke-width="2"/>
+    <!-- Node 4 -->
+    <circle cx="518" cy="266" r="9" fill="#00f2fe"/>
+    <circle cx="518" cy="266" r="18" fill="none" stroke="#0099ff" stroke-width="2"/>
+  </g>
+
+  <!-- MAIN OMNI QUANTUM CREST (Sapphire Gem Structure) -->
+  <g filter="url(#dropShadow)">
+    
+    <!-- Outer Shield / Hexagonal Diamond Geometry -->
+    <!-- Bottom Left Facet -->
+    <polygon points="768,1320 360,980 360,580 768,768" fill="url(#sapphireDark)" stroke="#0055ff" stroke-width="2"/>
+    <!-- Bottom Right Facet -->
+    <polygon points="768,1320 1176,980 1176,580 768,768" fill="url(#sapphireMid)" stroke="#0077ff" stroke-width="2"/>
+    <!-- Top Left Facet -->
+    <polygon points="768,216 360,580 768,768" fill="url(#sapphireMid)" stroke="#33bbff" stroke-width="2"/>
+    <!-- Top Right Facet -->
+    <polygon points="768,216 1176,580 768,768" fill="url(#sapphireBright)" stroke="#80d4ff" stroke-width="2"/>
+
+    <!-- Inner Quantum Crystalline Matrix (OMNI "O" and Core) -->
+    <!-- Dark Hollow Center Base -->
+    <polygon points="768,340 480,590 480,940 768,1200 1056,940 1056,590" fill="#040914" stroke="#00f2fe" stroke-width="4" filter="url(#neonGlow)"/>
+
+    <!-- Multi-faceted Inner Gem Core -->
+    <!-- Facet 1: Top Left Inner -->
+    <polygon points="768,430 550,620 768,768" fill="url(#sapphireMid)" stroke="#00f2fe" stroke-width="1.5"/>
+    <!-- Facet 2: Top Right Inner -->
+    <polygon points="768,430 986,620 768,768" fill="url(#sapphireBright)" stroke="#ffffff" stroke-width="1.5"/>
+    <!-- Facet 3: Bottom Left Inner -->
+    <polygon points="768,1110 550,900 768,768" fill="url(#sapphireDark)" stroke="#0055ff" stroke-width="1.5"/>
+    <!-- Facet 4: Bottom Right Inner -->
+    <polygon points="768,1110 986,900 768,768" fill="url(#sapphireMid)" stroke="#33bbff" stroke-width="1.5"/>
+    <!-- Facet 5: Far Left Inner -->
+    <polygon points="550,620 550,900 768,768" fill="url(#sapphireDark)" stroke="#0055ff" stroke-width="1.5"/>
+    <!-- Facet 6: Far Right Inner -->
+    <polygon points="986,620 986,900 768,768" fill="url(#sapphireBright)" stroke="#80d4ff" stroke-width="1.5"/>
+
+  </g>
+
+  <!-- Futuristic Floating Geometric Overlay / Framing (OMNI 2.0 Aesthetic) -->
+  <g filter="url(#neonGlow)">
+    <!-- Outer Floating Chevrons / Corners -->
+    <path d="M 768,140 L 400,450 L 400,530" fill="none" stroke="url(#neonCyan)" stroke-width="6" stroke-linecap="round"/>
+    <path d="M 768,140 L 1136,450 L 1136,530" fill="none" stroke="url(#neonCyan)" stroke-width="6" stroke-linecap="round"/>
+    <path d="M 768,1396 L 400,1086 L 400,1006" fill="none" stroke="url(#sapphireMid)" stroke-width="6" stroke-linecap="round"/>
+    <path d="M 768,1396 L 1136,1086 L 1136,1006" fill="none" stroke="url(#neonCyan)" stroke-width="6" stroke-linecap="round"/>
+
+    <!-- Accent Brackets -->
+    <path d="M 310,700 L 310,836 L 360,836" fill="none" stroke="#33bbff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 1226,700 L 1226,836 L 1176,836" fill="none" stroke="#33bbff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Central Quantum Singularity / Core Energy Source -->
+  <g filter="url(#coreGlow)">
+    <circle cx="768" cy="768" r="60" fill="url(#energyGold)" opacity="0.9"/>
+    <circle cx="768" cy="768" r="30" fill="#ffffff"/>
+    <!-- Quantum Spark Lines -->
+    <line x1="768" y1="678" x2="768" y2="858" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+    <line x1="678" y1="768" x2="858" y2="768" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+    <line x1="704" y1="704" x2="832" y2="832" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+    <line x1="704" y1="832" x2="832" y2="704" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- Specular Rim Highlights (Top-Edge Lighting for 3D Ultra HD Effect) -->
+  <g filter="url(#coreGlow)">
+    <!-- Top Apex Highlight -->
+    <polygon points="768,216 480,480 500,485 768,230 1036,485 1056,480" fill="#ffffff" opacity="0.8"/>
+    <!-- Left Wing Rim -->
+    <line x1="768" y1="216" x2="360" y2="580" stroke="#80d4ff" stroke-width="4" stroke-linecap="round"/>
+    <!-- Right Wing Rim -->
+    <line x1="768" y1="216" x2="1176" y2="580" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+    <!-- Center Diamond Edge -->
+    <line x1="768" y1="216" x2="768" y2="768" stroke="#ffffff" stroke-width="3" opacity="0.9"/>
+  </g>
+
+  <!-- Floating Ambient Data Particles / Dust -->
+  <g fill="#00f2fe" opacity="0.7" filter="url(#neonGlow)">
+    <circle cx="500" cy="400" r="3"/>
+    <circle cx="1036" cy="380" r="2"/>
+    <circle cx="380" cy="800" r="4"/>
+    <circle cx="1150" cy="850" r="3"/>
+    <circle cx="650" cy="1200" r="2.5"/>
+    <circle cx="900" cy="1220" r="3.5"/>
+    <circle cx="280" cy="650" r="2"/>
+    <circle cx="1260" cy="680" r="2.5"/>
+  </g>
+
+  <!-- Typography / Brand Tag (Optional minimalist futuristic insignia at bottom) -->
+  <g transform="translate(768, 1440)" text-anchor="middle">
+    <text x="0" y="0" fill="#4facfe" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="800" letter-spacing="12" filter="url(#neonGlow)">OMNI QUANTUM 2.0</text>
+    <text x="0" y="24" fill="#0055ff" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="10" font-weight="600" letter-spacing="6" opacity="0.8">SAPPHIRE EMBLEM SYSTEM</text>
+  </g>
+</svg>

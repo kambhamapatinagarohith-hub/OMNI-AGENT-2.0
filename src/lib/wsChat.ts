@@ -5,13 +5,20 @@ import type { ScheduledAutomation } from './scheduler.ts';
 import type { ChatStreamEvent } from './sse.ts';
 import type { GroundingSource, ThinkingMode } from './intelligenceEngine.ts';
 import type { ChatSourceCitation } from './ragEngine.ts';
-import type { AgentExecutionTraceItem, ToolCallRecord } from '../types/chat.ts';
+import type {
+  AgentExecutionTraceItem,
+  ChatImageAttachment,
+  ToolCallRecord,
+} from '../types/chat.ts';
+import type { GuestUsageSummary } from './guestAccess.ts';
+import type { GeneratedDocumentRecord } from './documentEngineShared.ts';
 import { getInMemorySessionToken } from './autonomousClient.ts';
 
 export interface ChatPayload {
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   notes: NoteItem[];
   documents?: AttachedDocument[];
+  mediaIds?: string[];
   timeZone: string;
   roleId: string;
   model: string;
@@ -113,6 +120,10 @@ export interface StreamHandlers {
     evaluationId?: string;
     latencyMs?: number;
     requestId?: string;
+    guestUsage?: GuestUsageSummary;
+    generatedDocuments?: GeneratedDocumentRecord[];
+    generatedImages?: ChatImageAttachment[];
+    replacedDocumentId?: string;
   }) => void;
 }
 
@@ -264,6 +275,10 @@ export class OmniChatSocket {
             evaluationId: msg.evaluationId,
             latencyMs: msg.latencyMs,
             requestId: msg.requestId,
+            guestUsage: msg.guestUsage,
+            generatedDocuments: msg.generatedDocuments,
+            generatedImages: msg.generatedImages,
+            replacedDocumentId: msg.replacedDocumentId,
           });
           req.resolve();
           break;
@@ -273,7 +288,14 @@ export class OmniChatSocket {
           this.pending.delete(msg.requestId);
           const errorObj = Object.assign(
             new Error(msg.error || 'We encountered a temporary issue. Your request has not been completed. Please try again.'),
-            { errorId: msg.errorId, retryable: msg.retryable }
+            {
+              errorId: msg.errorId,
+              retryable: msg.retryable,
+              code: msg.code,
+              requiresRegistration: msg.requiresRegistration,
+              conversionReason: msg.conversionReason,
+              guestUsage: msg.guestUsage,
+            }
           );
           req.reject(errorObj);
           break;

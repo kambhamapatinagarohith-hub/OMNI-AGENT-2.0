@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Sky & Atmosphere Gradients -->
+    <linearGradient id="skyGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="35%" stop-color="#1C2541"/>
+      <stop offset="70%" stop-color="#3A506B"/>
+      <stop offset="100%" stop-color="#5BC0BE"/>
+    </linearGradient>
+
+    <radialGradient id="ambientGlow" cx="50%" cy="65%" r="50%">
+      <stop offset="0%" stop-color="#6FFFE9" stop-opacity="0.25"/>
+      <stop offset="50%" stop-color="#3A86FF" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#1C2541" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Ground & Water Gradients -->
+    <linearGradient id="groundGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0B132B"/>
+      <stop offset="100%" stop-color="#040814"/>
+    </linearGradient>
+
+    <linearGradient id="poolGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0e1b2a"/>
+      <stop offset="100%" stop-color="#132a3d"/>
+    </linearGradient>
+
+    <!-- Pavilion Elements -->
+    <linearGradient id="concreteRoof" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#24303f"/>
+      <stop offset="50%" stop-color="#3a4a5e"/>
+      <stop offset="100%" stop-color="#202a36"/>
+    </linearGradient>
+
+    <linearGradient id="glassWall" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#80ffff" stop-opacity="0.15"/>
+      <stop offset="30%" stop-color="#4ea8de" stop-opacity="0.08"/>
+      <stop offset="70%" stop-color="#90e0ef" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#0077b6" stop-opacity="0.3"/>
+    </linearGradient>
+
+    <linearGradient id="interiorWarmth" x1="50%" y1="100%" x2="50%" y2="0%">
+      <stop offset="0%" stop-color="#ffb703" stop-opacity="0.8"/>
+      <stop offset="40%" stop-color="#fb8500" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#ffb703" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Reflection Gradients -->
+    <linearGradient id="reflectionGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5BC0BE" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#0B132B" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Filters -->
+    <filter id="blurGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+    
+    <filter id="softBlur" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+  </defs>
+
+  <!-- ================= BACKGROUND ================= -->
+  <!-- Sky -->
+  <rect width="1024" height="1024" fill="url(#skyGrad)"/>
+  
+  <!-- Subtle distant horizon glow -->
+  <circle cx="514" cy="620" r="400" fill="url(#ambientGlow)"/>
+
+  <!-- Minimalist background trees / silhouettes -->
+  <g opacity="0.35">
+    <!-- Left distant pines -->
+    <polygon points="50,620 70,520 90,620" fill="#0B132B"/>
+    <polygon points="75,620 95,490 115,620" fill="#0B132B"/>
+    <polygon points="100,620 130,460 160,620" fill="#0B132B"/>
+    <polygon points="140,620 165,510 190,620" fill="#0B132B"/>
+    
+    <!-- Right distant pines -->
+    <polygon points="830,620 860,480 890,620" fill="#0B132B"/>
+    <polygon points="870,620 900,450 930,620" fill="#0B132B"/>
+    <polygon points="915,620 945,530 975,620" fill="#0B132B"/>
+  </g>
+
+  <!-- Ground Plane (Terrain & Landscape) -->
+  <path d="M0 620 L1024 620 L1024 1024 L0 1024 Z" fill="url(#groundGrad)"/>
+  <path d="M0 620 Q 512 605 1024 620 L1024 660 Q 512 645 0 660 Z" fill="#09101d" opacity="0.8"/>
+
+  <!-- Reflective Pool surrounding the pavilion -->
+  <!-- Pool basin / water surface -->
+  <path d="M 112 660 L 912 660 L 992 880 L 32 880 Z" fill="url(#poolGrad)"/>
+
+  <!-- ================= ARCHITECTURAL PAVILION ================= -->
+
+  <!-- Interior Warm Ambient Light Cone/Glow -->
+  <polygon points="262,620 762,620 820,490 204,490" fill="url(#interiorWarmth)" filter="url(#blurGlow)"/>
+  
+  <!-- Interior Floor Plate -->
+  <polygon points="212,620 812,620 842,590 182,590" fill="#1b263b"/>
+
+  <!-- Interior Architectural Feature (Minimalist Fireplace / Wall) -->
+  <rect x="462" y="500" width="100" height="90" fill="#0f172a"/>
+  <!-- Linear fireplace glow -->
+  <rect x="482" y="560" width="60" height="8" fill="#ffb703" filter="url(#softBlur)"/>
+  <rect x="482" y="562" width="60" height="4" fill="#ffffff"/>
+
+  <!-- Structural Columns (Steel / Dark Bronze) -->
+  <!-- Back row columns -->
+  <rect x="230" y="450" width="8" height="140" fill="#111827"/>
+  <rect x="380" y="450" width="8" height="140" fill="#111827"/>
+  <rect x="510" y="450" width="8" height="140" fill="#111827"/>
+  <rect x="630" y="450" width="8" height="140" fill="#111827"/>
+  <rect x="786" y="450" width="8" height="140" fill="#111827"/>
+
+  <!-- Front row columns -->
+  <rect x="180" y="490" width="12" height="130" fill="#0d131f"/>
+  <rect x="330" y="490" width="12" height="130" fill="#0d131f"/>
+  <rect x="506" y="490" width="12" height="130" fill="#0d131f"/>
+  <rect x="680" y="490" width="12" height="130" fill="#0d131f"/>
+  <rect x="832" y="490" width="12" height="130" fill="#0d131f"/>
+
+  <!-- Glass Walls (Transparent Panels with Mullions) -->
+  <!-- Left Glass Segment -->
+  <polygon points="192,495 330,495 330,615 192,615" fill="url(#glassWall)"/>
+  <!-- Center-Left Glass Segment -->
+  <polygon points="342,495 506,495 506,615 342,615" fill="url(#glassWall)"/>
+  <!-- Center-Right Glass Segment -->
+  <polygon points="518,495 680,495 680,615 518,615" fill="url(#glassWall)"/>
+  <!-- Right Glass Segment -->
+  <polygon points="692,495 832,495 832,615 692,615" fill="url(#glassWall) -->
+
+  <!-- Crisp Glass Highlights & Reflections (Diagonal streaks) -->
+  <path d="M 230 495 L 270 615 L 260 615 L 220 495 Z" fill="#ffffff" opacity="0.12"/>
+  <path d="M 400 495 L 450 615 L 440 615 L 390 495 Z" fill="#ffffff" opacity="0.08"/>
+  <path d="M 600 495 L 630 615 L 620 615 L 590 495 Z" fill="#ffffff" opacity="0.15"/>
+  <path d="M 750 495 L 790 615 L 780 615 L 740 495 Z" fill="#ffffff" opacity="0.1"/>
+
+  <!-- Thin Glass Mullions / Frames -->
+  <g stroke="#1e293b" stroke-width="2" opacity="0.8">
+    <line x1="255" y1="495" x2="255" y2="615" />
+    <line x1="418" y1="495" x2="418" y2="615" />
+    <line x1="599" y1="495" x2="599" y2="615" />
+    <line x1="762" y1="495" x2="762" y2="615" />
+  </g>
+
+  <!-- Cantilevered Flat Roof Slab (Ultra-thin minimalist profile) -->
+  <!-- Roof Bottom / Soffit (with recessed warm lighting) -->
+  <polygon points="130,475 894,475 874,490 150,490" fill="#1b263b"/>
+  <!-- Recessed downlights on soffit -->
+  <circle cx="220" cy="482" r="3" fill="#ffb703" filter="url(#softBlur)"/>
+  <circle cx="220" cy="482" r="1.5" fill="#ffffff"/>
+  <circle cx="360" cy="482" r="3" fill="#ffb703" filter="url(#softBlur)"/>
+  <circle cx="360" cy="482" r="1.5" fill="#ffffff"/>
+  <circle cx="512" cy="482" r="3" fill="#ffb703" filter="url(#softBlur)"/>
+  <circle cx="512" cy="482" r="1.5" fill="#ffffff"/>
+  <circle cx="660" cy="482" r="3" fill="#ffb703" filter="url(#softBlur)"/>
+  <circle cx="660" cy="482" r="1.5" fill="#ffffff"/>
+  <circle cx="800" cy="482" r="3" fill="#ffb703" filter="url(#softBlur)"/>
+  <circle cx="800" cy="482" r="1.5" fill="#ffffff"/>
+
+  <!-- Main Roof Body (Side & Top facets) -->
+  <polygon points="120,465 904,465 894,475 130,475" fill="url(#concreteRoof)"/>
+  <polygon points="120,455 904,455 904,465 120,465" fill="#475569"/> <!-- Roof Edge Trim -->
+
+  <!-- ================= WATER REFLECTIONS ================= -->
+  <!-- Architectural Reflection in Pool (Flipped, distorted, and faded) -->
+  <g opacity="0.3" transform="scale(1, -1) translate(0, -1480)">
+    <!-- Roof Reflection -->
+    <polygon points="120,455 904,455 904,475 120,475" fill="url(#reflectionGrad)"/>
+    <!-- Pavilion & Interior Glow Reflection -->
+    <polygon points="180,490 832,490 842,620 212,620" fill="url(#interiorWarmth)" filter="url(#blurGlow)"/>
+    <polygon points="192,495 832,495 832,615 192,615" fill="#4ea8de" opacity="0.3"/>
+  </g>
+
+  <!-- Water ripple / caustic lines -->
+  <g stroke="#6FFFE9" stroke-width="1" fill="none" opacity="0.25">
+    <path d="M 150 720 Q 300 705 450 720 T 750 720 T 950 720" />
+    <path d="M 100 770 Q 280 750 460 770 T 820 770 T 900 770" />
+    <path d="M 200 830 Q 350 815 500 830 T 800 830" />
+  </g>
+
+  <!-- ================= FOREGROUND LANDSCAPE & DETAILS ================= -->
+
+  <!-- Minimalist Stepping Stones across the pool -->
+  <polygon points="480,720 540,710 560,740 500,750" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <polygon points="450,780 510,770 530,800 470,810" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <polygon points="490,840 550,830 570,860 510,870" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+
+  <!-- Elegant Minimalist Tree (Japanese Maple / Bonsai silhouette on the left) -->
+  <g>
+    <!-- Trunk -->
+    <path d="M 140 650 Q 145 610 135 580 Q 125 550 145 530" stroke="#0d131f" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <path d="M 135 580 Q 155 565 170 545" stroke="#0d131f" stroke-width="3" fill="none" stroke-linecap="round"/>
+    <path d="M 138 555 Q 120 540 105 520" stroke="#0d131f" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    
+    <!-- Foliage Clusters (Dark with subtle blue-hour rim light) -->
+    <circle cx="145" cy="520" r="28" fill="#1b263b" opacity="0.9"/>
+    <circle cx="145" cy="520" r="28" fill="#5BC0BE" opacity="0.15" filter="url(#blurGlow)"/>
+    
+    <circle cx="175" cy="535" r="20" fill="#1b263b" opacity="0.9"/>
+    <circle cx="100" cy="515" r="22" fill="#1b263b" opacity="0.9"/>
+    <circle cx="130" cy="495" r="18" fill="#1b263b" opacity="0.9"/>
+  </g>
+
+  <!-- Architectural Grass / Reeds on the right bank -->
+  <g stroke="#1b263b" stroke-width="2" stroke-linecap="round" opacity="0.7">
+    <line x1="880" y1="670" x2="875" y2="610" />
+    <line x1="886" y1="668" x2="885" y2="595" />
+    <line x1="892" y1="672" x2="898" y2="605" />
+    <line x1="900" y1="665" x2="910" y2="580" />
+    <line x1="906" y1="668" x2="920" y2="590" />
+    <line x1="915" y1="670" x2="932" y2="615" />
+  </g>
+
+  <!-- Edge Vignette for Editorial Photography Depth -->
+  <radialGradient id="vignette" cx="50%" cy="50%" r="70%">
+    <stop offset="60%" stop-color="#000000" stop-opacity="0"/>
+    <stop offset="100%" stop-color="#020408" stop-opacity="0.6"/>
+  </radialGradient>
+  <rect width="1024" height="1024" fill="url(#vignette)" pointer-events="none"/>
+
+</svg>

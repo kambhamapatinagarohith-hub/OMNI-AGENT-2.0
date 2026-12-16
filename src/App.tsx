@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -7,8 +7,11 @@ import {
   Bell,
   Bot,
   CheckCircle2,
+  FileText,
   FolderKanban,
+  Image as ImageIcon,
   Info,
+  Layers,
   Loader2,
   Lock,
   Menu,
@@ -23,18 +26,34 @@ import {
   X,
 } from 'lucide-react';
 import { AboutOmniAgentModal } from './components/AboutOmniAgentModal';
-import { AuthGateScreen } from './components/AuthGateScreen';
+import {
+  AuthGateScreen,
+  type GuestConversionContextProps,
+} from './components/AuthGateScreen';
 import { AutomationActivityHub } from './components/AutomationActivityHub';
 import {
   AutomationDashboardModal,
   type CreateScheduleFormPayload,
   type DashboardTab,
 } from './components/AutomationDashboardModal';
-import { Composer, type ExecutionMode } from './components/Composer';
+import {
+  Composer,
+  type ComposerMediaMode,
+  type ExecutionMode,
+} from './components/Composer';
+import {
+  DeleteConfirmationModal,
+  type DeleteCreationTarget,
+} from './components/DeleteConfirmationModal';
 import { DocumentLibraryModal } from './components/DocumentLibraryModal';
 import { DocumentPreviewModal } from './components/DocumentPreviewModal';
+import { DocumentStudioModal } from './components/DocumentStudioModal';
+import { DocumentStudioWorkspace } from './components/DocumentStudioWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GuestConversionModal } from './components/GuestConversionModal';
+import { ImageStudioWorkspace } from './components/ImageStudioWorkspace';
 import { MessageList } from './components/MessageList';
+import { MyCreationsWorkspace } from './components/MyCreationsWorkspace';
 import { OmniAgentLogo } from './components/OmniAgentLogo';
 import { OperatorAuthModal } from './components/OperatorAuthModal';
 import { RoleContextBanner } from './components/RoleContextBanner';
@@ -50,57 +69,85 @@ import { STATUS_TONE_STYLES, type SemanticStatusTone } from './lib/statusTone';
 import {
   artifactToCloudDocument,
   AuthRequiredError,
+  bulkDeleteCreationsApi,
   cancelAutonomousTask,
+  clearProtectedMediaCache,
   continueAutonomousTask,
   createScheduledAutomation,
   deleteAutonomousTask,
+  deleteCreationApi,
   deleteNotificationItem,
   deleteOwnAccount,
   deletePersistedConversation,
   deleteScheduledAutomation,
   deleteWorkspaceMemory,
   downloadGeneratedArtifact,
+  editImageApi,
   exchangeFirebaseIdTokenForSession,
   fetchAuthStatus,
   fetchDashboardSnapshot,
+  fetchGuestConversations,
   fetchPersistedConversationById,
   fetchPersistedConversations,
   fetchSystemDiagnostics,
   fetchUserPreferences,
+  generateImageApi,
+  getInMemoryGuestUsage,
   getInMemorySessionInfo,
   getInMemorySessionPolicy,
   getInMemorySessionPreference,
+  getInMemorySessionToken,
   getOptionalAuthHeaders,
+  GuestLimitError,
+  GuestRestrictedError,
   hasInMemoryAuthToken,
+  ImageGenerationClientError,
   isMfaChallengeResponse,
+  listImagesApi,
   loginOperator,
   logoutOperator,
   markAllNotificationsRead,
   markNotificationRead,
   pauseAutonomousTask,
   refreshSessionToken,
+  regenerateImageApi,
   registerOperatorAccount,
+  renameCreationApi,
   reportClientError,
   resumeAutonomousTask,
   runAutonomousObjective,
   saveUserPersonalityPreference,
   saveUserThemePreference,
+  setInMemoryGuestUsage,
   setupInitialOperator,
   startAdaptiveSessionEngine,
   submitStepApproval,
   subscribeAuthChange,
   toggleScheduledAutomation,
   triggerScheduledAutomationNow,
+  uploadMediaImageApi,
+  upsertGuestConversationApi,
   upsertPersistedConversation,
   upsertWorkspaceMemory,
   type AuthStatusState,
   type DashboardSnapshot,
+  type GuestConversionApiResult,
   type OperatorUser,
 } from './lib/autonomousClient';
 import {
   mergeClientAndServerConversations,
   type PersistedConversationRecord,
 } from './lib/acprs';
+import type { GeneratedDocumentRecord } from './lib/documentEngineShared';
+import type {
+  GuestConversionReason,
+  GuestUsageSummary,
+} from './lib/guestAccess';
+import type {
+  ChatImageAttachment,
+  ImageAspectRatio,
+  ImageQualityTier,
+} from './types/chat';
 import { buildAutomationActivityRecords } from './lib/automationActivity';
 import {
   fetchConversationChunksFromFirestore,
@@ -380,6 +427,67 @@ export default function App() {
   const loadedScopeRef = useRef<string | null>(null);
   const themeSaveSeqRef = useRef(0);
   const syncedConvFingerprintsRef = useRef<Map<string, string>>(new Map());
+  const welcomeImageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isGuestUser = Boolean(
+    authStatus.authenticated &&
+      (authStatus.user?.role === 'guest' || authStatus.user?.identityClass === 'guest')
+  );
+  const [guestUsage, setGuestUsage] = useState<GuestUsageSummary | null>(() =>
+    getInMemoryGuestUsage()
+  );
+  const [guestConversionModal, setGuestConversionModal] = useState<{
+    isOpen: boolean;
+    reason: GuestConversionReason;
+  }>({ isOpen: false, reason: 'general' });
+  const [guestAuthIntent, setGuestAuthIntent] = useState<{
+    activeGuestToken: string;
+    reason: GuestConversionReason;
+    initialMode: 'register' | 'login';
+    guestConversations: Array<{
+      id: string;
+      title: string;
+      messages: Array<{ role: 'user' | 'assistant'; text: string; createdAt?: string }>;
+      updatedAt: string;
+    }>;
+  } | null>(null);
+
+  // Workspace & Studio states (Chat | Document Studio | Image Studio | My Creations)
+  const [workspaceView, setWorkspaceView] = useState<'chat' | 'documents' | 'images' | 'creations'>('chat');
+  const [inspectedDocument, setInspectedDocument] = useState<GeneratedDocumentRecord | null>(null);
+  const [studioDocuments, setStudioDocuments] = useState<GeneratedDocumentRecord[]>([]);
+  const [removedDocIds, setRemovedDocIds] = useState<string[]>([]);
+  const [studioDocsRefreshSignal, setStudioDocsRefreshSignal] = useState(0);
+  const [creationsRefreshSignal, setCreationsRefreshSignal] = useState(0);
+  const [studioImages, setStudioImages] = useState<ChatImageAttachment[]>([]);
+  const [deleteConfirmItems, setDeleteConfirmItems] = useState<DeleteCreationTarget[]>([]);
+  const [isDeletingAssets, setIsDeletingAssets] = useState(false);
+  const [deleteAssetError, setDeleteAssetError] = useState<string | null>(null);
+
+  // Multimodal image & Image Studio states
+  const [composerMediaMode, setComposerMediaMode] = useState<ComposerMediaMode>('text');
+  const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>('1:1');
+  const [imageQuality, setImageQuality] = useState<ImageQualityTier>('standard');
+  const [pendingImages, setPendingImages] = useState<ChatImageAttachment[]>([]);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [editingSourceImage, setEditingSourceImage] = useState<ChatImageAttachment | null>(null);
+
+  const allWorkspaceImages = useMemo(() => {
+    const map = new Map<string, ChatImageAttachment>();
+    for (const img of studioImages) {
+      map.set(img.id, img);
+    }
+    for (const session of sessions) {
+      for (const msg of session.messages) {
+        for (const img of msg.images ?? []) {
+          if (!map.has(img.id)) {
+            map.set(img.id, img);
+          }
+        }
+      }
+    }
+    return [...map.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [studioImages, sessions]);
 
   const userScope = useMemo(() => {
     if (!authStatus.authenticated || !authStatus.user) return undefined;
@@ -462,14 +570,14 @@ export default function App() {
 
   // Hydrate per-user theme & OPMIE communication preferences on sign-in and reset on sign-out
   useEffect(() => {
-    if (!userScope) {
+    if (!userScope || isGuestUser) {
       themeSaveSeqRef.current += 1;
       setThemePreference(createDefaultThemePreference(detectedTimeZone));
       setPersonalityPreference(DEFAULT_PERSONALITY_PREFERENCE);
       setThemeSaveState('idle');
       setThemeSaveError(null);
       setIsSettingsOpen(false);
-      if (authChecked) {
+      if (authChecked && !isGuestUser) {
         writeThemeBootHint(null);
       }
       return;
@@ -507,7 +615,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [userScope, detectedTimeZone, authChecked]);
+  }, [userScope, isGuestUser, detectedTimeZone, authChecked]);
 
   const handleUpdatePersonalityPreference = useCallback(
     (next: UserPersonalityPreference) => {
@@ -823,6 +931,17 @@ export default function App() {
       setNotes([]);
       setWorkspaceDocuments([]);
       setStagedProjectDocs([]);
+      setPendingImages([]);
+      setEditingSourceImage(null);
+      setComposerMediaMode('text');
+      setWorkspaceView('chat');
+      setInspectedDocument(null);
+      setStudioDocuments([]);
+      setRemovedDocIds([]);
+      setStudioImages([]);
+      setDeleteConfirmItems([]);
+      setDeleteAssetError(null);
+      setGuestUsage(null);
       setInput('');
       setDashboardSnapshot(null);
       setSystemDiagnostics(null);
@@ -833,23 +952,104 @@ export default function App() {
       return;
     }
     if (loadedScopeRef.current === userScope) return;
-    const scoped = loadScopedWorkspace(userScope);
     loadedScopeRef.current = userScope;
+    setWorkspaceDocuments([]);
+    setStagedProjectDocs([]);
+    setPendingImages([]);
+    setEditingSourceImage(null);
+    setWorkspaceView('chat');
+    setInspectedDocument(null);
+    setStudioDocuments([]);
+    setRemovedDocIds([]);
+    setStudioImages([]);
+    setDeleteConfirmItems([]);
+    setDeleteAssetError(null);
+
+    if (isGuestUser) {
+      // Guest sessions never read/persist from registered-user localStorage namespaces
+      const freshGuest = createEmptySession();
+      setSessions([freshGuest]);
+      setActiveSessionId(freshGuest.id);
+      setProjects([]);
+      setNotes([]);
+      return;
+    }
+
+    const scoped = loadScopedWorkspace(userScope);
     setSessions(scoped.sessions);
     setActiveSessionId(scoped.activeSessionId);
     setProjects(loadProjectsFromStorage(userScope));
     setNotes(loadNotesFromBrowserStorage(userScope));
-    setWorkspaceDocuments([]);
-    setStagedProjectDocs([]);
+  }, [userScope, isGuestUser]);
+
+  // Hydrate persisted Image Studio / My Creations images when signed in
+  useEffect(() => {
+    if (!userScope || loadedScopeRef.current !== userScope || !hasInMemoryAuthToken()) return;
+    let cancelled = false;
+    void listImagesApi()
+      .then((imgs) => {
+        if (!cancelled && Array.isArray(imgs) && imgs.length > 0) {
+          setStudioImages(imgs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [userScope]);
 
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope) return;
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) return;
     saveNotesToBrowserStorage(notes, userScope);
-  }, [notes, userScope]);
+  }, [notes, userScope, isGuestUser]);
 
   const syncServerConversations = useCallback(async () => {
     if (!hasInMemoryAuthToken()) return;
+    if (isGuestUser) {
+      try {
+        const res = await fetchGuestConversations();
+        if (res.guestUsage) {
+          setGuestUsage(res.guestUsage);
+        }
+        if (res.conversations.length > 0) {
+          const guestSessions: PersistedConversationRecord[] = res.conversations.map((conv) => ({
+            id: conv.id,
+            ownerId: authStatus.user?.id ?? conv.guestId,
+            ownerEmail: authStatus.user?.email ?? `guest_${conv.guestId}@guest.omni.local`,
+            title: conv.title,
+            conversationType: 'standard',
+            executionState: 'idle',
+            agentActivities: [],
+            artifacts: [],
+            messages: conv.messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              text: m.text,
+              createdAt: m.createdAt,
+              modelId: m.modelId,
+              roleLabel: m.roleLabel,
+              domainLabel: m.domainLabel,
+              specialistId: m.specialistId,
+              specialistName: m.specialistName,
+              latencyMs: m.latencyMs,
+              images: m.images,
+            })),
+            pinned: Boolean(conv.pinned),
+            projectId: null,
+            createdAt: conv.createdAt,
+            updatedAt: conv.updatedAt,
+          }));
+          setSessions((prev) => mergeClientAndServerConversations(prev, guestSessions));
+          setActiveSessionId((prevActive) => {
+            const hasActive = guestSessions.some((g) => g.id === prevActive);
+            return hasActive ? prevActive : guestSessions[0].id;
+          });
+        }
+      } catch {
+        // Non-blocking best-effort guest session sync
+      }
+      return;
+    }
     try {
       const { conversations } = await fetchPersistedConversations(150);
       if (conversations.length > 0) {
@@ -880,9 +1080,9 @@ export default function App() {
     } catch {
       // Non-blocking best-effort ACPRS/Firestore hydration
     }
-  }, []);
+  }, [isGuestUser]);
 
-  // Hydrate server-persisted ACPRS conversations on sign-in
+  // Hydrate server-persisted ACPRS / Guest conversations on sign-in
   useEffect(() => {
     if (!userScope || loadedScopeRef.current !== userScope) {
       syncedConvFingerprintsRef.current.clear();
@@ -893,22 +1093,31 @@ export default function App() {
   }, [userScope, syncServerConversations]);
 
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope) return;
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) return;
     saveSessionsToStorage(sessions, userScope);
-  }, [sessions, userScope]);
+  }, [sessions, userScope, isGuestUser]);
 
-  // Debounced ACPRS server persistence for active non-empty session
+  // Debounced ACPRS / isolated guest server persistence for active non-empty session
   useEffect(() => {
     if (!userScope || loadedScopeRef.current !== userScope || isLoading) return;
     if (!hasInMemoryAuthToken()) return;
     const current = sessions.find((s) => s.id === activeSessionId);
     if (!current || current.messages.length === 0) return;
     const lastMsg = current.messages[current.messages.length - 1];
-    const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
+    const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
     if (syncedConvFingerprintsRef.current.get(current.id) === fp) return;
 
     const timer = setTimeout(() => {
       if (!hasInMemoryAuthToken()) return;
+      if (isGuestUser) {
+        void upsertGuestConversationApi(current)
+          .then((res) => {
+            if (res.guestUsage) setGuestUsage(res.guestUsage);
+            syncedConvFingerprintsRef.current.set(current.id, fp);
+          })
+          .catch(() => {});
+        return;
+      }
       void upsertPersistedConversation(current)
         .then(() => {
           syncedConvFingerprintsRef.current.set(current.id, fp);
@@ -918,7 +1127,7 @@ export default function App() {
         });
     }, 800);
     return () => clearTimeout(timer);
-  }, [sessions, activeSessionId, userScope, isLoading]);
+  }, [sessions, activeSessionId, userScope, isGuestUser, isLoading]);
 
   // Flush any unconfirmed active conversation when reconnecting or hiding tab
   useEffect(() => {
@@ -928,8 +1137,14 @@ export default function App() {
       const current = sessions.find((s) => s.id === activeSessionId);
       if (!current || current.messages.length === 0) return;
       const lastMsg = current.messages[current.messages.length - 1];
-      const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
+      const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
       if (syncedConvFingerprintsRef.current.get(current.id) === fp) return;
+      if (isGuestUser) {
+        void upsertGuestConversationApi(current)
+          .then(() => syncedConvFingerprintsRef.current.set(current.id, fp))
+          .catch(() => {});
+        return;
+      }
       void upsertPersistedConversation(current)
         .then(() => {
           syncedConvFingerprintsRef.current.set(current.id, fp);
@@ -951,17 +1166,17 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [sessions, activeSessionId, userScope, syncServerConversations]);
+  }, [sessions, activeSessionId, userScope, isGuestUser, syncServerConversations]);
 
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope || !activeSessionId) return;
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope || !activeSessionId) return;
     saveActiveSessionId(activeSessionId, userScope);
-  }, [activeSessionId, userScope]);
+  }, [activeSessionId, userScope, isGuestUser]);
 
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope) return;
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) return;
     saveProjectsToStorage(projects, userScope);
-  }, [projects, userScope]);
+  }, [projects, userScope, isGuestUser]);
 
   useEffect(() => {
     saveCloudLibraryToStorage(cloudLibrary);
@@ -979,6 +1194,9 @@ export default function App() {
     try {
       const status = await fetchAuthStatus(opts);
       setAuthStatus(status);
+      if (status.guestUsage) {
+        setGuestUsage(status.guestUsage);
+      }
       return status;
     } catch {
       return null;
@@ -987,8 +1205,11 @@ export default function App() {
     }
   }, []);
 
+  const isGuestUserRef = useRef(isGuestUser);
+  isGuestUserRef.current = isGuestUser;
+
   const refreshDashboard = useCallback(async () => {
-    if (!hasInMemoryAuthToken()) {
+    if (!hasInMemoryAuthToken() || isGuestUserRef.current || isGuestUser) {
       setDashboardSnapshot(null);
       setActivityLoadError(null);
       return;
@@ -1009,10 +1230,50 @@ export default function App() {
     } finally {
       setIsLoadingDashboard(false);
     }
+  }, [isGuestUser]);
+
+  const openGuestConversion = useCallback((reason: GuestConversionReason) => {
+    setGuestConversionModal({ isOpen: true, reason });
   }, []);
 
+  const openGuestUpgradeAuthScreen = useCallback(
+    (reason: GuestConversionReason, initialMode: 'register' | 'login' = 'register') => {
+      const activeGuestToken = getInMemorySessionToken() || '';
+      const nonEmptyGuestChats = sessions
+        .filter((s) => s.messages.some((m) => !m.isError && m.text.trim()))
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          messages: s.messages
+            .filter((m) => !m.isError)
+            .map((m) => ({
+              role: m.role,
+              text: m.text,
+              createdAt: m.createdAt,
+            })),
+          updatedAt: s.updatedAt,
+        }));
+      setGuestConversionModal((prev) => ({ ...prev, isOpen: false }));
+      setAuthModalState({ isOpen: false });
+      setIsSettingsOpen(false);
+      setIsDashboardOpen(false);
+      setHeaderPanel(null);
+      setGuestAuthIntent({
+        activeGuestToken,
+        reason,
+        initialMode,
+        guestConversations: nonEmptyGuestChats,
+      });
+    },
+    [sessions]
+  );
+
   const requireAuthThen = useCallback(
-    (action: () => void, reason?: string) => {
+    (action: () => void, reason?: string, guestReason: GuestConversionReason = 'general') => {
+      if (isGuestUser) {
+        openGuestConversion(guestReason);
+        return;
+      }
       if (hasInMemoryAuthToken() && authStatus.authenticated) {
         action();
         return;
@@ -1024,7 +1285,7 @@ export default function App() {
         onAuthed: action,
       });
     },
-    [authStatus.authenticated, refreshAuthStatus]
+    [authStatus.authenticated, isGuestUser, openGuestConversion, refreshAuthStatus]
   );
 
   useEffect(() => {
@@ -1073,9 +1334,14 @@ export default function App() {
         return;
       }
       void refreshAuthStatus({ attemptRestore: false }).then((s) => {
+        const guest =
+          s?.user?.role === 'guest' || s?.user?.identityClass === 'guest';
+        isGuestUserRef.current = guest;
         if (s?.authenticated) {
           chatSocketRef.current?.syncAuth();
-          void refreshDashboard();
+          if (!guest) {
+            void refreshDashboard();
+          }
         } else {
           setDashboardSnapshot(null);
           setSystemDiagnostics(null);
@@ -1117,10 +1383,10 @@ export default function App() {
   }, [refreshAuthStatus, refreshDashboard]);
 
   useEffect(() => {
-    if (authStatus.authenticated) {
+    if (authStatus.authenticated && !isGuestUser) {
       void refreshDashboard();
     }
-  }, [authStatus.authenticated, refreshDashboard]);
+  }, [authStatus.authenticated, isGuestUser, refreshDashboard]);
 
   // Connect WebSocket strictly when user is authenticated
   useEffect(() => {
@@ -1137,10 +1403,10 @@ export default function App() {
     let convDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const scheduleDashboardRefresh = (delayMs = 1200) => {
-      if (dashDebounceTimer) return;
+      if (dashDebounceTimer || isGuestUserRef.current) return;
       dashDebounceTimer = setTimeout(() => {
         dashDebounceTimer = null;
-        if (hasInMemoryAuthToken()) {
+        if (hasInMemoryAuthToken() && !isGuestUserRef.current) {
           void refreshDashboard();
         }
       }, delayMs);
@@ -1180,11 +1446,15 @@ export default function App() {
             clearTimeout(convDebounceTimer);
             convDebounceTimer = null;
           }
-          void refreshDashboard();
+          if (!isGuestUserRef.current) {
+            void refreshDashboard();
+          }
           void syncServerConversations();
           return;
         }
-        scheduleDashboardRefresh(1200);
+        if (!isGuestUserRef.current) {
+          scheduleDashboardRefresh(1200);
+        }
         if (event.type === 'autonomous:task_updated') {
           scheduleConversationSync(1400);
         }
@@ -1220,13 +1490,13 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!authStatus.authenticated) return;
+    if (!authStatus.authenticated || isGuestUser) return;
     if (!hasActiveTasks && !isDashboardOpen && headerPanel !== 'notifications') return;
     const timer = setInterval(() => {
       void refreshDashboard();
     }, 12_000);
     return () => clearInterval(timer);
-  }, [authStatus.authenticated, hasActiveTasks, isDashboardOpen, headerPanel, refreshDashboard]);
+  }, [authStatus.authenticated, isGuestUser, hasActiveTasks, isDashboardOpen, headerPanel, refreshDashboard]);
 
   const streamChatRequest = async (
     targetSessionId: string,
@@ -1285,12 +1555,26 @@ export default function App() {
       const docsForTarget = targetProjectId
         ? projects.find((p) => p.id === targetProjectId)?.documents ?? []
         : workspaceDocuments;
+      const nonErrorHistory = historyMessages.filter((m) => !m.isError);
+      const latestTurnMediaIds: string[] = [];
+      for (let i = nonErrorHistory.length - 1; i >= 0 && latestTurnMediaIds.length < 4; i -= 1) {
+        const turn = nonErrorHistory[i];
+        if (Array.isArray(turn.images) && turn.images.length > 0) {
+          for (const img of turn.images) {
+            if (img.id && !latestTurnMediaIds.includes(img.id) && latestTurnMediaIds.length < 4) {
+              latestTurnMediaIds.push(img.id);
+            }
+          }
+        }
+      }
       const chatPayload = {
-        messages: historyMessages
-          .filter((m) => !m.isError)
-          .map((m) => ({ role: m.role, text: m.text })),
+        messages: nonErrorHistory.map((m) => ({
+          role: m.role,
+          text: m.text || (m.images && m.images.length > 0 ? '[Image attached]' : ''),
+        })),
         notes,
         documents: docsForTarget,
+        ...(latestTurnMediaIds.length > 0 ? { mediaIds: latestTurnMediaIds } : {}),
         timeZone,
         roleId,
         model: modelId,
@@ -1351,8 +1635,41 @@ export default function App() {
         },
         onDone: (event) => {
           receivedDone = true;
+          if (event.guestUsage) {
+            setInMemoryGuestUsage(event.guestUsage);
+            setGuestUsage(event.guestUsage);
+          }
           if (event.notesMutated && Array.isArray(event.updatedNotes)) {
             setNotes(event.updatedNotes);
+          }
+          if (Array.isArray(event.generatedDocuments) && event.generatedDocuments.length > 0) {
+            const newDocs = event.generatedDocuments;
+            setRemovedDocIds((prev) =>
+              prev.filter((id) => !newDocs.some((doc) => doc.id === id))
+            );
+            setStudioDocuments((prev) => {
+              const map = new Map(prev.map((d) => [d.id, d]));
+              if (event.replacedDocumentId) {
+                map.delete(event.replacedDocumentId);
+              }
+              for (const d of newDocs) {
+                map.set(d.id, d);
+              }
+              return [...map.values()];
+            });
+            setStudioDocsRefreshSignal((n) => n + 1);
+            setCreationsRefreshSignal((n) => n + 1);
+          }
+          if (Array.isArray(event.generatedImages) && event.generatedImages.length > 0) {
+            const newImgs = event.generatedImages;
+            setStudioImages((prev) => {
+              const map = new Map(newImgs.map((img) => [img.id, img]));
+              for (const existing of prev) {
+                if (!map.has(existing.id)) map.set(existing.id, existing);
+              }
+              return [...map.values()];
+            });
+            setCreationsRefreshSignal((n) => n + 1);
           }
           updateAssistantMessage((msg) => ({
             ...msg,
@@ -1390,6 +1707,12 @@ export default function App() {
             promptVersion: event.promptVersion ?? msg.promptVersion,
             evaluationId: event.evaluationId ?? msg.evaluationId,
             latencyMs: typeof event.latencyMs === 'number' ? event.latencyMs : msg.latencyMs,
+            generatedDocuments: Array.isArray(event.generatedDocuments)
+              ? event.generatedDocuments
+              : msg.generatedDocuments,
+            images: Array.isArray(event.generatedImages)
+              ? event.generatedImages
+              : msg.images,
           }));
         },
       };
@@ -1483,24 +1806,38 @@ export default function App() {
           let errorMessage = `Request failed with status ${response?.status ?? 503}.`;
           let errorId: string | undefined;
           let retryable: boolean | undefined;
+          let errorCode: string | undefined;
+          let nextGuestUsage: GuestUsageSummary | undefined;
           if (response) {
             try {
               const payload = (await response.json()) as {
                 error?: string;
                 errorId?: string;
                 retryable?: boolean;
+                code?: string;
+                guestUsage?: GuestUsageSummary;
               };
               if (payload.error) errorMessage = payload.error;
               if (payload.errorId) errorId = payload.errorId;
               if (typeof payload.retryable === 'boolean') retryable = payload.retryable;
+              if (payload.code) errorCode = payload.code;
+              if (payload.guestUsage) {
+                nextGuestUsage = payload.guestUsage;
+                setInMemoryGuestUsage(payload.guestUsage);
+                setGuestUsage(payload.guestUsage);
+              }
             } catch {
               // Keep status message if non-JSON error
             }
+          }
+          if (response?.status === 403 && errorCode === 'GUEST_LIMIT_REACHED') {
+            throw new GuestLimitError(errorMessage, nextGuestUsage);
           }
           throw Object.assign(new Error(errorMessage), {
             status: response?.status ?? 503,
             errorId,
             retryable,
+            code: errorCode,
           });
         }
 
@@ -1569,15 +1906,29 @@ export default function App() {
                 evaluationId: event.evaluationId,
                 latencyMs: event.latencyMs,
                 requestId: event.requestId,
+                guestUsage: event.guestUsage,
+                generatedDocuments: event.generatedDocuments,
+                generatedImages: event.generatedImages,
+                replacedDocumentId: event.replacedDocumentId,
               });
               break;
             case 'error':
+              if (event.guestUsage) {
+                setInMemoryGuestUsage(event.guestUsage);
+                setGuestUsage(event.guestUsage);
+              }
+              if (event.code === 'GUEST_LIMIT_REACHED') {
+                throw new GuestLimitError(
+                  event.error || 'Guest message limit reached.',
+                  event.guestUsage
+                );
+              }
               throw Object.assign(
                 new Error(
                   event.error ||
                     'We encountered a temporary issue. Your request has not been completed. Please try again.'
                 ),
-                { errorId: event.errorId, retryable: event.retryable }
+                { errorId: event.errorId, retryable: event.retryable, code: event.code }
               );
           }
         };
@@ -1642,6 +1993,16 @@ export default function App() {
             isError: true,
           }));
         }
+      } else if (err instanceof GuestLimitError || err instanceof GuestRestrictedError) {
+        if (err.guestUsage) setGuestUsage(err.guestUsage);
+        openGuestConversion('limit_reached');
+        updateAssistantMessage((msg) => ({
+          ...msg,
+          statusMessage: undefined,
+          text: err.message,
+          retryable: false,
+          isError: true,
+        }));
       } else {
         const serverErrorId =
           err && typeof err === 'object' && typeof (err as { errorId?: unknown }).errorId === 'string'
@@ -1762,9 +2123,71 @@ export default function App() {
     }
   };
 
+  const handleUploadImages = async (files: FileList) => {
+    if (isUploadingImage) return;
+    const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const incoming = Array.from(files).slice(0, 4);
+    if (incoming.length === 0) return;
+
+    setIsUploadingImage(true);
+    try {
+      const uploaded: ChatImageAttachment[] = [];
+      for (const file of incoming) {
+        const mime = file.type.toLowerCase();
+        if (!allowedMimes.has(mime)) {
+          showNotice('warning', `Unsupported image format (${file.name}). Use PNG, JPEG, or WEBP.`);
+          continue;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          showNotice('warning', `Image "${file.name}" exceeds the 8 MB upload limit.`);
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+          reader.readAsDataURL(file);
+        });
+        const saved = await uploadMediaImageApi({
+          base64Data: dataUrl,
+          mimeType: mime,
+          fileName: file.name,
+          conversationId: activeSession?.id ?? activeSessionId,
+        });
+        uploaded.push(saved);
+      }
+      if (uploaded.length > 0) {
+        setStudioImages((prev) => {
+          const map = new Map(uploaded.map((img) => [img.id, img]));
+          for (const existing of prev) {
+            if (!map.has(existing.id)) map.set(existing.id, existing);
+          }
+          return [...map.values()];
+        });
+        setCreationsRefreshSignal((n) => n + 1);
+        if (composerMediaMode === 'image') {
+          setEditingSourceImage(uploaded[0]);
+        } else {
+          setPendingImages((prev) => [...prev, ...uploaded].slice(0, 4));
+        }
+      }
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Could not upload image.');
+    } finally {
+      setIsUploadingImage(false);
+    }
+  };
+
+  const handleEditImageAction = (image: ChatImageAttachment) => {
+    setEditingSourceImage(image);
+    setComposerMediaMode('image');
+    setWorkspaceView('images');
+  };
+
   const sendMessage = async (rawText: string) => {
     const trimmed = rawText.trim();
-    if (!trimmed) return;
+    const hasAttachedImages = composerMediaMode === 'text' && pendingImages.length > 0;
+    if (!trimmed && !hasAttachedImages) return;
     if (isLoading || inFlightSubmitRef.current) {
       showNotice('warning', 'Your previous request is still processing. Please wait a moment.');
       return;
@@ -1786,6 +2209,10 @@ export default function App() {
     const targetProjectId = activeSession?.projectId ?? null;
 
     if (executionMode === 'autonomous') {
+      if (isGuestUser) {
+        openGuestConversion('autonomous');
+        return;
+      }
       if (!hasInMemoryAuthToken() || !authStatus.authenticated) {
         requireAuthThen(
           () => {
@@ -1801,15 +2228,125 @@ export default function App() {
       return;
     }
 
+    // Native Image Generation / Editing Studio branch
+    if (composerMediaMode === 'image') {
+      if (trimmed.length < 3) {
+        showNotice('warning', 'Please enter at least 3 characters describing the image.');
+        return;
+      }
+      const sourceForEdit = editingSourceImage ?? pendingImages[0] ?? null;
+      const userMsg: ChatMessage = {
+        id: generateMessageId(),
+        role: 'user',
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+        ...(sourceForEdit ? { images: [sourceForEdit] } : {}),
+      };
+      const assistantMsgId = generateMessageId();
+      const pendingAssistant: ChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        text: '',
+        createdAt: new Date().toISOString(),
+        statusMessage: sourceForEdit ? 'Editing image…' : 'Generating visual…',
+      };
+      const nextHistory = [...messages, userMsg, pendingAssistant];
+      setSessions((prev) =>
+        upsertSessionMessages(prev, targetSessionId, nextHistory, targetProjectId)
+      );
+      setInput('');
+      setEditingSourceImage(null);
+      setPendingImages([]);
+      setIsLoading(true);
+      inFlightSubmitRef.current = true;
+
+      try {
+        const result = sourceForEdit
+          ? await editImageApi({
+              prompt: trimmed,
+              sourceMediaId: sourceForEdit.id,
+              aspectRatio: imageAspectRatio,
+              quality: imageQuality,
+              conversationId: targetSessionId,
+            })
+          : await generateImageApi({
+              prompt: trimmed,
+              aspectRatio: imageAspectRatio,
+              quality: imageQuality,
+              conversationId: targetSessionId,
+            });
+        if (result.guestUsage) {
+          setGuestUsage(result.guestUsage);
+        }
+        setStudioImages((prev) => [
+          result.image,
+          ...prev.filter((i) => i.id !== result.image.id),
+        ]);
+        setCreationsRefreshSignal((n) => n + 1);
+        setSessions((prev) => {
+          const current = prev.find((s) => s.id === targetSessionId);
+          if (!current) return prev;
+          const updatedMsgs = current.messages.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  statusMessage: undefined,
+                  text:
+                    result.caption ||
+                    (sourceForEdit
+                      ? 'Image edited cleanly based on your instruction.'
+                      : 'Generated image ready below.'),
+                  images: [result.image],
+                  latencyMs: result.latencyMs,
+                  specialistName: 'Visual Studio',
+                }
+              : m
+          );
+          return upsertSessionMessages(prev, targetSessionId, updatedMsgs, targetProjectId);
+        });
+      } catch (err) {
+        if (err instanceof GuestRestrictedError) {
+          if (err.guestUsage) setGuestUsage(err.guestUsage);
+          openGuestConversion(err.conversionReason);
+        }
+        const errMessage =
+          err instanceof Error ? err.message : 'Unable to complete image request.';
+        const retryable = !(err instanceof ImageGenerationClientError && err.status === 400);
+        setSessions((prev) => {
+          const current = prev.find((s) => s.id === targetSessionId);
+          if (!current) return prev;
+          const updatedMsgs = current.messages.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  statusMessage: undefined,
+                  text: errMessage,
+                  isError: true,
+                  retryable,
+                }
+              : m
+          );
+          return upsertSessionMessages(prev, targetSessionId, updatedMsgs, targetProjectId);
+        });
+      } finally {
+        inFlightSubmitRef.current = false;
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    const attachedImgs = [...pendingImages];
     const userMsg: ChatMessage = {
       id: generateMessageId(),
       role: 'user',
-      text: trimmed,
+      text: trimmed || 'Analyze the attached image.',
       createdAt: new Date().toISOString(),
+      ...(attachedImgs.length > 0 ? { images: attachedImgs } : {}),
     };
 
     const nextMessages = [...messages, userMsg];
     setInput('');
+    setPendingImages([]);
     await streamChatRequest(targetSessionId, targetProjectId, nextMessages);
   };
 
@@ -2022,6 +2559,7 @@ export default function App() {
     setSessions((prev) => [fresh, ...prev]);
     setActiveSessionId(fresh.id);
     setInput('');
+    setWorkspaceView('chat');
   };
 
   const handleHydrateAutomationConversation = useCallback(
@@ -2058,6 +2596,7 @@ export default function App() {
     if (isLoading) return;
     setActiveSessionId(sessionId);
     setInput('');
+    setWorkspaceView('chat');
     const target = sessions.find((s) => s.id === sessionId);
     if (
       target &&
@@ -2077,6 +2616,7 @@ export default function App() {
       if (existing) {
         setActiveSessionId(sessionId);
         setInput('');
+        setWorkspaceView('chat');
         if (existing.messages.length === 0 && hasInMemoryAuthToken()) {
           void handleHydrateAutomationConversation(sessionId).catch(() => {});
         }
@@ -2103,8 +2643,17 @@ export default function App() {
   const syncSessionMutation = (updatedSession: ChatSession | undefined) => {
     if (!updatedSession || updatedSession.messages.length === 0 || !hasInMemoryAuthToken()) return;
     const lastMsg = updatedSession.messages[updatedSession.messages.length - 1];
-    const fp = `${updatedSession.updatedAt}|${updatedSession.messages.length}|${lastMsg?.text.length ?? 0}|${updatedSession.title}|${updatedSession.pinned}|${updatedSession.projectId ?? ''}`;
+    const fp = `${updatedSession.updatedAt}|${updatedSession.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${updatedSession.title}|${updatedSession.pinned}|${updatedSession.projectId ?? ''}`;
     syncedConvFingerprintsRef.current.delete(updatedSession.id);
+    if (isGuestUser) {
+      void upsertGuestConversationApi(updatedSession)
+        .then((res) => {
+          if (res.guestUsage) setGuestUsage(res.guestUsage);
+          syncedConvFingerprintsRef.current.set(updatedSession.id, fp);
+        })
+        .catch(() => {});
+      return;
+    }
     void upsertPersistedConversation(updatedSession)
       .then(() => {
         syncedConvFingerprintsRef.current.set(updatedSession.id, fp);
@@ -2232,6 +2781,264 @@ export default function App() {
     return projects.find((p) => p.id === docModalState.target)?.name;
   }, [docModalState.target, projects]);
 
+  const applyLocalRenameResult = useCallback(
+    (payload: {
+      kind: 'document' | 'image';
+      id: string;
+      title: string;
+      fileName: string;
+      document?: GeneratedDocumentRecord;
+      image?: ChatImageAttachment;
+    }) => {
+      if (payload.kind === 'document') {
+        setStudioDocuments((prev) =>
+          prev.map((d) =>
+            d.id === payload.id
+              ? {
+                  ...d,
+                  ...(payload.document ?? {}),
+                  title: payload.title,
+                  fileName: payload.fileName,
+                }
+              : d
+          )
+        );
+        setInspectedDocument((prev) =>
+          prev && prev.id === payload.id
+            ? {
+                ...prev,
+                ...(payload.document ?? {}),
+                title: payload.title,
+                fileName: payload.fileName,
+              }
+            : prev
+        );
+      } else {
+        setStudioImages((prev) =>
+          prev.map((img) =>
+            img.id === payload.id
+              ? {
+                  ...img,
+                  ...(payload.image ?? {}),
+                  title: payload.title,
+                  fileName: payload.fileName,
+                }
+              : img
+          )
+        );
+        setEditingSourceImage((prev) =>
+          prev && prev.id === payload.id
+            ? {
+                ...prev,
+                ...(payload.image ?? {}),
+                title: payload.title,
+                fileName: payload.fileName,
+              }
+            : prev
+        );
+      }
+
+      setSessions((prev) =>
+        prev.map((session) => {
+          let touched = false;
+          const nextMessages = session.messages.map((msg) => {
+            if (payload.kind === 'document' && msg.generatedDocuments?.some((d) => d.id === payload.id)) {
+              touched = true;
+              return {
+                ...msg,
+                generatedDocuments: msg.generatedDocuments.map((d) =>
+                  d.id === payload.id
+                    ? {
+                        ...d,
+                        ...(payload.document ?? {}),
+                        title: payload.title,
+                        fileName: payload.fileName,
+                      }
+                    : d
+                ),
+              };
+            }
+            if (payload.kind === 'image' && msg.images?.some((img) => img.id === payload.id)) {
+              touched = true;
+              return {
+                ...msg,
+                images: msg.images.map((img) =>
+                  img.id === payload.id
+                    ? {
+                        ...img,
+                        ...(payload.image ?? {}),
+                        title: payload.title,
+                        fileName: payload.fileName,
+                      }
+                    : img
+                ),
+              };
+            }
+            return msg;
+          });
+          if (!touched) return session;
+          const updatedSession: ChatSession = {
+            ...session,
+            messages: nextMessages,
+            updatedAt: new Date().toISOString(),
+          };
+          syncSessionMutation(updatedSession);
+          return updatedSession;
+        })
+      );
+      setStudioDocsRefreshSignal((n) => n + 1);
+      setCreationsRefreshSignal((n) => n + 1);
+    },
+    []
+  );
+
+  const handleRenameAsset = useCallback(
+    async (kind: 'document' | 'image', id: string, newTitle: string) => {
+      try {
+        const res = await renameCreationApi({ kind, id, title: newTitle });
+        applyLocalRenameResult({
+          kind,
+          id,
+          title: res.title,
+          fileName: res.fileName,
+          document: res.documentRecord,
+          image: res.imageAttachment,
+        });
+        showNotice('success', `Renamed to "${res.title}"`);
+      } catch (err) {
+        showNotice('error', err instanceof Error ? err.message : 'Unable to rename item.');
+        throw err;
+      }
+    },
+    [applyLocalRenameResult, showNotice]
+  );
+
+  const handleRegenerateImageAsset = useCallback(
+    async (image: ChatImageAttachment) => {
+      try {
+        const res = await regenerateImageApi({
+          sourceMediaId: image.id,
+          conversationId: activeSession?.id ?? activeSessionId,
+        });
+        setStudioImages((prev) => [
+          res.image,
+          ...prev.filter((i) => i.id !== res.image.id),
+        ]);
+        setCreationsRefreshSignal((n) => n + 1);
+        showNotice('success', `Regenerated "${res.image.title || res.image.fileName || 'visual'}"`);
+      } catch (err) {
+        if (err instanceof GuestRestrictedError) {
+          openGuestConversion(err.conversionReason);
+        }
+        showNotice('error', err instanceof Error ? err.message : 'Unable to regenerate image.');
+      }
+    },
+    [activeSession?.id, activeSessionId, openGuestConversion, showNotice]
+  );
+
+  const requestDeleteAssets = useCallback((targets: DeleteCreationTarget[]) => {
+    if (targets.length === 0) return;
+    setDeleteAssetError(null);
+    setDeleteConfirmItems(targets);
+  }, []);
+
+  const confirmDeleteAssets = useCallback(async () => {
+    if (deleteConfirmItems.length === 0 || isDeletingAssets) return;
+    setIsDeletingAssets(true);
+    setDeleteAssetError(null);
+    try {
+      const deletedDocIds = new Set<string>();
+      const deletedImageIds = new Set<string>();
+
+      if (deleteConfirmItems.length === 1) {
+        const single = deleteConfirmItems[0];
+        await deleteCreationApi({ kind: single.kind, id: single.id });
+        if (single.kind === 'document') deletedDocIds.add(single.id);
+        else deletedImageIds.add(single.id);
+      } else {
+        const bulk = await bulkDeleteCreationsApi(
+          deleteConfirmItems.map((it) => ({ kind: it.kind, id: it.id }))
+        );
+        for (const d of bulk.deleted) {
+          if (d.kind === 'document') deletedDocIds.add(d.id);
+          else deletedImageIds.add(d.id);
+        }
+        if (deletedDocIds.size === 0 && deletedImageIds.size === 0) {
+          throw new Error('Selected creations could not be deleted.');
+        }
+      }
+
+      if (deletedDocIds.size > 0) {
+        setRemovedDocIds((prev) => [...new Set([...prev, ...deletedDocIds])]);
+        setStudioDocuments((prev) => prev.filter((d) => !deletedDocIds.has(d.id)));
+        setInspectedDocument((prev) => (prev && deletedDocIds.has(prev.id) ? null : prev));
+      }
+      if (deletedImageIds.size > 0) {
+        setStudioImages((prev) => prev.filter((img) => !deletedImageIds.has(img.id)));
+        setEditingSourceImage((prev) => (prev && deletedImageIds.has(prev.id) ? null : prev));
+        setPendingImages((prev) => prev.filter((img) => !deletedImageIds.has(img.id)));
+      }
+
+      // IMPORTANT: Strip only deleted asset references from messages — NEVER delete any conversation.
+      setSessions((prev) =>
+        prev.map((session) => {
+          let touched = false;
+          const nextMessages = session.messages.map((msg) => {
+            const hadDoc =
+              deletedDocIds.size > 0 &&
+              Boolean(msg.generatedDocuments?.some((d) => deletedDocIds.has(d.id)));
+            const hadImg =
+              deletedImageIds.size > 0 &&
+              Boolean(msg.images?.some((img) => deletedImageIds.has(img.id)));
+            if (!hadDoc && !hadImg) return msg;
+
+            touched = true;
+            const remainingDocs = msg.generatedDocuments?.filter((d) => !deletedDocIds.has(d.id));
+            const remainingImgs = msg.images?.filter((img) => !deletedImageIds.has(img.id));
+            const noAttachmentsLeft =
+              (!remainingDocs || remainingDocs.length === 0) &&
+              (!remainingImgs || remainingImgs.length === 0);
+            const fallbackText =
+              !msg.text.trim() && noAttachmentsLeft
+                ? hadDoc
+                  ? '_Generated document deleted._'
+                  : '_Generated image deleted._'
+                : msg.text;
+            return {
+              ...msg,
+              text: fallbackText,
+              generatedDocuments: remainingDocs && remainingDocs.length > 0 ? remainingDocs : undefined,
+              images: remainingImgs && remainingImgs.length > 0 ? remainingImgs : undefined,
+            };
+          });
+          if (!touched) return session;
+          const updatedSession: ChatSession = {
+            ...session,
+            messages: nextMessages,
+            updatedAt: new Date().toISOString(),
+          };
+          syncSessionMutation(updatedSession);
+          return updatedSession;
+        })
+      );
+
+      const totalDeleted = deletedDocIds.size + deletedImageIds.size;
+      setDeleteConfirmItems([]);
+      setStudioDocsRefreshSignal((n) => n + 1);
+      setCreationsRefreshSignal((n) => n + 1);
+      showNotice(
+        'success',
+        totalDeleted === 1
+          ? `Deleted "${deleteConfirmItems[0].title}" permanently.`
+          : `Deleted ${totalDeleted} creations permanently.`
+      );
+    } catch (err) {
+      setDeleteAssetError(err instanceof Error ? err.message : 'Unable to delete selected item.');
+    } finally {
+      setIsDeletingAssets(false);
+    }
+  }, [deleteConfirmItems, isDeletingAssets, showNotice]);
+
   const appShell = (
     <div
       data-orientation={screenFrame.effectiveOrientation}
@@ -2262,6 +3069,8 @@ export default function App() {
           isBusy={isLoading}
           isOpenMobile={isMobileSidebarOpen}
           useDrawerSidebar={screenFrame.useDrawerSidebar}
+          workspaceView={workspaceView}
+          onChangeWorkspaceView={(nextView) => setWorkspaceView(nextView)}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
           onNewChat={handleNewChat}
           onSelectSession={handleSelectSession}
@@ -2281,6 +3090,10 @@ export default function App() {
           onOpenAbout={() => setIsAboutOpen(true)}
           onOpenSettings={() => {
             setHeaderPanel(null);
+            if (isGuestUser) {
+              openGuestConversion('account_settings');
+              return;
+            }
             setIsSettingsOpen(true);
           }}
         />
@@ -2437,64 +3250,68 @@ export default function App() {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                requireAuthThen(
-                  () => {
-                    setHeaderPanel((prev) =>
-                      prev === 'notifications' ? null : 'notifications'
+            {!isGuestUser && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    requireAuthThen(
+                      () => {
+                        setHeaderPanel((prev) =>
+                          prev === 'notifications' ? null : 'notifications'
+                        );
+                        void refreshDashboard();
+                      },
+                      'Sign in to view background task notifications.'
                     );
-                    void refreshDashboard();
-                  },
-                  'Sign in to view background task notifications.'
-                );
-              }}
-              aria-label="Notifications"
-              aria-expanded={headerPanel === 'notifications'}
-              title="Notifications"
-              className={`relative inline-flex items-center gap-1 rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
-                headerPanel === 'notifications'
-                  ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
-                  : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
-              }`}
-            >
-              <Bell className="h-4 w-4" aria-hidden="true" />
-              {unreadNotificationCount > 0 && (
-                <span className="font-mono text-[11px] font-semibold text-[#2563eb] tabular-nums dark:text-sky-300">
-                  {unreadNotificationCount}
-                </span>
-              )}
-            </button>
+                  }}
+                  aria-label="Notifications"
+                  aria-expanded={headerPanel === 'notifications'}
+                  title="Notifications"
+                  className={`relative inline-flex items-center gap-1 rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                    headerPanel === 'notifications'
+                      ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
+                      : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
+                  }`}
+                >
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                  {unreadNotificationCount > 0 && (
+                    <span className="font-mono text-[11px] font-semibold text-[#2563eb] tabular-nums dark:text-sky-300">
+                      {unreadNotificationCount}
+                    </span>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setHeaderPanel((prev) => {
-                  const opening = prev !== 'activity';
-                  if (opening && authStatus.authenticated && !dashboardSnapshot && !isLoadingDashboard) {
-                    void refreshDashboard();
-                  }
-                  return opening ? 'activity' : null;
-                });
-              }}
-              aria-label="Automation Activity Hub"
-              aria-expanded={headerPanel === 'activity'}
-              title="Automation Activity Hub"
-              className={`relative inline-flex items-center justify-center rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 ${
-                headerPanel === 'activity'
-                  ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
-                  : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
-              }`}
-            >
-              <Activity className="h-4 w-4" aria-hidden="true" />
-              {hasActiveTasks && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#2563eb] dark:bg-sky-400"
-                />
-              )}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderPanel((prev) => {
+                      const opening = prev !== 'activity';
+                      if (opening && authStatus.authenticated && !dashboardSnapshot && !isLoadingDashboard) {
+                        void refreshDashboard();
+                      }
+                      return opening ? 'activity' : null;
+                    });
+                  }}
+                  aria-label="Automation Activity Hub"
+                  aria-expanded={headerPanel === 'activity'}
+                  title="Automation Activity Hub"
+                  className={`relative inline-flex items-center justify-center rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 ${
+                    headerPanel === 'activity'
+                      ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
+                      : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
+                  }`}
+                >
+                  <Activity className="h-4 w-4" aria-hidden="true" />
+                  {hasActiveTasks && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#2563eb] dark:bg-sky-400"
+                    />
+                  )}
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -2549,6 +3366,10 @@ export default function App() {
                 data-testid="open-settings-btn"
                 onClick={() => {
                   setHeaderPanel(null);
+                  if (isGuestUser) {
+                    openGuestConversion('account_settings');
+                    return;
+                  }
                   setIsSettingsOpen(true);
                 }}
                 aria-label="Open user settings"
@@ -2572,28 +3393,32 @@ export default function App() {
               aria-label={authStatus.authenticated ? 'Operator account' : 'Sign in'}
               title={
                 authStatus.authenticated
-                  ? `Signed in as ${authStatus.user?.email ?? 'Operator'}`
+                  ? isGuestUser
+                    ? 'Guest Preview Account'
+                    : `Signed in as ${authStatus.user?.email ?? 'Operator'}`
                   : 'Operator Sign In'
               }
               className={`inline-flex items-center gap-1.5 rounded-lg border text-xs font-medium shadow-2xs transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
                 screenFrame.effectiveWidth >= 1120 ? 'px-2.5 py-1.5' : 'p-1.5 sm:p-2'
               } ${
-                authStatus.authenticated
+                authStatus.authenticated && !isGuestUser
                   ? 'border-[#a7f3d0] bg-[#f4fdf8] text-[#065f46] hover:border-[#6ee7b7] hover:bg-[#ecfdf5] dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80'
                   : 'border-[#d5def0] bg-white/95 text-[#141b3a] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:bg-[#15244d]'
               }`}
             >
-              {authStatus.authenticated ? (
+              {authStatus.authenticated && !isGuestUser ? (
                 <UserCheck className="h-4 w-4 text-[#047857] shrink-0 dark:text-emerald-400" aria-hidden="true" />
               ) : (
                 <Lock className="h-4 w-4 text-[#3730a3] shrink-0 dark:text-indigo-300" aria-hidden="true" />
               )}
               {screenFrame.effectiveWidth >= 1120 && (
-                <span>{authStatus.authenticated ? 'Account' : 'Sign In'}</span>
+                <span>
+                  {isGuestUser ? 'Guest' : authStatus.authenticated ? 'Account' : 'Sign In'}
+                </span>
               )}
             </button>
 
-            {messages.length > 0 && (
+            {messages.length > 0 && workspaceView === 'chat' && (
               <button
                 type="button"
                 disabled={isLoading}
@@ -2910,16 +3735,193 @@ export default function App() {
             );
           })()}
 
-          <ErrorBoundary variant="section" sectionName="Conversation view">
-            <MessageList
-              messages={messages}
-              isLoading={isLoading}
-              isCompactLandscape={screenFrame.isCompactLandscape}
-              quickPrompts={QUICK_START_PROMPTS}
-              activeProject={activeProject}
-              attachedDocuments={activeDocuments}
-              autonomousTasks={dashboardSnapshot?.tasks ?? []}
-              savedCloudArtifactIds={savedCloudArtifactIds}
+          {/* Workspace Switcher Bar: AI Chat | Document Studio | Image Studio | My Creations */}
+          <nav
+            aria-label="Primary workspace navigation"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-[#dce3f2] bg-white/80 px-3 py-1.5 backdrop-blur-xs sm:px-6 dark:border-[#1d2d57] dark:bg-[#081127]/90"
+          >
+            <div
+              role="tablist"
+              aria-label="Workspace mode"
+              className="grid w-full grid-cols-4 gap-1 rounded-xl border border-[#cfd8ec] bg-[#f4f7fe] p-0.5 sm:inline-flex sm:w-auto dark:border-[#233768] dark:bg-[#0c1631]"
+            >
+              {(
+                [
+                  { id: 'chat', label: 'AI Chat', mobileLabel: 'Chat', icon: MessageSquare, testId: 'workspace-tab-chat' },
+                  { id: 'documents', label: 'Document Studio', mobileLabel: 'Docs', icon: FileText, testId: 'workspace-tab-documents' },
+                  { id: 'images', label: 'Image Studio', mobileLabel: 'Images', icon: ImageIcon, testId: 'workspace-tab-images' },
+                  { id: 'creations', label: 'My Creations', mobileLabel: 'Library', icon: Layers, testId: 'workspace-tab-creations' },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = workspaceView === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    data-testid={tab.testId}
+                    aria-selected={active}
+                    onClick={() => setWorkspaceView(tab.id)}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                      active
+                        ? 'omni-btn-primary text-white shadow-2xs'
+                        : 'text-[#475569] hover:bg-white hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#14234a] dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="sm:hidden">{tab.mobileLabel}</span>
+                    <span className="hidden sm:inline">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hidden font-mono text-[11px] text-[#52607a] md:inline dark:text-slate-400">
+              {workspaceView === 'documents'
+                ? '13 formats · PDF · Office · Web · OpenDoc'
+                : workspaceView === 'images'
+                  ? 'HD / UHD · PNG · JPEG · WebP · SVG'
+                  : workspaceView === 'creations'
+                    ? 'All Documents & Images · Rename · Edit · Delete'
+                    : 'Ask, create documents, generate visuals, or edit'}
+            </span>
+          </nav>
+
+          <input
+            ref={welcomeImageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            multiple
+            onChange={(e: ChangeEvent<HTMLInputElement>) => {
+              if (e.target.files && e.target.files.length > 0) {
+                void handleUploadImages(e.target.files);
+              }
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+
+          {workspaceView === 'documents' ? (
+            <ErrorBoundary variant="section" sectionName="Document Studio">
+              <DocumentStudioWorkspace
+                refreshSignal={studioDocsRefreshSignal}
+                externalCreatedDocs={studioDocuments}
+                removedDocIds={removedDocIds}
+                onInspectDocument={(doc) => setInspectedDocument(doc)}
+                onDocumentsCreated={(docs) => {
+                  setRemovedDocIds((prev) =>
+                    prev.filter((id) => !docs.some((doc) => doc.id === id))
+                  );
+                  setStudioDocuments((prev) => {
+                    const map = new Map(prev.map((d) => [d.id, d]));
+                    for (const d of docs) map.set(d.id, d);
+                    return [...map.values()];
+                  });
+                  setCreationsRefreshSignal((n) => n + 1);
+                }}
+                onRenameDocument={(doc, newTitle) =>
+                  handleRenameAsset('document', doc.id, newTitle)
+                }
+                onDeleteDocument={(doc) =>
+                  requestDeleteAssets([{ kind: 'document', id: doc.id, title: doc.title }])
+                }
+                onNotify={(tone, message) => showNotice(tone, message)}
+                onRequestGuestConversion={(reason) => openGuestConversion(reason)}
+              />
+            </ErrorBoundary>
+          ) : workspaceView === 'images' ? (
+            <ErrorBoundary variant="section" sectionName="Image Studio">
+              <ImageStudioWorkspace
+                images={allWorkspaceImages}
+                aspectRatio={imageAspectRatio}
+                onChangeAspectRatio={setImageAspectRatio}
+                quality={imageQuality}
+                onChangeQuality={setImageQuality}
+                initialEditImage={editingSourceImage}
+                onClearInitialEditImage={() => setEditingSourceImage(null)}
+                onImageProduced={(img) => {
+                  setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
+                  setCreationsRefreshSignal((n) => n + 1);
+                }}
+                onRenameImage={(img, newTitle) =>
+                  handleRenameAsset('image', img.id, newTitle)
+                }
+                onRegenerateImage={(img) => handleRegenerateImageAsset(img)}
+                onDeleteImage={(img) =>
+                  requestDeleteAssets([
+                    {
+                      kind: 'image',
+                      id: img.id,
+                      title: img.title || img.fileName || img.prompt || 'Generated Image',
+                    },
+                  ])
+                }
+                onNotify={(tone, message) => showNotice(tone, message)}
+                onRequestGuestConversion={(reason) => openGuestConversion(reason)}
+              />
+            </ErrorBoundary>
+          ) : workspaceView === 'creations' ? (
+            <ErrorBoundary variant="section" sectionName="My Creations">
+              <MyCreationsWorkspace
+                refreshSignal={creationsRefreshSignal}
+                onInspectDocument={(doc) => setInspectedDocument(doc)}
+                onEditImage={handleEditImageAction}
+                onRequestDelete={requestDeleteAssets}
+                onRenamed={applyLocalRenameResult}
+                onImageRegenerated={(img) => {
+                  setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
+                  setCreationsRefreshSignal((n) => n + 1);
+                }}
+                onDocumentRegenerated={(doc) => {
+                  setStudioDocuments((prev) => [
+                    doc,
+                    ...prev.filter((d) => d.id !== doc.id),
+                  ]);
+                  setStudioDocsRefreshSignal((n) => n + 1);
+                  setCreationsRefreshSignal((n) => n + 1);
+                }}
+                onNotify={(tone, message) => showNotice(tone, message)}
+                onRequestGuestConversion={(reason) => openGuestConversion(reason)}
+              />
+            </ErrorBoundary>
+          ) : (
+            <>
+              <ErrorBoundary variant="section" sectionName="Conversation view">
+                <MessageList
+                  messages={messages}
+                  isLoading={isLoading}
+                  isCompactLandscape={screenFrame.isCompactLandscape}
+                  isGuest={isGuestUser}
+                  quickPrompts={QUICK_START_PROMPTS}
+                  activeProject={activeProject}
+                  attachedDocuments={activeDocuments}
+                  autonomousTasks={dashboardSnapshot?.tasks ?? []}
+                  savedCloudArtifactIds={savedCloudArtifactIds}
+                  onInspectDocument={(doc) => setInspectedDocument(doc)}
+                  onEditGeneratedImage={handleEditImageAction}
+                  onRenameDocument={(doc, newTitle) =>
+                    handleRenameAsset('document', doc.id, newTitle)
+                  }
+                  onDeleteDocument={(doc) =>
+                    requestDeleteAssets([{ kind: 'document', id: doc.id, title: doc.title }])
+                  }
+                  onRenameImage={(img, newTitle) =>
+                    handleRenameAsset('image', img.id, newTitle)
+                  }
+                  onRegenerateImage={(img) => handleRegenerateImageAsset(img)}
+                  onDeleteImage={(img) =>
+                    requestDeleteAssets([
+                      {
+                        kind: 'image',
+                        id: img.id,
+                        title: img.title || img.fileName || img.prompt || 'Generated Image',
+                      },
+                    ])
+                  }
+                  onTriggerWelcomeUploadImage={() => welcomeImageInputRef.current?.click()}
+                  onTriggerWelcomeImageStudio={() => {
+                    setWorkspaceView('images');
+                  }}
               onSelectQuickPrompt={(prompt) => void sendMessage(prompt)}
               onRetryLastError={() => void handleRetryLastError()}
               onEditMessage={(messageId, newText) =>
@@ -3065,13 +4067,50 @@ export default function App() {
               onChange={setInput}
               onSubmit={() => void sendMessage(input)}
               onCancel={executionMode === 'chat' ? handleCancelActiveChat : undefined}
-              onStartVoice={() => setIsVoiceModalOpen(true)}
+              onStartVoice={() => {
+                if (isGuestUser) {
+                  openGuestConversion('general');
+                  return;
+                }
+                setIsVoiceModalOpen(true);
+              }}
               isLoading={isLoading}
               isCompactLandscape={screenFrame.isCompactLandscape}
               executionMode={executionMode}
-              onChangeExecutionMode={setExecutionMode}
+              onChangeExecutionMode={(nextMode) => {
+                if (nextMode === 'autonomous' && isGuestUser) {
+                  openGuestConversion('autonomous');
+                  return;
+                }
+                setExecutionMode(nextMode);
+              }}
+              isGuest={isGuestUser}
+              guestRemainingMessages={guestUsage?.remainingMessages ?? null}
+              composerMediaMode={composerMediaMode}
+              onChangeComposerMediaMode={setComposerMediaMode}
+              imageAspectRatio={imageAspectRatio}
+              onChangeImageAspectRatio={setImageAspectRatio}
+              imageQuality={imageQuality}
+              onChangeImageQuality={setImageQuality}
+              pendingImages={pendingImages}
+              isUploadingImage={isUploadingImage}
+              onUploadImages={(files) => void handleUploadImages(files)}
+              onRemovePendingImage={(mediaId) =>
+                setPendingImages((prev) => prev.filter((img) => img.id !== mediaId))
+              }
+              editingSourceImage={editingSourceImage}
+              onClearEditingSourceImage={() => setEditingSourceImage(null)}
+              onOpenDocumentPicker={(tab) =>
+                setDocModalState({
+                  isOpen: true,
+                  target: activeProject ? activeProject.id : 'workspace',
+                  tab,
+                })
+              }
             />
           </ErrorBoundary>
+            </>
+          )}
           {screenFrame.useDrawerSidebar && (
             <footer className="flex shrink-0 items-center justify-center gap-2 border-t border-[#d9e1f2] bg-[#eef2fa] px-3 py-1 text-[10.5px] text-[#52607a] dark:border-[#1d2d57] dark:bg-[#070f24] dark:text-slate-400">
               <span className="truncate font-medium text-[#52607a] dark:text-slate-400">
@@ -3374,7 +4413,90 @@ export default function App() {
           await refreshAuthStatus();
         }}
         onOpenAbout={() => setIsAboutOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          if (isGuestUser) {
+            setAuthModalState({ isOpen: false });
+            openGuestConversion('account_settings');
+            return;
+          }
+          setIsSettingsOpen(true);
+        }}
+        guestUsage={guestUsage}
+        onRequestUpgrade={(mode) => openGuestUpgradeAuthScreen('general', mode)}
+      />
+
+      <GuestConversionModal
+        isOpen={guestConversionModal.isOpen}
+        reason={guestConversionModal.reason}
+        guestUsage={guestUsage}
+        guestConversationCount={
+          sessions.filter((s) => s.messages.some((m) => !m.isError && m.text.trim())).length
+        }
+        onClose={() => setGuestConversionModal((prev) => ({ ...prev, isOpen: false }))}
+        onSelectRegister={() =>
+          openGuestUpgradeAuthScreen(guestConversionModal.reason, 'register')
+        }
+        onSelectLogin={() =>
+          openGuestUpgradeAuthScreen(guestConversionModal.reason, 'login')
+        }
+      />
+
+      <DocumentStudioModal
+        isOpen={Boolean(inspectedDocument)}
+        documentRecord={inspectedDocument}
+        onClose={() => setInspectedDocument(null)}
+        onDocumentUpdated={(updatedDoc, mode) => {
+          setInspectedDocument(updatedDoc);
+          setStudioDocsRefreshSignal((n) => n + 1);
+          setCreationsRefreshSignal((n) => n + 1);
+          setStudioDocuments((prev) => {
+            const exists = prev.some((d) => d.id === updatedDoc.id);
+            if (exists) return prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d));
+            return [updatedDoc, ...prev];
+          });
+          setSessions((prev) =>
+            prev.map((s) => ({
+              ...s,
+              messages: s.messages.map((m) => {
+                if (!m.generatedDocuments || m.generatedDocuments.length === 0) return m;
+                const hasMatch = m.generatedDocuments.some(
+                  (d) =>
+                    d.id === updatedDoc.id ||
+                    (updatedDoc.groupId && d.groupId === updatedDoc.groupId)
+                );
+                if (!hasMatch) return m;
+                if (mode === 'append') {
+                  const filtered = m.generatedDocuments.filter((d) => d.id !== updatedDoc.id);
+                  return {
+                    ...m,
+                    generatedDocuments: [...filtered, updatedDoc],
+                  };
+                }
+                return {
+                  ...m,
+                  generatedDocuments: m.generatedDocuments.map((d) =>
+                    d.id === updatedDoc.id ? updatedDoc : d
+                  ),
+                };
+              }),
+            }))
+          );
+        }}
+        onNotify={(tone, msg) => showNotice(tone, msg)}
+      />
+
+      <DeleteConfirmationModal
+        isOpen={deleteConfirmItems.length > 0}
+        items={deleteConfirmItems}
+        isDeleting={isDeletingAssets}
+        error={deleteAssetError}
+        onCancel={() => {
+          if (!isDeletingAssets) {
+            setDeleteConfirmItems([]);
+            setDeleteAssetError(null);
+          }
+        }}
+        onConfirm={() => void confirmDeleteAssets()}
       />
 
       <UserSettingsModal
@@ -3448,8 +4570,14 @@ export default function App() {
     </div>
   );
 
-  const handleGateAuthenticated = (user: OperatorUser) => {
+  const handleGateAuthenticated = (
+    user: OperatorUser,
+    guestConversion?: GuestConversionApiResult
+  ) => {
     setGateNotice(undefined);
+    setGuestAuthIntent(null);
+    setGuestConversionModal((prev) => ({ ...prev, isOpen: false }));
+    clearProtectedMediaCache();
     setAuthStatus((prev) => ({
       ...prev,
       initialized: true,
@@ -3457,6 +4585,16 @@ export default function App() {
       authenticated: true,
       user,
     }));
+    if (
+      guestConversion?.action === 'transferred' &&
+      Array.isArray(guestConversion.transferredConversations) &&
+      guestConversion.transferredConversations.length > 0
+    ) {
+      showNotice(
+        'success',
+        `Transferred ${guestConversion.transferredCount} guest ${guestConversion.transferredCount === 1 ? 'conversation' : 'conversations'} to your workspace.`
+      );
+    }
     void refreshAuthStatus();
   };
 
@@ -3482,13 +4620,21 @@ export default function App() {
     );
   }
 
-  if (!authStatus.authenticated || !authStatus.user) {
+  const gateConversionProps: GuestConversionContextProps | null = guestAuthIntent
+    ? {
+        ...guestAuthIntent,
+        onCancelToGuest: () => setGuestAuthIntent(null),
+      }
+    : null;
+
+  if (!authStatus.authenticated || !authStatus.user || gateConversionProps) {
     return (
       <>
         <AuthGateScreen
           authStatus={authStatus}
           sessionNotice={gateNotice}
           resolvedTheme={themeEvaluation.resolvedTheme}
+          guestConversionContext={gateConversionProps}
           onAuthenticated={handleGateAuthenticated}
           onOpenAbout={() => setIsAboutOpen(true)}
         />

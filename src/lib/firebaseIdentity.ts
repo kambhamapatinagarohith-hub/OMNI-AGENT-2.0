@@ -30,6 +30,7 @@ import {
   OperationType,
 } from './firebase';
 import type { ChatSession } from './sessions';
+import type { ChatImageAttachment } from '../types/chat';
 import type { EnterpriseRole } from './securityGuard';
 import type { SessionDurationPreset } from './sessionManager';
 
@@ -80,6 +81,39 @@ export interface FirestoreNormalizedMessage {
   role: 'user' | 'assistant';
   text: string;
   createdAt: string;
+  images?: ChatImageAttachment[];
+}
+
+function compactImagesForFirestore(raw: unknown): ChatImageAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: ChatImageAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const img = item as Partial<ChatImageAttachment>;
+    const id = typeof img.id === 'string' ? img.id.trim().slice(0, 64) : '';
+    const url = typeof img.url === 'string' ? img.url.trim().slice(0, 180) : '';
+    const mimeType = typeof img.mimeType === 'string' ? img.mimeType.trim().slice(0, 40) : '';
+    if (!id || !url.startsWith('/api/media/') || !/^image\/(png|jpeg|webp|svg\+xml)$/i.test(mimeType)) {
+      continue;
+    }
+    out.push({
+      id,
+      url,
+      mimeType: mimeType.toLowerCase(),
+      ...(typeof img.fileName === 'string' && img.fileName.trim()
+        ? { fileName: img.fileName.trim().slice(0, 80) }
+        : {}),
+      ...(typeof img.prompt === 'string' && img.prompt.trim()
+        ? { prompt: img.prompt.trim().slice(0, 240) }
+        : {}),
+      ...(img.aspectRatio ? { aspectRatio: img.aspectRatio } : {}),
+      ...(img.quality ? { quality: img.quality } : {}),
+      source: img.source === 'generated' || img.source === 'edited' ? img.source : 'uploaded',
+      createdAt: String(img.createdAt || new Date().toISOString()).slice(0, 40),
+    });
+    if (out.length >= 6) break;
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 export function partitionMessagesIntoChunks(
@@ -663,12 +697,16 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
 
   const allMessages: FirestoreNormalizedMessage[] = (session.messages || [])
     .slice(-MAX_CONV_MESSAGES)
-    .map((m, idx) => ({
-      id: String(m.id || `m_${idx}`).slice(0, 64),
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      text: String(m.text || '').slice(0, MAX_MSG_TEXT_LEN),
-      createdAt: String(m.createdAt || new Date().toISOString()).slice(0, 40),
-    }));
+    .map((m, idx) => {
+      const compactImages = compactImagesForFirestore(m.images);
+      return {
+        id: String(m.id || `m_${idx}`).slice(0, 64),
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        text: String(m.text || '').slice(0, MAX_MSG_TEXT_LEN),
+        createdAt: String(m.createdAt || new Date().toISOString()).slice(0, 40),
+        ...(compactImages ? { images: compactImages } : {}),
+      };
+    });
   const tailMessages = allMessages.slice(-FIRESTORE_PARENT_TAIL_MESSAGES);
   const chunks = partitionMessagesIntoChunks(allMessages, FIRESTORE_CHUNK_SIZE);
   const chunkCount = chunks.length;
@@ -685,7 +723,7 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
       : allMessages.length;
 
   const checksumSha256 = await computeSha256Hex(
-    `${safeId}|${title}|${session.pinned ? '1' : '0'}|${totalCount}|${chunkCount}|${rollingSummary}|${tailMessages.map((m) => `${m.id}:${m.role}:${m.text}`).join('\n')}`
+    `${safeId}|${title}|${session.pinned ? '1' : '0'}|${totalCount}|${chunkCount}|${rollingSummary}|${tailMessages.map((m) => `${m.id}:${m.role}:${m.text}:${m.images?.map((i) => i.id).join(',') ?? ''}`).join('\n')}`
   );
 
   const convRef = doc(db, 'users', uid, 'conversations', safeId);
@@ -722,7 +760,7 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
       const chunkId = `chunk_${String(chunkIndex).padStart(4, '0')}`;
       const chunkCacheKey = `${uid}/${safeId}/${chunkId}`;
       const chunkChecksum = await computeSha256Hex(
-        `${safeId}|${chunkIndex}|${slice.map((m) => `${m.id}:${m.role}:${m.text}`).join('\n')}`
+        `${safeId}|${chunkIndex}|${slice.map((m) => `${m.id}:${m.role}:${m.text}:${m.images?.map((i) => i.id).join(',') ?? ''}`).join('\n')}`
       );
       if (syncedChunkChecksums.get(chunkCacheKey) === chunkChecksum) {
         continue;
@@ -797,11 +835,13 @@ export async function fetchConversationChunksFromFirestore(
       const rawMsgs = Array.isArray(data.messages) ? data.messages : [];
       for (let i = 0; i < rawMsgs.length; i += 1) {
         const m = rawMsgs[i] as Record<string, unknown>;
+        const compactImages = compactImagesForFirestore(m.images);
         out.push({
           id: typeof m.id === 'string' && m.id ? m.id : `${d.id}_m_${i}`,
           role: m.role === 'assistant' ? 'assistant' : 'user',
           text: typeof m.text === 'string' ? m.text : '',
           createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
+          ...(compactImages ? { images: compactImages } : {}),
         });
       }
     }
@@ -829,12 +869,16 @@ export async function fetchConversationsFromFirestore(maxItems = 50): Promise<Ch
       const createdAt = toIsoString(data.createdAt) || new Date().toISOString();
       const updatedAt = toIsoString(data.updatedAt) || createdAt;
       const msgs = Array.isArray(data.messages)
-        ? data.messages.map((m: Record<string, unknown>, i: number) => ({
-            id: typeof m.id === 'string' && m.id ? m.id : `m_${i}`,
-            role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-            text: typeof m.text === 'string' ? m.text : '',
-            createdAt: typeof m.createdAt === 'string' ? m.createdAt : createdAt,
-          }))
+        ? data.messages.map((m: Record<string, unknown>, i: number) => {
+            const compactImages = compactImagesForFirestore(m.images);
+            return {
+              id: typeof m.id === 'string' && m.id ? m.id : `m_${i}`,
+              role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+              text: typeof m.text === 'string' ? m.text : '',
+              createdAt: typeof m.createdAt === 'string' ? m.createdAt : createdAt,
+              ...(compactImages ? { images: compactImages } : {}),
+            };
+          })
         : [];
       const totalCount =
         typeof data.messageCount === 'number' && data.messageCount >= msgs.length

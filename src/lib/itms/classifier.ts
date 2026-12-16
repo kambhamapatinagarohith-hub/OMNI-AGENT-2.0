@@ -253,8 +253,8 @@ export function classifyRequestForItms(input: ClassifyRequestInput): RequestClas
     !isSimpleArithmetic &&
     (mode !== 'economy' || hasWorkspaceRagHint || hasDocuments || detectedPlatformsCount > 0);
 
-  const ragChunkLimit = mode === 'economy' ? 2 : mode === 'balanced' ? 4 : 6;
-  const ragMinScore = mode === 'economy' ? 0.24 : mode === 'balanced' ? 0.18 : 0.12;
+  const ragChunkLimit = mode === 'economy' ? 2 : mode === 'balanced' ? 4 : 5;
+  const ragMinScore = mode === 'economy' ? 0.28 : mode === 'balanced' ? 0.24 : 0.22;
 
   // Multi-agent collaboration gating: prevent unnecessary specialist fan-out on simple prompts
   const needsMultiAgent =

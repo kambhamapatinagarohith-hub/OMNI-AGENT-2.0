@@ -1,0 +1,292 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2560 2560" width="2560" height="2560">
+  <defs>
+    <!-- Background Gradient -->
+    <radialGradient id="obsidianBg" cx="50%" cy="50%" r="70%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#0b1329" />
+      <stop offset="45%" stop-color="#050813" />
+      <stop offset="100%" stop-color="#010206" />
+    </radialGradient>
+
+    <!-- Shield Dark Base Gradient -->
+    <linearGradient id="shieldBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a0f1d" />
+      <stop offset="50%" stop-color="#04060b" />
+      <stop offset="100%" stop-color="#020306" />
+    </linearGradient>
+
+    <!-- Shield Metallic Rim Gradient -->
+    <linearGradient id="shieldRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00f2fe" />
+      <stop offset="25%" stop-color="#1867ff" />
+      <stop offset="50%" stop-color="#0a1b3d" />
+      <stop offset="75%" stop-color="#0051ff" />
+      <stop offset="100%" stop-color="#00d4ff" />
+    </linearGradient>
+
+    <!-- Sapphire Facet Gradients -->
+    <linearGradient id="facet1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00d4ff" />
+      <stop offset="100%" stop-color="#0852b5" />
+    </linearGradient>
+
+    <linearGradient id="facet2" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3bf4ff" />
+      <stop offset="50%" stop-color="#0077ff" />
+      <stop offset="100%" stop-color="#051f52" />
+    </linearGradient>
+
+    <linearGradient id="facet3" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#022a6b" />
+      <stop offset="60%" stop-color="#00aaff" />
+      <stop offset="100%" stop-color="#8ce6ff" />
+    </linearGradient>
+
+    <linearGradient id="facet4" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#80fbff" />
+      <stop offset="30%" stop-color="#008cff" />
+      <stop offset="100%" stop-color="#031b42" />
+    </linearGradient>
+
+    <linearGradient id="facet5" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#0051cc" />
+      <stop offset="50%" stop-color="#00e1ff" />
+      <stop offset="100%" stop-color="#012b6b" />
+    </linearGradient>
+
+    <!-- Core Quantum Energy Gradient -->
+    <radialGradient id="quantumCore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="20%" stop-color="#7bf0ff" />
+      <stop offset="50%" stop-color="#0077ff" />
+      <stop offset="100%" stop-color="#000411" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Glow & Shadow Filters -->
+    <filter id="neonGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18" result="blur1" />
+      <feGaussianBlur stdDeviation="40" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur2" />
+        <feMergeNode in="blur1" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="intenseGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feColorMatrix type="matrix" values="
+        1 0 0 0 0  
+        0 1 0 0 0.8  
+        0 0 1 0 1  
+        0 0 0 1 0" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="dropShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="25" stdDeviation="30" flood-color="#000000" flood-opacity="0.85" />
+    </filter>
+
+    <!-- Hexagon Pattern for Background -->
+    <pattern id="hexGrid" width="80" height="138.56" patternUnits="userSpaceOnUse" patternTransform="scale(1)">
+      <path d="M 40 0 L 80 23.09 L 80 69.28 L 40 92.38 L 0 69.28 L 0 23.09 Z M 40 138.56 L 80 161.65 L 80 207.85 L 40 230.94 L 0 207.85 L 0 161.65 Z" fill="none" stroke="#00d4ff" stroke-width="0.75" stroke-opacity="0.08" />
+      <path d="M 80 69.28 L 120 92.38 L 120 138.56 L 80 161.65 L 40 138.56 L 40 92.38 Z" fill="none" stroke="#00d4ff" stroke-width="0.75" stroke-opacity="0.08" />
+    </pattern>
+
+    <!-- Circuit Dot Definition -->
+    <circle id="node" r="4" fill="#00ffff" filter="url(#intenseGlow)" />
+  </defs>
+
+  <!-- BACKGROUND -->
+  <rect width="2560" height="2560" fill="url(#obsidianBg)" />
+  <rect width="2560" height="2560" fill="url(#hexGrid)" />
+
+  <!-- Background Ambient Quantum Rings -->
+  <g transform="translate(1280, 1280)" fill="none">
+    <circle r="950" stroke="#0051ff" stroke-width="1.5" stroke-dasharray="10 20 40 20" stroke-opacity="0.25" />
+    <circle r="850" stroke="#00f2fe" stroke-width="2" stroke-dasharray="5 15" stroke-opacity="0.3" />
+    <circle r="750" stroke="#0077ff" stroke-width="1" stroke-opacity="0.2" />
+    <!-- Rotating tech HUD details -->
+    <g stroke="#00d4ff" stroke-opacity="0.35" stroke-width="2">
+      <path d="M-650 0 L-680 0 M650 0 L680 0 M0 -650 L0 -680 M0 650 L0 680" />
+      <circle r="650" stroke-width="1" stroke-dasharray="2 8" stroke-opacity="0.4" />
+    </g>
+  </g>
+
+  <!-- CIRCUIT BOARD TRACES & QUANTUM STARS (Midground) -->
+  <g stroke="#00d4ff" stroke-opacity="0.4" stroke-width="2.5" fill="none" filter="url(#intenseGlow)">
+    <!-- Top Left Circuits -->
+    <path d="M 800 500 L 700 500 L 600 600 L 400 600 L 300 700 L 300 900" />
+    <path d="M 650 450 L 550 450 L 450 550 L 350 550" />
+    <!-- Top Right Circuits -->
+    <path d="M 1760 500 L 1860 500 L 1960 600 L 2160 600 L 2260 700 L 2260 900" />
+    <path d="M 1910 450 L 2010 450 L 2110 550 L 2210 550" />
+    <!-- Bottom Left Circuits -->
+    <path d="M 800 2060 L 700 2060 L 600 1960 L 400 1960 L 300 1860 L 300 1660" />
+    <!-- Bottom Right Circuits -->
+    <path d="M 1760 2060 L 1860 2060 L 1960 1960 L 2160 1960 L 2260 1860 L 2260 1660" />
+
+    <!-- Circuit Nodes -->
+    <use href="#node" x="700" y="500" />
+    <use href="#node" x="400" y="600" />
+    <use href="#node" x="300" y="900" />
+    <use href="#node" x="550" y="450" />
+    
+    <use href="#node" x="1860" y="500" />
+    <use href="#node" x="2160" y="600" />
+    <use href="#node" x="2260" y="900" />
+    <use href="#node" x="2010" y="450" />
+
+    <use href="#node" x="700" y="2060" />
+    <use href="#node" x="400" y="1960" />
+    <use href="#node" x="300" y="1660" />
+
+    <use href="#node" x="1860" y="2060" />
+    <use href="#node" x="2160" y="1960" />
+    <use href="#node" x="2260" y="1660" />
+  </g>
+
+  <!-- Quantum Star Symbols in Background Corners -->
+  <g fill="#00f2fe" filter="url(#intenseGlow)">
+    <!-- Top Left Star -->
+    <path d="M 350,350 Q 350,390 310,390 Q 350,390 350,430 Q 350,390 390,390 Q 350,390 350,350 Z" />
+    <!-- Top Right Star -->
+    <path d="M 2210,350 Q 2210,390 2170,390 Q 2210,390 2210,430 Q 2210,390 2250,390 Q 2210,390 2210,350 Z" />
+    <!-- Bottom Left Star -->
+    <path d="M 350,2170 Q 350,2210 310,2210 Q 350,2210 350,2250 Q 350,2210 390,2210 Q 350,2210 350,2170 Z" />
+    <!-- Bottom Right Star -->
+    <path d="M 2210,2170 Q 2210,2210 2170,2210 Q 2210,2210 2210,2250 Q 2210,2210 2250,2210 Q 2210,2210 2210,2170 Z" />
+  </g>
+
+  <!-- SHIELD CONTAINER (Obsidian Base with Glowing Neon Blue Rim) -->
+  <g filter="url(#dropShadow)">
+    <!-- Outer Rim Glow -->
+    <path d="M 1280 200 
+             C 1650 200, 2050 400, 2100 800 
+             C 2150 1400, 1800 2000, 1280 2360 
+             C 760 2000, 410 1400, 460 800 
+             C 510 400, 910 200, 1280 200 Z" 
+          fill="none" stroke="url(#shieldRim)" stroke-width="16" filter="url(#neonGlow)" />
+
+    <!-- Main Shield Body -->
+    <path d="M 1280 220 
+             C 1640 220, 2030 415, 2080 800 
+             C 2130 1380, 1780 1970, 1280 2320 
+             C 780 1970, 430 1380, 480 800 
+             C 530 415, 920 220, 1280 220 Z" 
+          fill="url(#shieldBase)" stroke="url(#shieldRim)" stroke-width="8" />
+
+    <!-- Inner Shield Bevel Line -->
+    <path d="M 1280 280 
+             C 1590 280, 1960 450, 2000 800 
+             C 2040 1320, 1720 1880, 1280 2200 
+             C 840 1880, 520 1320, 560 800 
+             C 600 450, 970 280, 1280 280 Z" 
+          fill="none" stroke="#00f2fe" stroke-width="2" stroke-opacity="0.35" />
+  </g>
+
+  <!-- LASER-ETCHED CIRCUITS ON SHIELD INTERIOR -->
+  <g stroke="#00d4ff" stroke-opacity="0.5" stroke-width="2" fill="none" filter="url(#intenseGlow)">
+    <!-- Symmetric Shield Circuits -->
+    <path d="M 1280 280 L 1280 400 L 1150 530 L 950 530" />
+    <path d="M 1280 400 L 1410 530 L 1610 530" />
+    <path d="M 750 900 L 900 900 L 1000 1000 L 1000 1200" />
+    <path d="M 1810 900 L 1660 900 L 1560 1000 L 1560 1200" />
+    <path d="M 850 1600 L 1000 1600 L 1100 1500 L 1100 1400" />
+    <path d="M 1710 1600 L 1560 1600 L 1460 1500 L 1460 1400" />
+    <path d="M 1280 2200 L 1280 1950 L 1180 1850 L 950 1850" />
+    <path d="M 1280 1950 L 1380 1850 L 1610 1850" />
+
+    <!-- Etched Circuit Nodes -->
+    <circle cx="1150" cy="530" r="4" fill="#00ffff" />
+    <circle cx="1410" cy="530" r="4" fill="#00ffff" />
+    <circle cx="1000" cy="1200" r="4" fill="#00ffff" />
+    <circle cx="1560" cy="1200" r="4" fill="#00ffff" />
+    <circle cx="1100" cy="1400" r="4" fill="#00ffff" />
+    <circle cx="1460" cy="1400" r="4" fill="#00ffff" />
+    <circle cx="1180" cy="1850" r="4" fill="#00ffff" />
+    <circle cx="1380" cy="1850" r="4" fill="#00ffff" />
+  </g>
+
+  <!-- CENTRAL BLUE SAPPHIRE OMNI QUANTUM CREST LOGO -->
+  <g filter="url(#dropShadow)" transform="translate(1280, 1280)">
+    
+    <!-- Outer Crest Hex-Star Base Plate -->
+    <g filter="url(#neonGlow)">
+      <polygon points="0,-600 519.6,-300 519.6,300 0,600 -519.6,300 -519.6,-300" fill="#031633" stroke="#00f2fe" stroke-width="6" />
+    </g>
+
+    <!-- SAPPHIRE FACETED POLYGONS (Multi-layered Depth & Lighting) -->
+    <!-- Top-Left Facet -->
+    <polygon points="0,0 -519.6,-300 0,-600" fill="url(#facet1)" stroke="#00ffff" stroke-width="2" />
+    <!-- Top-Right Facet -->
+    <polygon points="0,0 0,-600 519.6,-300" fill="url(#facet2)" stroke="#00ffff" stroke-width="2" />
+    <!-- Right Facet -->
+    <polygon points="0,0 519.6,-300 519.6,300" fill="url(#facet3)" stroke="#00ffff" stroke-width="2" />
+    <!-- Bottom-Right Facet -->
+    <polygon points="0,0 519.6,300 0,600" fill="url(#facet4)" stroke="#00ffff" stroke-width="2" />
+    <!-- Bottom-Left Facet -->
+    <polygon points="0,0 0,600 -519.6,300" fill="url(#facet5)" stroke="#00ffff" stroke-width="2" />
+    <!-- Left Facet -->
+    <polygon points="0,0 -519.6,300 -519.6,-300" fill="url(#facet1)" stroke="#00ffff" stroke-width="2" />
+
+    <!-- Inner Geometric Cutaways (Dark Obsidian Core Insets) -->
+    <g stroke="#7bf0ff" stroke-width="3" fill="#020614">
+      <polygon points="0,-120 -300,-300 0,-480 300,-300" />
+      <polygon points="120,0 300,-300 480,0 300,300" />
+      <polygon points="0,120 300,300 0,480 -300,300" />
+      <polygon points="-120,0 -300,300 -480,0 -300,-300" />
+    </g>
+
+    <!-- Glowing OMNI Core Rings & Quantum Symbol -->
+    <circle r="220" fill="none" stroke="#00f2fe" stroke-width="12" filter="url(#neonGlow)" />
+    <circle r="220" fill="none" stroke="#ffffff" stroke-width="3" />
+    
+    <circle r="160" fill="none" stroke="#7bf0ff" stroke-width="6" stroke-dasharray="25 15 10 15" filter="url(#intenseGlow)" />
+    
+    <!-- Central Quantum Energy Sphere -->
+    <circle r="110" fill="url(#quantumCore)" filter="url(#neonGlow)" />
+    <circle r="50" fill="#ffffff" filter="url(#intenseGlow)" />
+
+    <!-- OMNI Infinity/Quantum Orbit Overlays -->
+    <g fill="none" stroke="#ffffff" stroke-width="8" filter="url(#intenseGlow)">
+      <!-- Infinity Loop Path representing OMNI Agent 2.0 -->
+      <path d="M 0 0 C -120 -120 -240 0 -120 120 C 0 240 120 -120 240 0 C 120 120 0 240 -120 120 C -240 0 -120 -120 0 0 Z" stroke="url(#shieldRim)" stroke-width="10" />
+    </g>
+
+    <!-- Starburst Highlights on Sapphire Facets (Specular Highlights) -->
+    <g fill="#ffffff" filter="url(#intenseGlow)">
+      <polygon points="0,-600 -15,-520 0,-480 15,-520" />
+      <polygon points="519.6,-300 440,-240 400,-220 450,-280" />
+      <polygon points="-519.6,300 -440,240 -400,220 -450,280" />
+      <circle cx="0" cy="0" r="15" fill="#ffffff" />
+    </g>
+  </g>
+
+  <!-- FLOATING QUANTUM PARTICLES & ENERGY SPECS -->
+  <g fill="#00f2fe" filter="url(#intenseGlow)">
+    <circle cx="1080" cy="980" r="6" />
+    <circle cx="1480" cy="980" r="4" />
+    <circle cx="1650" cy="1150" r="5" />
+    <circle cx="910" cy="1150" r="7" />
+    <circle cx="950" cy="1450" r="5" />
+    <circle cx="1610" cy="1450" r="6" />
+    <circle cx="1080" cy="1620" r="4" />
+    <circle cx="1480" cy="1620" r="8" />
+    
+    <!-- Tiny micro sparks -->
+    <circle cx="1280" cy="900" r="3" fill="#ffffff" />
+    <circle cx="1280" cy="1660" r="3" fill="#ffffff" />
+    <circle cx="900" cy="1280" r="3" fill="#ffffff" />
+    <circle cx="1660" cy="1280" r="3" fill="#ffffff" />
+  </g>
+
+  <!-- VIGNETTE OVERLAY FOR CINEMATIC DEPTH -->
+  <radialGradient id="vignette" cx="50%" cy="50%" r="60%">
+    <stop offset="60%" stop-color="#000000" stop-opacity="0" />
+    <stop offset="100%" stop-color="#000208" stop-opacity="0.85" />
+  </radialGradient>
+  <rect width="2560" height="2560" fill="url(#vignette)" pointer-events="none" />
+</svg>

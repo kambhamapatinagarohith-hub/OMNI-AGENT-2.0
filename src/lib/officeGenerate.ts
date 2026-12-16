@@ -182,6 +182,155 @@ export function generateDocxBuffer(spec: WordDocumentSpec): Buffer {
   ]);
 }
 
+import type { RichWordBlock, RichWordInlineRun } from './exportShared.ts';
+export type { RichWordBlock, RichWordInlineRun };
+
+export interface RichWordDocumentSpec {
+  title: string;
+  subtitle?: string;
+  blocks: RichWordBlock[];
+}
+
+function renderWordRunsXml(runs: RichWordInlineRun[], sizeHalfPt = 21, defaultColor = '1E293B'): string {
+  return runs
+    .filter((r) => r.text.length > 0)
+    .map((run) => {
+      const rPr: string[] = [];
+      if (run.bold) rPr.push('<w:b/>');
+      if (run.italic) rPr.push('<w:i/>');
+      if (run.code) {
+        rPr.push('<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>');
+        rPr.push('<w:shd w:val="clear" w:color="auto" w:fill="EEF2FF"/>');
+      }
+      rPr.push(`<w:color w:val="${run.color || defaultColor}"/>`);
+      rPr.push(`<w:sz w:val="${sizeHalfPt}"/><w:szCs w:val="${sizeHalfPt}"/>`);
+      return `<w:r><w:rPr>${rPr.join('')}</w:rPr><w:t xml:space="preserve">${escapeXml(run.text)}</w:t></w:r>`;
+    })
+    .join('');
+}
+
+export function generateRichDocxBuffer(spec: RichWordDocumentSpec): Buffer {
+  const title = (spec.title || 'OMNI AGENT 2.0 Document').trim();
+  const bodyNodes: string[] = [];
+
+  // Title paragraph
+  bodyNodes.push(
+    `<w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="0F172A"/><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t xml:space="preserve">${escapeXml(title)}</w:t></w:r></w:p>`
+  );
+  if (spec.subtitle?.trim()) {
+    bodyNodes.push(
+      `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="6" w:color="CBD5E1"/></w:pBdr><w:spacing w:before="0" w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve">${escapeXml(spec.subtitle.trim())}</w:t></w:r></w:p>`
+    );
+  }
+
+  for (const block of spec.blocks) {
+    if (block.type === 'heading') {
+      const sz = block.level === 1 ? 30 : block.level === 2 ? 26 : 23;
+      const color = block.level === 1 ? '1E3A8A' : block.level === 2 ? '1E293B' : '334155';
+      bodyNodes.push(
+        `<w:p><w:pPr><w:spacing w:before="200" w:after="90"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="${color}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXml(block.text)}</w:t></w:r></w:p>`
+      );
+    } else if (block.type === 'meta_banner') {
+      const stamp = block.timestamp ? `  ·  ${block.timestamp}` : '';
+      bodyNodes.push(
+        `<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="EEF2FF"/><w:spacing w:before="180" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="1D4ED8"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr><w:t xml:space="preserve"> ${escapeXml(block.label)}</w:t></w:r>${
+          stamp
+            ? `<w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t xml:space="preserve">${escapeXml(stamp)} </w:t></w:r>`
+            : ''
+        }</w:p>`
+      );
+    } else if (block.type === 'paragraph') {
+      const runsXml = renderWordRunsXml(block.runs, 21, '1E293B');
+      if (runsXml) {
+        bodyNodes.push(
+          `<w:p><w:pPr><w:spacing w:before="40" w:after="110" w:line="276" w:lineRule="auto"/></w:pPr>${runsXml}</w:p>`
+        );
+      }
+    } else if (block.type === 'bullet') {
+      const indent = 360 + Math.max(0, block.depth ?? 0) * 280;
+      const runsXml = renderWordRunsXml(block.runs, 21, '1E293B');
+      bodyNodes.push(
+        `<w:p><w:pPr><w:ind w:left="${indent}" w:hanging="180"/><w:spacing w:before="20" w:after="70"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="2563EB"/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">• </w:t></w:r>${runsXml}</w:p>`
+      );
+    } else if (block.type === 'ordered') {
+      const runsXml = renderWordRunsXml(block.runs, 21, '1E293B');
+      bodyNodes.push(
+        `<w:p><w:pPr><w:ind w:left="360" w:hanging="220"/><w:spacing w:before="20" w:after="70"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="1D4ED8"/><w:sz w:val="21"/></w:rPr><w:t xml:space="preserve">${block.index}. </w:t></w:r>${runsXml}</w:p>`
+      );
+    } else if (block.type === 'blockquote') {
+      bodyNodes.push(
+        `<w:p><w:pPr><w:ind w:left="320" w:right="160"/><w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/><w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="3B82F6"/></w:pBdr><w:spacing w:before="80" w:after="100"/></w:pPr><w:r><w:rPr><w:i/><w:color w:val="334155"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(block.text)}</w:t></w:r></w:p>`
+      );
+    } else if (block.type === 'code') {
+      const codeLines = block.code.replace(/\r\n/g, '\n').split('\n');
+      if (block.language) {
+        bodyNodes.push(
+          `<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="0F172A"/><w:spacing w:before="100" w:after="20"/></w:pPr><w:r><w:rPr><w:b/><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:color w:val="93C5FD"/><w:sz w:val="17"/></w:rPr><w:t xml:space="preserve"> ${escapeXml(block.language.toUpperCase())}</w:t></w:r></w:p>`
+        );
+      }
+      for (const line of codeLines) {
+        bodyNodes.push(
+          `<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/><w:ind w:left="180" w:right="180"/><w:spacing w:before="0" w:after="20"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:color w:val="0F172A"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${escapeXml(line || ' ')}</w:t></w:r></w:p>`
+        );
+      }
+    } else if (block.type === 'table' && block.headers.length > 0) {
+      const colCount = block.headers.length;
+      const colWidth = Math.max(1200, Math.floor(9000 / colCount));
+      const makeRow = (cells: string[], isHeader: boolean) => {
+        const tcXml = Array.from({ length: colCount }, (_, idx) => {
+          const val = cells[idx] ?? '';
+          const fill = isHeader ? 'E0E7FF' : 'FFFFFF';
+          const textColor = isHeader ? '1E3A8A' : '1E293B';
+          return `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/></w:tcPr><w:p><w:pPr><w:spacing w:before="40" w:after="40"/></w:pPr><w:r><w:rPr>${
+            isHeader ? '<w:b/>' : ''
+          }<w:color w:val="${textColor}"/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${escapeXml(val)}</w:t></w:r></w:p></w:tc>`;
+        }).join('');
+        return `<w:tr>${tcXml}</w:tr>`;
+      };
+      const tblXml = `<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/></w:tblBorders></w:tblPr>${makeRow(
+        block.headers,
+        true
+      )}${block.rows.map((r) => makeRow(r, false)).join('')}</w:tbl>`;
+      bodyNodes.push(tblXml);
+      bodyNodes.push('<w:p><w:pPr><w:spacing w:before="0" w:after="80"/></w:pPr></w:p>');
+    } else if (block.type === 'hr') {
+      bodyNodes.push(
+        `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="CBD5E1"/></w:pBdr><w:spacing w:before="100" w:after="140"/></w:pPr></w:p>`
+      );
+    }
+  }
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/content-types/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`.replace(
+    'http://schemas.openxmlformats.org/package/content-types/relationships',
+    'http://schemas.openxmlformats.org/package/2006/relationships'
+  );
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    ${bodyNodes.join('\n    ')}
+    <w:sectPr><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>
+  </w:body>
+</w:document>`;
+
+  return buildZipArchive([
+    { name: '[Content_Types].xml', content: contentTypesXml },
+    { name: '_rels/.rels', content: relsXml },
+    { name: 'word/document.xml', content: documentXml },
+  ]);
+}
+
+
 export interface ExcelSheetSpec {
   name: string;
   headers: string[];
@@ -255,8 +404,26 @@ export function generateXlsxBuffer(spec: ExcelWorkbookSpec): Buffer {
       rowXmlParts.push(`<row r="${rowNum}">${cellXmlParts.join('')}</row>`);
     });
 
+    const colWidths: number[] = [];
+    allRows.forEach((row) => {
+      row.forEach((val, cIdx) => {
+        const len = String(val ?? '').length;
+        colWidths[cIdx] = Math.min(48, Math.max(colWidths[cIdx] ?? 12, len + 4));
+      });
+    });
+    const colsXml =
+      colWidths.length > 0
+        ? `<cols>${colWidths
+            .map(
+              (w, cIdx) =>
+                `<col min="${cIdx + 1}" max="${cIdx + 1}" width="${w}" customWidth="1"/>`
+            )
+            .join('')}</cols>`
+        : '';
+
     const worksheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${colsXml}
   <sheetData>
     ${rowXmlParts.join('\n    ')}
   </sheetData>
@@ -328,7 +495,9 @@ export function generateXlsxBuffer(spec: ExcelWorkbookSpec): Buffer {
 
 export interface PowerPointSlideSpec {
   title: string;
+  subtitle?: string;
   bullets: string[];
+  speakerNotes?: string;
 }
 
 export interface PowerPointDeckSpec {
@@ -342,6 +511,7 @@ export function generatePptxBuffer(spec: PowerPointDeckSpec): Buffer {
       ? spec.slides
       : [{ title: spec.deckTitle || 'OmniAgent Presentation', bullets: ['Executive Summary'] }];
 
+  const totalSlides = slides.length;
   const slideXmlEntries: Array<{ path: string; relPath: string; xml: string; relXml: string }> =
     slides.map((slide, idx) => {
       const slideNum = idx + 1;
@@ -349,9 +519,13 @@ export function generatePptxBuffer(spec: PowerPointDeckSpec): Buffer {
         .filter((b) => b.trim().length > 0)
         .map(
           (b) =>
-            `<a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>${escapeXml(`• ${b.trim()}`)}</a:t></a:r></a:p>`
+            `<a:p><a:pPr marL="180000" indent="-180000" spcAft="120000"/><a:r><a:rPr lang="en-US" sz="1700"><a:solidFill><a:srgbClr val="1E293B"/></a:solidFill></a:rPr><a:t>${escapeXml(`• ${b.trim()}`)}</a:t></a:r></a:p>`
         )
         .join('\n');
+
+      const subtitlePara = slide.subtitle?.trim()
+        ? `<a:p><a:r><a:rPr lang="en-US" sz="1400"><a:solidFill><a:srgbClr val="475569"/></a:solidFill></a:rPr><a:t>${escapeXml(slide.subtitle.trim())}</a:t></a:r></a:p>`
+        : '';
 
       const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
@@ -360,21 +534,35 @@ export function generatePptxBuffer(spec: PowerPointDeckSpec): Buffer {
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
       <p:sp>
+        <p:nvSpPr><p:cNvPr id="10" name="AccentBar ${slideNum}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9144000" cy="114300"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="2563EB"/></a:solidFill></p:spPr>
+      </p:sp>
+      <p:sp>
         <p:nvSpPr><p:cNvPr id="2" name="Title ${slideNum}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="365760"/><a:ext cx="8229600" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="320000"/><a:ext cx="8229600" cy="960000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
         <p:txBody>
           <a:bodyPr/>
           <a:lstStyle/>
-          <a:p><a:r><a:rPr lang="en-US" sz="2800" b="1"/><a:t>${escapeXml(slide.title)}</a:t></a:r></a:p>
+          <a:p><a:r><a:rPr lang="en-US" sz="2600" b="1"><a:solidFill><a:srgbClr val="0F172A"/></a:solidFill></a:rPr><a:t>${escapeXml(slide.title)}</a:t></a:r></a:p>
+          ${subtitlePara}
         </p:txBody>
       </p:sp>
       <p:sp>
         <p:nvSpPr><p:cNvPr id="3" name="Content ${slideNum}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="457200" y="1463040"/><a:ext cx="8229600" cy="4572000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="1420000"/><a:ext cx="8229600" cy="4650000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
         <p:txBody>
           <a:bodyPr/>
           <a:lstStyle/>
           ${bodyParas || '<a:p><a:r><a:t></a:t></a:r></a:p>'}
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="4" name="Footer ${slideNum}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="457200" y="6280000"/><a:ext cx="8229600" cy="360000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p><a:r><a:rPr lang="en-US" sz="1100"><a:solidFill><a:srgbClr val="64748B"/></a:solidFill></a:rPr><a:t>${escapeXml(`OMNI AGENT 2.0  ·  Slide ${slideNum} of ${totalSlides}`)}</a:t></a:r></a:p>
         </p:txBody>
       </p:sp>
     </p:spTree>

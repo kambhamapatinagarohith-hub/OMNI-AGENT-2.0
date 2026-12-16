@@ -10,7 +10,9 @@ import {
   FolderKanban,
   FolderPlus,
   HardDrive,
+  Image as ImageIcon,
   Info,
+  Layers,
   MessageSquare,
   MessageSquarePlus,
   Pin,
@@ -41,6 +43,8 @@ interface SidebarProps {
   isBusy: boolean;
   isOpenMobile: boolean;
   useDrawerSidebar?: boolean;
+  workspaceView?: 'chat' | 'documents' | 'images' | 'creations';
+  onChangeWorkspaceView?: (view: 'chat' | 'documents' | 'images' | 'creations') => void;
   onCloseMobile: () => void;
   onNewChat: (projectId?: string | null) => void;
   onSelectSession: (sessionId: string) => void;
@@ -74,6 +78,8 @@ export function Sidebar({
   isBusy,
   isOpenMobile,
   useDrawerSidebar,
+  workspaceView = 'chat',
+  onChangeWorkspaceView,
   onCloseMobile,
   onNewChat,
   onSelectSession,
@@ -328,8 +334,8 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Primary Action: New Chats */}
-      <div className="border-b border-[#d9e1f2]/90 px-3 py-3 dark:border-[#1d2d57]/85">
+      {/* Primary Action: New Chats + Workspace Switcher */}
+      <div className="space-y-2 border-b border-[#d9e1f2]/90 px-3 py-3 dark:border-[#1d2d57]/85">
         <button
           type="button"
           disabled={isBusy}
@@ -342,6 +348,58 @@ export function Sidebar({
           <MessageSquarePlus className="h-4 w-4 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
           <span>New Chats</span>
         </button>
+
+        {onChangeWorkspaceView && (
+          <div className="space-y-1.5" aria-label="Studios">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeWorkspaceView('documents');
+                  onCloseMobile();
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  workspaceView === 'documents'
+                    ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#132859] dark:text-sky-200'
+                    : 'border-[#d4ddf2] bg-white/80 text-[#2b364f] hover:bg-white dark:border-[#223564] dark:bg-[#0c1631] dark:text-slate-300 dark:hover:bg-[#13214a]'
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Docs Studio</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeWorkspaceView('images');
+                  onCloseMobile();
+                }}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                  workspaceView === 'images'
+                    ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#132859] dark:text-sky-200'
+                    : 'border-[#d4ddf2] bg-white/80 text-[#2b364f] hover:bg-white dark:border-[#223564] dark:bg-[#0c1631] dark:text-slate-300 dark:hover:bg-[#13214a]'
+                }`}
+              >
+                <ImageIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Image Studio</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onChangeWorkspaceView('creations');
+                onCloseMobile();
+              }}
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                workspaceView === 'creations'
+                  ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#132859] dark:text-sky-200'
+                  : 'border-[#d4ddf2] bg-white/80 text-[#2b364f] hover:bg-white dark:border-[#223564] dark:bg-[#0c1631] dark:text-slate-300 dark:hover:bg-[#13214a]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>My Creations</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Scrollable Sections */}

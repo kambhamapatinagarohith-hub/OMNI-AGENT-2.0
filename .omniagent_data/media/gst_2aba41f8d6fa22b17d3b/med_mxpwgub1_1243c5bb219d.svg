@@ -1,0 +1,316 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 1536" width="1536" height="1536">
+  <defs>
+    <!-- Background Gradient -->
+    <radialGradient id="bg-grad" cx="50%" cy="50%" r="70%" fx="50%" fy="50%">
+      <stop offset="0%" stop-color="#090d16" />
+      <stop offset="50%" stop-color="#05070a" />
+      <stop offset="100%" stop-color="#020305" />
+    </radialGradient>
+
+    <!-- Ambient Glow Filters -->
+    <filter id="core-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="35" result="blur1" />
+      <feGaussianBlur stdDeviation="70" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur2" />
+        <feMergeNode in="blur1" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="subtle-glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="15" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="drop-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="20" flood-color="#000000" flood-opacity="0.85" />
+    </filter>
+
+    <filter id="gem-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="25" stdDeviation="30" flood-color="#000a1a" flood-opacity="0.9" />
+    </filter>
+
+    <!-- Metallic Silver Gradients -->
+    <linearGradient id="metal-base" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4a5568" />
+      <stop offset="20%" stop-color="#cbd5e1" />
+      <stop offset="40%" stop-color="#94a3b8" />
+      <stop offset="60%" stop-color="#334155" />
+      <stop offset="80%" stop-color="#e2e8f0" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+
+    <linearGradient id="metal-bright" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="30%" stop-color="#94a3b8" />
+      <stop offset="50%" stop-color="#f8fafc" />
+      <stop offset="70%" stop-color="#64748b" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+
+    <linearGradient id="metal-dark" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="50%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+
+    <!-- Neon Cyan & Cobalt Gradients -->
+    <linearGradient id="neon-cyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00f2fe" />
+      <stop offset="100%" stop-color="#4facfe" />
+    </linearGradient>
+
+    <linearGradient id="cobalt-blue" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0052D4" />
+      <stop offset="50%" stop-color="#4364F7" />
+      <stop offset="100%" stop-color="#6FB1FC" />
+    </linearGradient>
+
+    <!-- Sapphire Gem Gradients -->
+    <radialGradient id="sapphire-core" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#70f3ff" />
+      <stop offset="30%" stop-color="#008eff" />
+      <stop offset="70%" stop-color="#002bb3" />
+      <stop offset="100%" stop-color="#001155" />
+    </radialGradient>
+
+    <linearGradient id="facets-top" x1="0%" y1="100%" x2="50%" y2="0%">
+      <stop offset="0%" stop-color="#0040dd" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#80e5ff" stop-opacity="0.9" />
+    </linearGradient>
+
+    <linearGradient id="facets-left" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#002288" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#00bfff" stop-opacity="0.6" />
+    </linearGradient>
+
+    <linearGradient id="facets-right" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a8cff" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#000e47" stop-opacity="0.95" />
+    </linearGradient>
+
+    <!-- Quantum Circuit Path Pattern/Glow -->
+    <style>
+      .circuit-line {
+        fill: none;
+        stroke: url(#neon-cyan);
+        stroke-width: 3.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        filter: url(#subtle-glow);
+      }
+      .circuit-line-dim {
+        fill: none;
+        stroke: #0066cc;
+        stroke-width: 1.5;
+        stroke-opacity: 0.5;
+      }
+      .node-dot {
+        fill: #00f2fe;
+        filter: url(#subtle-glow);
+      }
+    </style>
+  </defs>
+
+  <!-- Background Layer -->
+  <rect width="1536" height="1536" fill="url(#bg-grad)" />
+
+  <!-- Background Ambient Glow Center -->
+  <circle cx="768" cy="768" r="450" fill="#0051ff" opacity="0.12" filter="url(#core-glow)" />
+  <circle cx="768" cy="768" r="250" fill="#00f2fe" opacity="0.08" filter="url(#core-glow)" />
+
+  <!-- Background Fine Quantum Grid & Orbits -->
+  <g opacity="0.3">
+    <!-- Concentric Quantum Rings -->
+    <circle cx="768" cy="768" r="620" fill="none" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="4 8" />
+    <circle cx="768" cy="768" r="540" fill="none" stroke="url(#neon-cyan)" stroke-width="1" stroke-opacity="0.3" stroke-dasharray="12 24 6 12" />
+    <circle cx="768" cy="768" r="420" fill="none" stroke="#334155" stroke-width="1" />
+    <circle cx="768" cy="768" r="280" fill="none" stroke="url(#cobalt-blue)" stroke-width="1.5" stroke-dasharray="8 8" />
+
+    <!-- Isometric Grid lines -->
+    <path d="M 268 768 L 1268 768 M 768 268 L 768 1268" stroke="#1e293b" stroke-width="1" />
+    <path d="M 423 423 L 1113 1113 M 1113 423 L 423 1113" stroke="#1e293b" stroke-width="1" stroke-dasharray="6 6" />
+  </g>
+
+  <!-- Circuit Layer (Midground) -->
+  <g id="quantum-circuits">
+    <!-- Top-Left Circuits -->
+    <path class="circuit-line" d="M 768 348 L 768 240 L 620 240 L 520 140 L 300 140" />
+    <circle cx="300" cy="140" r="6" class="node-dot" />
+    <circle cx="520" cy="140" r="4" class="node-dot" />
+    <path class="circuit-line-dim" d="M 670 240 L 670 180 L 580 180" />
+
+    <!-- Top-Right Circuits -->
+    <path class="circuit-line" d="M 768 348 L 768 240 L 916 240 L 1016 140 L 1236 140" />
+    <circle cx="1236" cy="140" r="6" class="node-dot" />
+    <circle cx="1016" cy="140" r="4" class="node-dot" />
+
+    <!-- Bottom-Left Circuits -->
+    <path class="circuit-line" d="M 768 1188 L 768 1296 L 620 1296 L 520 1396 L 300 1396" />
+    <circle cx="300" cy="1396" r="6" class="node-dot" />
+    <circle cx="520" cy="1396" r="4" class="node-dot" />
+
+    <!-- Bottom-Right Circuits -->
+    <path class="circuit-line" d="M 768 1188 L 768 1296 L 916 1296 L 1016 1396 L 1236 1396" />
+    <circle cx="1236" cy="1396" r="6" class="node-dot" />
+    <circle cx="1016" cy="1396" r="4" class="node-dot" />
+
+    <!-- Flank Left Circuits -->
+    <path class="circuit-line" d="M 418 768 L 290 768 L 210 688 L 140 688" />
+    <circle cx="140" cy="688" r="6" class="node-dot" />
+    <path class="circuit-line" d="M 418 810 L 330 810 L 250 890 L 140 890" />
+    <circle cx="140" cy="890" r="6" class="node-dot" />
+
+    <!-- Flank Right Circuits -->
+    <path class="circuit-line" d="M 1118 768 L 1246 768 L 1326 688 L 1396 688" />
+    <circle cx="1396" cy="688" r="6" class="node-dot" />
+    <path class="circuit-line" d="M 1118 810 L 1206 810 L 1286 890 L 1396 890" />
+    <circle cx="1396" cy="890" r="6" class="node-dot" />
+
+    <!-- Hexagonal Quantum Nodes (Mid layer) -->
+    <g transform="translate(768, 768)">
+      <!-- Ring of 6 micro nodes -->
+      <circle cx="0" cy="-310" r="5" class="node-dot" />
+      <circle cx="268" cy="-155" r="5" class="node-dot" />
+      <circle cx="268" cy="155" r="5" class="node-dot" />
+      <circle cx="0" cy="310" r="5" class="node-dot" />
+      <circle cx="-268" cy="155" r="5" class="node-dot" />
+      <circle cx="-268" cy="-155" r="5" class="node-dot" />
+      
+      <!-- Connecting micro-traces -->
+      <path d="M 0 -310 L 150 -260 M 268 -155 L 260 0 M 268 155 L 150 260 M 0 310 L -150 260 M -268 155 L -260 0 M -268 -155 L -150 -260" stroke="url(#neon-cyan)" stroke-width="1.5" fill="none" opacity="0.7" />
+    </g>
+  </g>
+
+  <!-- Geometric Metallic Silver Framing Layer -->
+  <g id="metallic-crest-frame" filter="url(#drop-shadow)">
+    <!-- Outer Hexagon / Shield Base -->
+    <polygon points="768,168 1234,437 1234,1099 768,1368 302,1099 302,437" fill="url(#metal-dark)" stroke="url(#metal-bright)" stroke-width="6" />
+
+    <!-- Inner Geometric Shield Cutouts & Plates -->
+    <polygon points="768,212 1196,459 1196,1077 768,1324 340,1077 340,459" fill="url(#metal-base)" stroke="url(#metal-dark)" stroke-width="4" opacity="0.9" />
+
+    <!-- Quantum Energy Channel Ridge (Inbetween Frame) -->
+    <polygon points="768,256 1158,481 1158,1055 768,1280 378,1055 378,481" fill="#020617" stroke="url(#neon-cyan)" stroke-width="2.5" />
+
+    <!-- Structural Corner Brackets / Bezier Wings -->
+    <!-- Top Wing -->
+    <path d="M 688,256 L 768,200 L 848,256 L 818,290 L 768,260 L 718,290 Z" fill="url(#metal-bright)" />
+    <!-- Bottom Wing -->
+    <path d="M 688,1280 L 768,1336 L 848,1280 L 818,1246 L 768,1276 L 718,1246 Z" fill="url(#metal-bright)" />
+    <!-- Left Wing -->
+    <path d="M 378,688 L 322,768 L 378,848 L 412,818 L 382,768 L 412,718 Z" fill="url(#metal-bright)" />
+    <!-- Right Wing -->
+    <path d="M 1158,688 L 1214,768 L 1158,848 L 1124,818 L 1154,768 L 1124,718 Z" fill="url(#metal-bright)" />
+
+    <!-- Overlapping Metallic Bezels & Corner Plates -->
+    <g stroke="url(#metal-bright)" stroke-width="3" fill="url(#metal-base)">
+      <!-- Top Left Bezel -->
+      <path d="M 420,440 L 520,380 L 620,400 L 580,460 Z" />
+      <!-- Top Right Bezel -->
+      <path d="M 1116,440 L 1016,380 L 916,400 L 956,460 Z" />
+      <!-- Bottom Left Bezel -->
+      <path d="M 420,1096 L 520,1156 L 620,1136 L 580,1076 Z" />
+      <!-- Bottom Right Bezel -->
+      <path d="M 1116,1096 L 1016,1156 L 916,1136 L 956,1076 Z" />
+    </g>
+
+    <!-- Glowing Accents on Frame -->
+    <circle cx="768" cy="256" r="6" fill="#00f2fe" filter="url(#subtle-glow)" />
+    <circle cx="768" cy="1280" r="6" fill="#00f2fe" filter="url(#subtle-glow)" />
+    <circle cx="378" cy="768" r="6" fill="#00f2fe" filter="url(#subtle-glow)" />
+    <circle cx="1158" cy="768" r="6" fill="#00f2fe" filter="url(#subtle-glow)" />
+  </g>
+
+  <!-- Central Sapphire Chamber & Gemstone -->
+  <g id="sapphire-gemstone" filter="url(#gem-shadow)">
+    <!-- Outer Sapphire Ring Glow -->
+    <circle cx="768" cy="768" r="210" fill="#0044ff" opacity="0.4" filter="url(#core-glow)" />
+    <circle cx="768" cy="768" r="170" fill="url(#neon-cyan)" opacity="0.6" filter="url(#core-glow)" />
+
+    <!-- Quantum Ring Housing (Metallic bezel holding the gem) -->
+    <polygon points="768,558 950,663 950,873 768,978 586,873 586,663" fill="url(#metal-dark)" stroke="url(#metal-bright)" stroke-width="5" />
+    <polygon points="768,576 934,672 934,864 768,960 602,864 602,672" fill="#050b14" stroke="url(#neon-cyan)" stroke-width="2" />
+
+    <!-- Brilliant Sapphire Gem (Octagonal/Brilliant Cut Vector Art) -->
+    <!-- Table (Top flat facet) -->
+    <polygon points="768,648 848,694 848,842 768,888 688,842 688,694" fill="url(#sapphire-core)" stroke="#80e5ff" stroke-width="2" />
+
+    <!-- Crown Facets (Surrounding the table) -->
+    <!-- Top Facet -->
+    <polygon points="768,576 832,612 848,694 768,648 688,694 704,612" fill="url(#facets-top)" stroke="#00f2fe" stroke-width="1.5" />
+    <!-- Bottom Facet -->
+    <polygon points="768,960 832,924 848,842 768,888 688,842 704,924" fill="url(#facets-right)" stroke="#00f2fe" stroke-width="1.5" />
+    <!-- Left Facet -->
+    <polygon points="602,672 688,694 688,842 602,864 576,768" fill="url(#facets-left)" stroke="#00f2fe" stroke-width="1.5" />
+    <!-- Right Facet -->
+    <polygon points="934,672 848,694 848,842 934,864 960,768" fill="url(#facets-right)" stroke="#00f2fe" stroke-width="1.5" />
+
+    <!-- Corner Crown Facets (Triangles) -->
+    <polygon points="768,576 704,612 602,672" fill="url(#facets-top)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="768,576 832,612 934,672" fill="url(#facets-right)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="934,672 848,842 960,768" fill="url(#facets-right)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="934,864 832,924 768,960" fill="url(#facets-right)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="768,960 704,924 602,864" fill="url(#facets-left)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="602,864 688,842 576,768" fill="url(#facets-left)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="602,672 704,612 688,694" fill="url(#facets-left)" stroke="#50c8ff" stroke-width="1" />
+    <polygon points="934,672 832,612 848,694" fill="url(#facets-right)" stroke="#50c8ff" stroke-width="1" />
+
+    <!-- Pavilion / Deep Internal Reflections (Simulated 3D depth) -->
+    <polygon points="768,888 848,842 768,768" fill="#001133" opacity="0.9" />
+    <polygon points="768,888 688,842 768,768" fill="#000a22" opacity="0.9" />
+    <polygon points="768,648 848,694 768,768" fill="#0055ff" opacity="0.7" />
+    <polygon points="768,648 688,694 768,768" fill="#0033cc" opacity="0.8" />
+
+    <!-- Ultra-Bright Specular Highlights & Gem Sparkles -->
+    <!-- Primary Specular Flare -->
+    <polygon points="768,648 785,730 768,768 751,730" fill="#ffffff" opacity="0.9" filter="url(#subtle-glow)" />
+    <polygon points="688,694 750,750 768,768 700,710" fill="#ffffff" opacity="0.6" />
+    
+    <!-- Sparkle Crosshairs on Gem -->
+    <path d="M 768,600 L 768,936 M 636,768 L 900,768" stroke="#ffffff" stroke-width="2" stroke-opacity="0.5" />
+    <circle cx="768" cy="768" r="35" fill="#ffffff" opacity="0.3" filter="url(#core-glow)" />
+    <circle cx="768" cy="768" r="8" fill="#ffffff" filter="url(#core-glow)" />
+  </g>
+
+  <!-- Foreground Overlay Quantum Energy Rings (Floating over gem & frame) -->
+  <g id="quantum-energy-rings">
+    <!-- Rotating Quantum Ring 1 -->
+    <ellipse cx="768" cy="768" rx="340" ry="140" fill="none" stroke="url(#neon-cyan)" stroke-width="3" stroke-dasharray="160 40 40 40" transform="rotate(-30 768 768)" filter="url(#subtle-glow)" opacity="0.85" />
+    
+    <!-- Rotating Quantum Ring 2 -->
+    <ellipse cx="768" cy="768" rx="340" ry="140" fill="none" stroke="url(#cobalt-blue)" stroke-width="2" stroke-dasharray="100 80 20 60" transform="rotate(60 768 768)" opacity="0.7" />
+
+    <!-- Floating Quantum Data Nodes on Rings -->
+    <g transform="translate(768, 768)">
+      <circle cx="294" cy="-170" r="7" fill="#ffffff" filter="url(#subtle-glow)" />
+      <circle cx="-294" cy="170" r="5" fill="#00f2fe" filter="url(#subtle-glow)" />
+      <circle cx="-170" cy="294" r="6" fill="#4364F7" filter="url(#subtle-glow)" />
+      <circle cx="170" cy="-294" r="5" fill="#00f2fe" filter="url(#subtle-glow)" />
+    </g>
+  </g>
+
+  <!-- Foreground Floating Particles / Dust (Studio depth effect) -->
+  <g id="ambient-particles" fill="#00f2fe" opacity="0.7">
+    <circle cx="500" cy="350" r="3" filter="url(#subtle-glow)" />
+    <circle cx="1036" cy="380" r="2" filter="url(#subtle-glow)" />
+    <circle cx="350" cy="950" r="2.5" filter="url(#subtle-glow)" />
+    <circle cx="1180" cy="920" r="3.5" filter="url(#subtle-glow)" />
+    <circle cx="768" cy="160" r="4" fill="#ffffff" filter="url(#core-glow)" />
+    <circle cx="240" cy="768" r="2" filter="url(#subtle-glow)" />
+    <circle cx="1296" cy="768" r="3" filter="url(#subtle-glow)" />
+    
+    <!-- Tiny floating specs -->
+    <circle cx="620" cy="480" r="1.5" opacity="0.5" />
+    <circle cx="910" cy="520" r="1" opacity="0.4" />
+    <circle cx="580" cy="1010" r="1.5" opacity="0.6" />
+    <circle cx="950" cy="980" r="2" opacity="0.5" />
+  </g>
+
+  <!-- Vignette / Edge Shadow for Maximum HD Depth -->
+  <rect width="1536" height="1536" fill="none" stroke="#000000" stroke-width="40" opacity="0.6" />
+</svg>

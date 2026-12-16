@@ -39,6 +39,12 @@ import {
   generatePptxBuffer,
   generateXlsxBuffer,
 } from './officeGenerate.ts';
+import {
+  buildCsvBufferFromSheet,
+  buildStructuredPdfBuffer,
+} from './documentExport.ts';
+import { parseMarkdownToBlocks } from './exportShared.ts';
+import { validateGeneratedDocumentBuffer } from './universalDocumentEngine.ts';
 import { resolveAllowedModel, type AllowedModelId } from './prompts.ts';
 import {
   buildExecutionLadder,
@@ -906,8 +912,10 @@ AVAILABLE TOOLS:
 - calculate: Evaluate arithmetic/financial expression accurately (percentages as decimals e.g. 0.12). Args: { expression: string }
 - read_notes: Read saved notes. Args: { query?: string }
 - save_note: Save an analytical summary or reference note. Args: { title: string, content: string, tags?: string[] }
+- create_pdf_report: Generate a real downloadable PDF (.pdf) report. Args: { fileName?: string, title: string }
 - create_word_doc: Generate a real downloadable Word (.docx) document. Args: { fileName?: string, title: string }
 - create_excel_report: Generate a real downloadable Excel (.xlsx) workbook. Args: { fileName?: string, title: string }
+- create_csv_export: Generate a real downloadable CSV (.csv) dataset. Args: { fileName?: string, title: string }
 - create_powerpoint_deck: Generate a real downloadable PowerPoint (.pptx) presentation. Args: { fileName?: string, title: string }
 - create_markdown_summary: Generate a downloadable Markdown (.md) executive summary. Args: { fileName?: string, title: string }
 - save_to_cloud_library: Register generated outputs into user's Cloud Library storage. Args: { destination?: string }
@@ -1416,7 +1424,7 @@ RULES:
 1. Preserve all prior work; generate ONLY the incremental continuation steps (1 to 4 steps).
 2. Use unique step IDs (c1, c2, ...) and reference prior completed step IDs (${lastCompletedStepId ?? 'none'}) or earlier c* IDs in dependsOn where appropriate.
 3. Available agentId values: research_analysis, workday_intelligence, document_intelligence, data_analysis, report_generation, workflow_execution, quality_verification.
-4. Available tools: knowledge_search, analyze_workday_schedule, get_current_datetime, calculate, read_notes, save_note, create_word_doc, create_excel_report, create_powerpoint_deck, create_markdown_summary, save_to_cloud_library, send_message_or_email, modify_important_record, delete_note, external_submission, verify_artifacts.
+4. Available tools: knowledge_search, analyze_workday_schedule, get_current_datetime, calculate, read_notes, save_note, create_pdf_report, create_word_doc, create_excel_report, create_csv_export, create_powerpoint_deck, create_markdown_summary, save_to_cloud_library, send_message_or_email, modify_important_record, delete_note, external_submission, verify_artifacts.
 5. End with a "verify_artifacts" step (quality_verification) depending on the final new step.`;
 
     const contSchema = {
@@ -1856,6 +1864,185 @@ RULES:
             deleted: true,
             title: removed.removedNote.title,
           },
+        };
+      }
+
+      case 'create_pdf_report': {
+        const title =
+          typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim()
+            : `OmniAgent Report: ${task.objective.slice(0, 60)}`;
+        const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
+          /\.pdf$/i,
+          ''
+        );
+        const fileName = `${safeSlug(rawName, 'omniagent_report')}.pdf`;
+
+        const contextText = collectVerifiedContextForTask(task, runtime, this.store);
+        const gen = await callModelWithFallback(ai, modelId, {
+          prompt: `Write a polished, executive-ready Markdown report titled "${title}" for PDF rendering.
+Include headings (##, ###), structured paragraphs, bullet lists, and Markdown tables where relevant. Ground all claims in the context below.\n\n${contextText}`,
+          systemInstruction:
+            'You are the OmniAgent Report Generation Agent. Produce clean, publication-ready Markdown without inventing facts.',
+          source: 'autonomous_step',
+          taskId: task.id,
+          sessionId: task.sessionId,
+          agentId: 'report_generation',
+          agentName: 'Report Generation Agent',
+          isDeliverable: true,
+          signal,
+          userKey: runtime.actor,
+        });
+
+        const markdown = gen.text.trim() || `## ${title}\n\nNo content returned.`;
+        const buffer = buildStructuredPdfBuffer({
+          title,
+          subtitle: `Generated ${new Date().toUTCString()}`,
+          blocks: parseMarkdownToBlocks(markdown),
+          footerBrand: 'OMNI AGENT 2.0',
+        });
+        const artifactId = `art_${crypto.randomBytes(6).toString('hex')}`;
+        this.store.saveOutputFile(artifactId, 'pdf', buffer);
+        const qa = validateGeneratedDocumentBuffer('pdf', buffer, fileName);
+
+        const artifact: GeneratedOutputArtifact = {
+          id: artifactId,
+          taskId: task.id,
+          fileName,
+          format: 'pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: buffer.length,
+          createdAt: new Date().toISOString(),
+          verified: qa.verified,
+          verificationSummary: qa.summary,
+          extractedPreview: qa.extractedText.slice(0, 600),
+          downloadUrl: `/api/autonomous/outputs/${artifactId}`,
+        };
+
+        this.store.recordAudit({
+          actor: runtime.actor,
+          action: 'output.generated_pdf',
+          category: 'output',
+          taskId: task.id,
+          resource: fileName,
+          outcome: qa.verified ? 'completed' : 'failed',
+          detail: artifact.verificationSummary,
+        });
+
+        return {
+          output: {
+            artifactId,
+            fileName,
+            format: 'pdf',
+            sizeBytes: buffer.length,
+            verified: qa.verified,
+            downloadUrl: artifact.downloadUrl,
+          },
+          newArtifacts: [artifact],
+          tokensUsed: gen.totalTokens,
+        };
+      }
+
+      case 'create_csv_export': {
+        const title =
+          typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim()
+            : `OmniAgent Data Export`;
+        const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
+          /\.csv$/i,
+          ''
+        );
+        const fileName = `${safeSlug(rawName, 'omniagent_export')}.csv`;
+
+        const contextText = collectVerifiedContextForTask(task, runtime, this.store);
+        const csvSchema = {
+          type: Type.OBJECT,
+          properties: {
+            name: { type: Type.STRING },
+            headers: { type: Type.ARRAY, items: { type: Type.STRING } },
+            rows: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+          },
+          required: ['headers', 'rows'],
+        };
+
+        const gen = await callModelWithFallback(ai, modelId, {
+          prompt: `Generate structured CSV table rows for "${title}".
+Use ONLY verified figures from the context below; mark missing metrics explicitly as "Unavailable".\n\n${contextText}`,
+          systemInstruction:
+            'You are the OmniAgent Data Analysis Agent. Produce clean tabular CSV headers and rows.',
+          jsonSchema: csvSchema,
+          source: 'autonomous_step',
+          taskId: task.id,
+          sessionId: task.sessionId,
+          agentId: 'data_analysis',
+          agentName: 'Data Analysis Agent',
+          isDeliverable: true,
+          signal,
+          userKey: runtime.actor,
+        });
+
+        const parsed = JSON.parse(gen.text) as {
+          name?: string;
+          headers?: string[];
+          rows?: Array<Array<string>>;
+        };
+        const buffer = buildCsvBufferFromSheet({
+          name: parsed.name || 'Data',
+          headers: parsed.headers ?? ['Item', 'Value'],
+          rows: (parsed.rows ?? []).map((r) =>
+            r.map((cell) => {
+              const num = Number(cell);
+              return cell !== '' && !Number.isNaN(num) && /^-?\d+(\.\d+)?$/.test(cell.trim())
+                ? num
+                : cell;
+            })
+          ),
+        });
+        const artifactId = `art_${crypto.randomBytes(6).toString('hex')}`;
+        this.store.saveOutputFile(artifactId, 'csv', buffer);
+        const qa = validateGeneratedDocumentBuffer('csv', buffer, fileName);
+
+        const artifact: GeneratedOutputArtifact = {
+          id: artifactId,
+          taskId: task.id,
+          fileName,
+          format: 'csv',
+          mimeType: 'text/csv; charset=utf-8',
+          sizeBytes: buffer.length,
+          createdAt: new Date().toISOString(),
+          verified: qa.verified,
+          verificationSummary: qa.summary,
+          extractedPreview: qa.extractedText.slice(0, 600),
+          downloadUrl: `/api/autonomous/outputs/${artifactId}`,
+        };
+
+        this.store.recordAudit({
+          actor: runtime.actor,
+          action: 'output.generated_csv',
+          category: 'output',
+          taskId: task.id,
+          resource: fileName,
+          outcome: qa.verified ? 'completed' : 'failed',
+          detail: artifact.verificationSummary,
+        });
+
+        return {
+          output: {
+            artifactId,
+            fileName,
+            format: 'csv',
+            sizeBytes: buffer.length,
+            verified: qa.verified,
+            downloadUrl: artifact.downloadUrl,
+          },
+          newArtifacts: [artifact],
+          tokensUsed: gen.totalTokens,
         };
       }
 

@@ -34,6 +34,7 @@ export function validateChatRequestInput(body: unknown): ChatValidationResult {
   const candidate = body as {
     messages?: unknown;
     documents?: unknown;
+    mediaIds?: unknown;
     cloudLibrary?: unknown;
   };
 
@@ -58,6 +59,7 @@ export function validateChatRequestInput(body: unknown): ChatValidationResult {
   }
 
   const docs = Array.isArray(candidate.documents) ? candidate.documents : [];
+  const mediaIds = Array.isArray(candidate.mediaIds) ? candidate.mediaIds : [];
   if (docs.length > MAX_DOCUMENTS_PER_REQUEST) {
     return {
       ok: false,
@@ -103,7 +105,7 @@ export function validateChatRequestInput(body: unknown): ChatValidationResult {
     }
   }
 
-  if (!hasUserMessage || (!latestUserText && docs.length === 0)) {
+  if (!hasUserMessage || (!latestUserText && docs.length === 0 && mediaIds.length === 0)) {
     return {
       ok: false,
       httpStatus: 400,

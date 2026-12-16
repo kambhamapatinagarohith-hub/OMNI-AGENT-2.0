@@ -11,6 +11,28 @@ import type {
 import type { BackgroundWorkerStatus } from './backgroundWorker';
 import type { AttachedDocument } from './documents';
 import type { NoteItem } from './notes';
+import type {
+  ChatImageAttachment,
+  ImageAspectRatio,
+  ImageQualityTier,
+} from '../types/chat';
+import type {
+  DocumentCategory,
+  DocumentPreviewPayload,
+  GeneratedDocumentRecord,
+  StructuredDocumentSpec,
+  UniversalDocumentFormat,
+} from './documentEngineShared';
+import type {
+  BulkDeleteCreationsResult,
+  CreationDeleteItemInput,
+  CreationDeleteResult,
+  CreationKind,
+  CreationRenameResult,
+  CreationsFilterCategory,
+  CreationsListResponse,
+  CreationsSortMode,
+} from './creationsShared';
 import type { ScheduleFrequency, ScheduledAutomation } from './scheduler';
 import type { EnterprisePermission, EnterpriseRole } from './securityGuard';
 import type {
@@ -33,6 +55,12 @@ import type { UserPersonalityPreference } from './opmie';
 import type { PersistedConversationRecord } from './acprs';
 import type { ChatSession } from './sessions';
 import type { ItmsTelemetrySnapshot } from './itms/types';
+import type {
+  GuestConversationRecord,
+  GuestConversionDecision,
+  GuestConversionReason,
+  GuestUsageSummary,
+} from './guestAccess';
 import type {
   ActiveSessionRecord,
   FullUserProfileView,
@@ -163,7 +191,55 @@ export interface AuthStatusState {
   session?: ClientSessionInfo | null;
   sessionPreference?: UserSessionPreference | null;
   sessionPolicy?: SessionPolicySummary | null;
+  guestUsage?: GuestUsageSummary | null;
   user: OperatorUser | null;
+}
+
+export interface GuestConversionPayload {
+  guestToken?: string;
+  decision: GuestConversionDecision;
+  consent: boolean;
+  conversationIds?: string[];
+}
+
+export interface GuestConversionApiResult {
+  ok: true;
+  action: 'transferred' | 'fresh' | 'no_guest_session';
+  transferredCount: number;
+  skippedDuplicateCount: number;
+  transferredConversations: PersistedConversationRecord[];
+  revokedGuestSessionId?: string;
+}
+
+export class GuestRestrictedError extends Error {
+  readonly status = 403;
+  readonly code = 'GUEST_RESTRICTED';
+  readonly requiresRegistration = true;
+  readonly conversionReason: GuestConversionReason;
+  readonly guestUsage?: GuestUsageSummary;
+  constructor(
+    message: string,
+    conversionReason: GuestConversionReason = 'general',
+    guestUsage?: GuestUsageSummary
+  ) {
+    super(message);
+    this.name = 'GuestRestrictedError';
+    this.conversionReason = conversionReason;
+    this.guestUsage = guestUsage;
+  }
+}
+
+export class GuestLimitError extends Error {
+  readonly status = 403;
+  readonly code = 'GUEST_LIMIT_REACHED';
+  readonly requiresRegistration = true;
+  readonly conversionReason: GuestConversionReason = 'limit_reached';
+  readonly guestUsage?: GuestUsageSummary;
+  constructor(message: string, guestUsage?: GuestUsageSummary) {
+    super(message);
+    this.name = 'GuestLimitError';
+    this.guestUsage = guestUsage;
+  }
 }
 
 export class ReauthRequiredError extends Error {
@@ -316,6 +392,7 @@ let inMemoryUser: OperatorUser | null = null;
 let inMemorySessionInfo: ClientSessionInfo | null = null;
 let inMemorySessionPreference: UserSessionPreference | null = null;
 let inMemorySessionPolicy: SessionPolicySummary | null = null;
+let inMemoryGuestUsage: GuestUsageSummary | null = null;
 
 let inFlightRefreshPromise: Promise<boolean> | null = null;
 let consecutiveRefreshFailures = 0;
@@ -411,6 +488,14 @@ export function getInMemorySessionPolicy(): SessionPolicySummary | null {
   return inMemorySessionPolicy;
 }
 
+export function getInMemoryGuestUsage(): GuestUsageSummary | null {
+  return inMemoryGuestUsage;
+}
+
+export function setInMemoryGuestUsage(usage: GuestUsageSummary | null): void {
+  inMemoryGuestUsage = usage;
+}
+
 interface SessionResponseFields {
   token?: string;
   expiresAt?: string;
@@ -450,6 +535,8 @@ interface SessionResponseFields {
   mfaEnabled?: boolean;
   createdAt?: string;
   actor?: string;
+  guestUsage?: GuestUsageSummary | null;
+  resumed?: boolean;
 }
 
 function setInMemorySession(
@@ -548,6 +635,8 @@ function clearInMemorySession(opts?: { notify?: boolean; broadcastLogout?: boole
   inMemoryUser = null;
   inMemorySessionInfo = null;
   inMemorySessionPreference = null;
+  inMemoryGuestUsage = null;
+  clearProtectedMediaCache();
   if (opts?.broadcastLogout) {
     broadcastSessionSignal('logout');
   }
@@ -586,6 +675,11 @@ function applySessionPayload(
     personalityPreference: data.personalityPreference ?? null,
     sessionPreference: data.sessionPreference ?? null,
   };
+  if (user.identityClass === 'guest' || user.role === 'guest') {
+    inMemoryGuestUsage = data.guestUsage ?? inMemoryGuestUsage;
+  } else {
+    inMemoryGuestUsage = null;
+  }
   setInMemorySession(
     {
       token: data.token || '',
@@ -868,6 +962,11 @@ export async function fetchAuthStatus(opts?: { attemptRestore?: boolean }): Prom
     if (data.sessionPreference) {
       inMemorySessionPreference = data.sessionPreference;
     }
+    if (data.guestUsage) {
+      inMemoryGuestUsage = data.guestUsage;
+    } else if (data.user.role !== 'guest' && data.user.identityClass !== 'guest') {
+      inMemoryGuestUsage = null;
+    }
     if (inMemorySessionToken) {
       scheduleProactiveRefresh();
     }
@@ -883,11 +982,13 @@ export async function fetchAuthStatus(opts?: { attemptRestore?: boolean }): Prom
         hasAdmin: data.hasAdmin,
         envPasscodeConfigured: data.envPasscodeConfigured,
         emailDeliveryConfigured: data.emailDeliveryConfigured,
+        firebaseConfigured: data.firebaseConfigured,
         authenticated: true,
         hasRefreshCookie: true,
         session: inMemorySessionInfo,
         sessionPreference: inMemorySessionPreference,
         sessionPolicy: inMemorySessionPolicy ?? data.sessionPolicy,
+        guestUsage: inMemoryGuestUsage,
         user: inMemoryUser,
       };
     }
@@ -966,6 +1067,166 @@ export async function signupPublicUser(params: {
   };
 }
 
+export async function continueAsGuest(): Promise<{
+  user: OperatorUser;
+  resumed: boolean;
+  guestUsage: GuestUsageSummary | null;
+}> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (hasInMemoryAuthToken() && inMemorySessionToken) {
+    headers.Authorization = `Bearer ${inMemorySessionToken}`;
+  }
+  const res = await fetch('/api/auth/guest', {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify({}),
+  });
+  const data = (await res.json().catch(() => ({}))) as SessionResponseFields & {
+    error?: string;
+  };
+  if (!res.ok || !data.token || !data.email) {
+    throw new Error(data.error || 'Could not start guest preview session.');
+  }
+  // Never broadcast guest sessions across registered tabs
+  const user = applySessionPayload(data, { kind: 'login', broadcast: null });
+  return {
+    user,
+    resumed: Boolean(data.resumed),
+    guestUsage: inMemoryGuestUsage,
+  };
+}
+
+export async function fetchGuestConversations(): Promise<{
+  conversations: GuestConversationRecord[];
+  guestUsage: GuestUsageSummary | null;
+}> {
+  const res = await authenticatedFetch('/api/auth/guest/conversations', { timeoutMs: 8000 });
+  const data = (await res.json().catch(() => ({}))) as {
+    conversations?: GuestConversationRecord[];
+    guestUsage?: GuestUsageSummary | null;
+    error?: string;
+  };
+  if (!res.ok || !Array.isArray(data.conversations)) {
+    throw new Error(data.error || 'Could not load guest conversation preview.');
+  }
+  if (data.guestUsage) {
+    inMemoryGuestUsage = data.guestUsage;
+  }
+  return {
+    conversations: data.conversations,
+    guestUsage: data.guestUsage ?? inMemoryGuestUsage,
+  };
+}
+
+export async function upsertGuestConversationApi(
+  session: ChatSession
+): Promise<{
+  conversation: GuestConversationRecord;
+  guestUsage: GuestUsageSummary | null;
+}> {
+  const res = await authenticatedFetch(
+    `/api/auth/guest/conversations/${encodeURIComponent(session.id)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: session.title,
+        messages: session.messages,
+        pinned: session.pinned,
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+      }),
+      timeoutMs: 8000,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    conversation?: GuestConversationRecord;
+    guestUsage?: GuestUsageSummary | null;
+    error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
+  };
+  if (data.guestUsage) {
+    inMemoryGuestUsage = data.guestUsage;
+  }
+  if (!res.ok || !data.conversation) {
+    if (res.status === 403 && data.requiresRegistration) {
+      throw new GuestRestrictedError(
+        data.error || 'Register for free to save unlimited conversations.',
+        data.conversionReason ?? 'save_conversations',
+        data.guestUsage ?? undefined
+      );
+    }
+    throw new Error(data.error || 'Could not update temporary guest conversation.');
+  }
+  return {
+    conversation: data.conversation,
+    guestUsage: data.guestUsage ?? inMemoryGuestUsage,
+  };
+}
+
+export async function deleteGuestConversationApi(
+  sessionId: string
+): Promise<{ deleted: boolean; guestUsage: GuestUsageSummary | null }> {
+  const res = await authenticatedFetch(
+    `/api/auth/guest/conversations/${encodeURIComponent(sessionId)}`,
+    {
+      method: 'DELETE',
+      timeoutMs: 8000,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    deleted?: boolean;
+    guestUsage?: GuestUsageSummary | null;
+    error?: string;
+  };
+  if (data.guestUsage) {
+    inMemoryGuestUsage = data.guestUsage;
+  }
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not clear guest conversation.');
+  }
+  return {
+    deleted: Boolean(data.deleted),
+    guestUsage: data.guestUsage ?? inMemoryGuestUsage,
+  };
+}
+
+export async function convertGuestSessionApi(
+  payload: GuestConversionPayload
+): Promise<GuestConversionApiResult> {
+  const res = await authenticatedFetch('/api/auth/guest/convert', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    timeoutMs: 12_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<GuestConversionApiResult> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Could not complete guest conversation conversion.');
+  }
+  if (Array.isArray(data.transferredConversations) && data.transferredConversations.length > 0) {
+    for (const conv of data.transferredConversations) {
+      void syncConversationToFirestore(conv as unknown as ChatSession).catch(() => {});
+    }
+  }
+  return {
+    ok: true,
+    action: data.action ?? 'fresh',
+    transferredCount: data.transferredCount ?? 0,
+    skippedDuplicateCount: data.skippedDuplicateCount ?? 0,
+    transferredConversations: data.transferredConversations ?? [],
+    revokedGuestSessionId: data.revokedGuestSessionId,
+  };
+}
+
 export async function exchangeFirebaseIdTokenForSession(params: {
   idToken: string;
   firestoreUserId?: string;
@@ -973,10 +1234,12 @@ export async function exchangeFirebaseIdTokenForSession(params: {
   rememberMe?: boolean;
   intent?: 'login' | 'register' | 'super_admin_login';
   channel?: 'user' | 'super_admin';
+  guestConversion?: GuestConversionPayload;
 }): Promise<{
   user: OperatorUser;
   syncOutcome: 'registered' | 'reconciled' | 'login_synced';
   checksumSha256?: string;
+  guestConversion?: GuestConversionApiResult;
 }> {
   const res = await fetch('/api/auth/firebase-exchange', {
     method: 'POST',
@@ -991,6 +1254,7 @@ export async function exchangeFirebaseIdTokenForSession(params: {
     persistenceVerified?: boolean;
     checksumSha256?: string;
     syncOutcome?: 'registered' | 'reconciled' | 'login_synced';
+    guestConversion?: GuestConversionApiResult;
     error?: string;
     code?: LoginFailureCode;
     redirectTo?: string;
@@ -1013,17 +1277,30 @@ export async function exchangeFirebaseIdTokenForSession(params: {
     );
   }
   const user = applySessionPayload(data, { kind: 'login', broadcast: 'login' });
+  if (
+    data.guestConversion?.action === 'transferred' &&
+    Array.isArray(data.guestConversion.transferredConversations)
+  ) {
+    for (const conv of data.guestConversion.transferredConversations) {
+      void syncConversationToFirestore(conv as unknown as ChatSession).catch(() => {});
+    }
+  }
   return {
     user,
     syncOutcome: data.syncOutcome ?? 'login_synced',
     checksumSha256: data.checksumSha256,
+    guestConversion: data.guestConversion,
   };
 }
 
 export async function verifyEmailCode(params: {
   email: string;
   code: string;
-}): Promise<OperatorUser> {
+  guestConversion?: GuestConversionPayload;
+}): Promise<{
+  user: OperatorUser;
+  guestConversion?: GuestConversionApiResult;
+}> {
   const res = await fetch('/api/auth/verify-email', {
     method: 'POST',
     credentials: 'include',
@@ -1033,11 +1310,18 @@ export async function verifyEmailCode(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = (await res.json().catch(() => ({}))) as SessionResponseFields & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as SessionResponseFields & {
+    error?: string;
+    guestConversion?: GuestConversionApiResult;
+  };
   if (!res.ok || !data.token || !data.email) {
     throw new Error(data.error || 'Invalid or expired verification code.');
   }
-  return applySessionPayload(data, { kind: 'login', broadcast: 'login' });
+  const user = applySessionPayload(data, { kind: 'login', broadcast: 'login' });
+  return {
+    user,
+    guestConversion: data.guestConversion,
+  };
 }
 
 export async function resendEmailVerification(
@@ -1869,6 +2153,13 @@ export async function fetchPersistedConversationById(
 export async function upsertPersistedConversation(
   session: ChatSession
 ): Promise<PersistedConversationRecord> {
+  if (inMemoryUser?.role === 'guest' || inMemoryUser?.identityClass === 'guest') {
+    throw new GuestRestrictedError(
+      'Want to save your conversations? Register and access your personalized OMNI workspace.',
+      'save_conversations',
+      inMemoryGuestUsage ?? undefined
+    );
+  }
   const res = await authenticatedFetch(
     `/api/conversations/${encodeURIComponent(session.id)}`,
     {
@@ -1908,6 +2199,10 @@ export async function upsertPersistedConversation(
 }
 
 export async function deletePersistedConversation(sessionId: string): Promise<void> {
+  if (inMemoryUser?.role === 'guest' || inMemoryUser?.identityClass === 'guest') {
+    await deleteGuestConversationApi(sessionId);
+    return;
+  }
   const res = await authenticatedFetch(
     `/api/conversations/${encodeURIComponent(sessionId)}`,
     {
@@ -2644,3 +2939,476 @@ export function reportClientError(payload: {
   }
 }
 
+// -------------------- Multimodal Media, Image Studio & Document Export APIs --------------------
+
+const protectedMediaUrlCache = new Map<string, string>();
+
+export function clearProtectedMediaCache(): void {
+  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    for (const objectUrl of protectedMediaUrlCache.values()) {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // Ignore invalid object URL
+      }
+    }
+  }
+  protectedMediaUrlCache.clear();
+}
+
+export async function fetchProtectedMediaObjectUrl(url: string): Promise<string> {
+  if (!url) throw new Error('Missing media URL.');
+  if (url.startsWith('blob:') || url.startsWith('data:')) return url;
+  const cached = protectedMediaUrlCache.get(url);
+  if (cached) return cached;
+
+  const res = await authenticatedFetch(url, { timeoutMs: 15_000 });
+  if (!res.ok) {
+    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errPayload.error || `Failed to load image (HTTP ${res.status}).`);
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  protectedMediaUrlCache.set(url, objectUrl);
+  return objectUrl;
+}
+
+export class ImageGenerationClientError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ImageGenerationClientError';
+    this.status = status;
+  }
+}
+
+export async function uploadMediaImageApi(params: {
+  base64Data: string;
+  mimeType?: string;
+  fileName?: string;
+  conversationId?: string;
+}): Promise<ChatImageAttachment> {
+  const res = await authenticatedFetch('/api/media/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 25_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    image?: ChatImageAttachment;
+    error?: string;
+  };
+  if (!res.ok || !data.image) {
+    throw new Error(data.error || 'Could not upload image.');
+  }
+  return data.image;
+}
+
+export interface ImageStudioResult {
+  image: ChatImageAttachment;
+  caption?: string;
+  modelUsed?: string;
+  latencyMs?: number;
+  guestUsage?: GuestUsageSummary;
+}
+
+export async function listImagesApi(): Promise<ChatImageAttachment[]> {
+  const res = await authenticatedFetch('/api/images/list', {
+    method: 'GET',
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ImageGenerationClientError(
+      errPayload.error || `Failed to load images (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+  const data = (await res.json()) as { images?: ChatImageAttachment[] };
+  return Array.isArray(data.images) ? data.images : [];
+}
+
+export async function generateImageApi(params: {
+  prompt: string;
+  aspectRatio?: ImageAspectRatio;
+  quality?: ImageQualityTier;
+  conversationId?: string;
+}): Promise<ImageStudioResult> {
+  const res = await authenticatedFetch('/api/images/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 65_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<ImageStudioResult> & {
+    error?: string;
+    code?: string;
+    conversionReason?: GuestConversionReason;
+  };
+  if (data.guestUsage) {
+    setInMemoryGuestUsage(data.guestUsage);
+  }
+  if (!res.ok || !data.image) {
+    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
+      throw new GuestRestrictedError(
+        data.error ||
+          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
+        data.conversionReason ?? 'limit_reached',
+        data.guestUsage
+      );
+    }
+    throw new ImageGenerationClientError(
+      data.error || 'Could not generate image.',
+      res.status
+    );
+  }
+  return data as ImageStudioResult;
+}
+
+export async function editImageApi(params: {
+  prompt: string;
+  sourceMediaId?: string;
+  sourceBase64?: string;
+  sourceMimeType?: string;
+  aspectRatio?: ImageAspectRatio;
+  quality?: ImageQualityTier;
+  conversationId?: string;
+}): Promise<ImageStudioResult> {
+  const res = await authenticatedFetch('/api/images/edit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 65_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<ImageStudioResult> & {
+    error?: string;
+    code?: string;
+    conversionReason?: GuestConversionReason;
+  };
+  if (data.guestUsage) {
+    setInMemoryGuestUsage(data.guestUsage);
+  }
+  if (!res.ok || !data.image) {
+    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
+      throw new GuestRestrictedError(
+        data.error ||
+          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
+        data.conversionReason ?? 'limit_reached',
+        data.guestUsage
+      );
+    }
+    throw new ImageGenerationClientError(
+      data.error || 'Could not edit image.',
+      res.status
+    );
+  }
+  return data as ImageStudioResult;
+}
+
+export async function regenerateImageApi(params: {
+  sourceMediaId: string;
+  prompt?: string;
+  aspectRatio?: ImageAspectRatio;
+  quality?: ImageQualityTier;
+  conversationId?: string;
+}): Promise<ImageStudioResult> {
+  const res = await authenticatedFetch('/api/images/regenerate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 65_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<ImageStudioResult> & {
+    error?: string;
+    code?: string;
+    conversionReason?: GuestConversionReason;
+  };
+  if (data.guestUsage) {
+    setInMemoryGuestUsage(data.guestUsage);
+  }
+  if (!res.ok || !data.image) {
+    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
+      throw new GuestRestrictedError(
+        data.error ||
+          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
+        data.conversionReason ?? 'limit_reached',
+        data.guestUsage
+      );
+    }
+    throw new ImageGenerationClientError(
+      data.error || 'Could not regenerate image.',
+      res.status
+    );
+  }
+  return data as ImageStudioResult;
+}
+
+export class DocumentGenerationClientError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'DocumentGenerationClientError';
+    this.status = status;
+  }
+}
+
+export async function listUniversalDocumentsApi(): Promise<GeneratedDocumentRecord[]> {
+  const res = await authenticatedFetch('/api/documents/list', {
+    method: 'GET',
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new DocumentGenerationClientError(
+      errPayload.error || `Failed to load documents (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+  const data = (await res.json()) as { documents?: GeneratedDocumentRecord[] };
+  return Array.isArray(data.documents) ? data.documents : [];
+}
+
+export async function generateUniversalDocumentApi(params: {
+  prompt: string;
+  formats?: UniversalDocumentFormat[];
+  category?: DocumentCategory;
+  title?: string;
+  contextExcerpt?: string;
+  conversationId?: string;
+}): Promise<{
+  spec: StructuredDocumentSpec;
+  documents: GeneratedDocumentRecord[];
+  modelUsed: string;
+  assistantSummary: string;
+  latencyMs: number;
+  guestUsage?: GuestUsageSummary;
+}> {
+  const res = await authenticatedFetch('/api/documents/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 90_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    code?: string;
+    conversionReason?: GuestConversionReason;
+    guestUsage?: GuestUsageSummary;
+    spec?: StructuredDocumentSpec;
+    documents?: GeneratedDocumentRecord[];
+    modelUsed?: string;
+    assistantSummary?: string;
+    latencyMs?: number;
+  };
+  if (!res.ok || !data.documents) {
+    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
+      throw new GuestRestrictedError(
+        data.error ||
+          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
+        data.conversionReason ?? 'limit_reached',
+        data.guestUsage
+      );
+    }
+    throw new DocumentGenerationClientError(
+      data.error || 'Could not generate document.',
+      res.status
+    );
+  }
+  return {
+    spec: data.spec!,
+    documents: data.documents,
+    modelUsed: data.modelUsed ?? 'gemini-3.5-flash-lite',
+    assistantSummary: data.assistantSummary ?? '',
+    latencyMs: data.latencyMs ?? 0,
+    guestUsage: data.guestUsage,
+  };
+}
+
+export async function previewUniversalDocumentApi(
+  docId: string
+): Promise<DocumentPreviewPayload> {
+  const res = await authenticatedFetch(
+    `/api/documents/${encodeURIComponent(docId)}/preview`,
+    {
+      method: 'GET',
+      timeoutMs: 25_000,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<DocumentPreviewPayload> & {
+    error?: string;
+  };
+  if (!res.ok || !data.document || !data.spec) {
+    throw new DocumentGenerationClientError(
+      data.error || `Failed to load document preview (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+  return {
+    document: data.document,
+    spec: data.spec,
+    extractedText: data.extractedText,
+  };
+}
+
+export async function performUniversalDocumentActionApi(params: {
+  docId: string;
+  action: 'edit' | 'convert' | 'regenerate' | 'alternative';
+  instruction?: string;
+  targetFormat?: UniversalDocumentFormat;
+  conversationId?: string;
+}): Promise<DocumentPreviewPayload & { guestUsage?: GuestUsageSummary; modelUsed?: string }> {
+  const res = await authenticatedFetch(
+    `/api/documents/${encodeURIComponent(params.docId)}/action`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: params.action,
+        instruction: params.instruction,
+        targetFormat: params.targetFormat,
+        conversationId: params.conversationId,
+      }),
+      timeoutMs: 90_000,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<DocumentPreviewPayload> & {
+    error?: string;
+    code?: string;
+    conversionReason?: GuestConversionReason;
+    guestUsage?: GuestUsageSummary;
+    modelUsed?: string;
+  };
+  if (!res.ok || !data.document || !data.spec) {
+    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
+      throw new GuestRestrictedError(
+        data.error ||
+          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
+        data.conversionReason ?? 'limit_reached',
+        data.guestUsage
+      );
+    }
+    throw new DocumentGenerationClientError(
+      data.error || `Document action failed (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+  return {
+    document: data.document,
+    spec: data.spec,
+    extractedText: data.extractedText,
+    guestUsage: data.guestUsage,
+    modelUsed: data.modelUsed,
+  };
+}
+
+export async function downloadUniversalDocumentFile(
+  doc: Pick<GeneratedDocumentRecord, 'id' | 'fileName' | 'downloadUrl'>
+): Promise<void> {
+  const url = doc.downloadUrl || `/api/documents/${encodeURIComponent(doc.id)}/download`;
+  const res = await authenticatedFetch(url, {
+    method: 'GET',
+    timeoutMs: 30_000,
+  });
+  if (!res.ok) {
+    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new DocumentGenerationClientError(
+      errPayload.error || `Failed to download ${doc.fileName} (HTTP ${res.status}).`,
+      res.status
+    );
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = objectUrl;
+  a.download = doc.fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
+export async function listCreationsApi(params?: {
+  category?: CreationsFilterCategory;
+  query?: string;
+  format?: string;
+  sort?: CreationsSortMode;
+  limit?: number;
+}): Promise<CreationsListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.category) qs.set('category', params.category);
+  if (params?.query) qs.set('query', params.query);
+  if (params?.format) qs.set('format', params.format);
+  if (params?.sort) qs.set('sort', params.sort);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await authenticatedFetch(`/api/creations${suffix}`, {
+    method: 'GET',
+    timeoutMs: 15_000,
+  });
+  if (!res.ok) {
+    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errPayload.error || `Failed to load creations (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as CreationsListResponse;
+}
+
+export async function renameCreationApi(params: {
+  kind: CreationKind;
+  id: string;
+  title: string;
+}): Promise<CreationRenameResult> {
+  const res = await authenticatedFetch(
+    `/api/creations/${encodeURIComponent(params.kind)}/${encodeURIComponent(params.id)}/rename`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: params.title }),
+      timeoutMs: 15_000,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<CreationRenameResult> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Could not rename ${params.kind} (HTTP ${res.status}).`);
+  }
+  return data as CreationRenameResult;
+}
+
+export async function deleteCreationApi(params: {
+  kind: CreationKind;
+  id: string;
+}): Promise<CreationDeleteResult> {
+  const res = await authenticatedFetch(
+    `/api/creations/${encodeURIComponent(params.kind)}/${encodeURIComponent(params.id)}`,
+    {
+      method: 'DELETE',
+      timeoutMs: 20_000,
+    }
+  );
+  const data = (await res.json().catch(() => ({}))) as Partial<CreationDeleteResult> & {
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Could not delete ${params.kind} (HTTP ${res.status}).`);
+  }
+  return data as CreationDeleteResult;
+}
+
+export async function bulkDeleteCreationsApi(
+  items: CreationDeleteItemInput[]
+): Promise<BulkDeleteCreationsResult> {
+  const res = await authenticatedFetch('/api/creations/bulk-delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+    timeoutMs: 30_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<BulkDeleteCreationsResult> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Bulk delete failed (HTTP ${res.status}).`);
+  }
+  return data as BulkDeleteCreationsResult;
+}

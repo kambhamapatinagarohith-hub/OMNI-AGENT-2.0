@@ -1,5 +1,6 @@
 import type { GroundingSource } from '../lib/intelligenceEngine.ts';
 import type { ChatSourceCitation } from '../lib/ragEngine.ts';
+import type { GeneratedDocumentRecord } from '../lib/documentEngineShared.ts';
 
 export interface ToolCallRecord {
   id: string;
@@ -22,12 +23,33 @@ export interface AgentExecutionTraceItem {
   detail?: string;
 }
 
+export type ImageAspectRatio = '1:1' | '16:9' | '4:3' | '3:4' | '9:16';
+export type ImageQualityTier = 'standard' | 'hd' | 'uhd';
+
+export interface ChatImageAttachment {
+  id: string;
+  url: string;
+  mimeType: string;
+  title?: string;
+  fileName?: string;
+  prompt?: string;
+  aspectRatio?: ImageAspectRatio;
+  quality?: ImageQualityTier;
+  source: 'generated' | 'uploaded' | 'edited';
+  revisedFromId?: string;
+  conversationId?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   createdAt: string;
   editedAt?: string;
+  images?: ChatImageAttachment[];
+  generatedDocuments?: GeneratedDocumentRecord[];
   toolCalls?: ToolCallRecord[];
   isError?: boolean;
   errorId?: string;

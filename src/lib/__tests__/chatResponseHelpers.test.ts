@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAssistantHeaderSummary,
   chunkSpeechText,
   extractCoreTopic,
   extractResponseSubtopics,
+  formatAiModelDisplayName,
   formatShareableExchange,
   generateFollowUpQuestions,
   stripMarkdownForSpeech,
@@ -107,3 +109,32 @@ test('formatShareableExchange creates a clean shareable transcript', () => {
   assert.ok(out.includes('Prompt:\nWhat is Workday EIB?'));
   assert.ok(out.includes('Response:\nIt is a template-driven integration tool.'));
 });
+
+test('formatAiModelDisplayName formats active model IDs cleanly without inventing versions', () => {
+  assert.equal(formatAiModelDisplayName('gemini-4-hydrogen'), 'Gemini 4');
+  assert.equal(formatAiModelDisplayName('gemini-3.5-flash-lite'), 'Flash Lite');
+  assert.equal(formatAiModelDisplayName(''), null);
+  assert.equal(formatAiModelDisplayName(undefined), null);
+});
+
+test('buildAssistantHeaderSummary formats clean unboxed metadata and specialist attribution', () => {
+  const summary = buildAssistantHeaderSummary({
+    specialistName: 'Finance Intelligence Agent',
+    modelId: 'gemini-4-hydrogen',
+    timeLabel: '10:38 AM',
+    readTimeLabel: '< 1 min read',
+  });
+  assert.equal(summary.primaryName, 'Finance Intelligence Agent');
+  assert.equal(summary.modelLabel, 'Gemini 4');
+  assert.equal(summary.rightMetaText, '10:38 AM · < 1 min read');
+
+  const fallbackSummary = buildAssistantHeaderSummary({
+    readTimeLabel: '2 min read',
+    isStreaming: true,
+  });
+  assert.equal(fallbackSummary.primaryName, 'Omni Agent');
+  assert.equal(fallbackSummary.modelLabel, null);
+  assert.equal(fallbackSummary.rightMetaText, '2 min read');
+  assert.equal(fallbackSummary.streamingLabel, 'Generating');
+});
+

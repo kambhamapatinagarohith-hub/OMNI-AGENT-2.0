@@ -6,9 +6,16 @@ import {
   type SuspiciousSessionAction,
 } from './sessionManager.ts';
 
-export type EnterpriseRole = 'admin' | 'architect' | 'editor' | 'operator' | 'viewer';
+export type EnterpriseRole =
+  | 'admin'
+  | 'architect'
+  | 'editor'
+  | 'operator'
+  | 'viewer'
+  | 'guest';
 
 export type EnterprisePermission =
+  | 'chat.guest'
   | 'dashboard.read'
   | 'tasks.execute'
   | 'tasks.approve'
@@ -42,6 +49,14 @@ export interface RoleDefinition {
 }
 
 export const ROLE_DEFINITIONS: Record<EnterpriseRole, RoleDefinition> = {
+  guest: {
+    id: 'guest',
+    label: 'Guest Explorer',
+    description:
+      'Temporary sandboxed guest access for basic AI conversations and general conversational help. Restricted from autonomous workflows, persistent history, settings, profiles, and administration.',
+    rank: 0,
+    permissions: ['chat.guest'],
+  },
   viewer: {
     id: 'viewer',
     label: 'Viewer',
@@ -150,7 +165,8 @@ export function normalizeEnterpriseRole(role?: string): EnterpriseRole {
     role === 'architect' ||
     role === 'editor' ||
     role === 'operator' ||
-    role === 'viewer'
+    role === 'viewer' ||
+    role === 'guest'
   ) {
     return role;
   }
@@ -175,6 +191,9 @@ export function hasEffectivePermission(
   },
   permission: EnterprisePermission
 ): boolean {
+  if (params.role === 'guest') {
+    return permission === 'chat.guest';
+  }
   if (Array.isArray(params.effectivePermissions) && params.effectivePermissions.length > 0) {
     return params.effectivePermissions.includes(permission);
   }
@@ -185,6 +204,7 @@ export function getAllowedDocClassifications(
   role: EnterpriseRole | undefined
 ): Array<'public' | 'internal' | 'confidential' | 'restricted'> {
   const r = normalizeEnterpriseRole(role);
+  if (r === 'guest') return ['public'];
   if (r === 'admin') return ['public', 'internal', 'confidential', 'restricted'];
   if (r === 'architect') return ['public', 'internal', 'confidential'];
   if (r === 'editor') return ['public', 'internal'];
@@ -483,10 +503,54 @@ export function assessPromptInjection(
   };
 }
 
-// -------------------- Optional AES-256-GCM Encryption at Rest --------------------
+// -------------------- AES-256-GCM Encryption at Rest & Key Rotation --------------------
+
+export interface EncryptionKeyRingEntry {
+  keyId?: string;
+  secret: string;
+}
+
+export interface EncryptionKeyRing {
+  primaryKeyId: string;
+  primarySecret: string;
+  previousKeys?: EncryptionKeyRingEntry[];
+}
+
+export interface EnvEncryptionConfig {
+  flagSet: boolean;
+  flagExplicitlyEnabled: boolean;
+  flagExplicitlyDisabled: boolean;
+  keyConfigured: boolean;
+  weakKeyWarning: boolean;
+  enabled: boolean;
+  misconfigured: boolean;
+  primaryKeyId: string;
+  keyRing: EncryptionKeyRing | null;
+}
+
+function sanitizeKeyId(raw?: string): string {
+  const cleaned = (raw ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  return cleaned || 'v2-primary';
+}
+
+export function isEncryptedEnvelope(payload: string): boolean {
+  return typeof payload === 'string' && (payload.startsWith('enc:v2:') || payload.startsWith('enc:v1:'));
+}
 
 export function deriveEncryptionKey(secret: string): Buffer {
   return crypto.createHash('sha256').update(secret, 'utf8').digest();
+}
+
+export function deriveEncryptionKeyV2(secret: string, keyId: string): Buffer {
+  const safeKeyId = sanitizeKeyId(keyId);
+  const derived = crypto.hkdfSync(
+    'sha256',
+    Buffer.from(secret, 'utf8'),
+    Buffer.from(`omniagent-at-rest:${safeKeyId}`, 'utf8'),
+    Buffer.from('aes-256-gcm-v2', 'utf8'),
+    32
+  );
+  return Buffer.from(derived);
 }
 
 export function encryptAtRest(plaintext: string, keySecret: string): string {
@@ -498,7 +562,27 @@ export function encryptAtRest(plaintext: string, keySecret: string): string {
   return `enc:v1:${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
 }
 
+export function encryptAtRestWithKeyRing(
+  plaintext: string,
+  options: { secret: string; keyId?: string }
+): string {
+  const safeKeyId = sanitizeKeyId(options.keyId);
+  const key = deriveEncryptionKeyV2(options.secret, safeKeyId);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(`enc:v2:${safeKeyId}`, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v2:${safeKeyId}:${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
 export function decryptAtRest(payload: string, keySecret: string): string {
+  if (payload.startsWith('enc:v2:')) {
+    return decryptAtRestWithKeyRing(payload, {
+      primaryKeyId: 'v2-primary',
+      primarySecret: keySecret,
+    });
+  }
   if (!payload.startsWith('enc:v1:')) {
     return payload;
   }
@@ -514,6 +598,119 @@ export function decryptAtRest(payload: string, keySecret: string): string {
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+}
+
+export function decryptAtRestWithKeyRing(payload: string, keyRing: EncryptionKeyRing): string {
+  if (!isEncryptedEnvelope(payload)) {
+    return payload;
+  }
+  const allCandidates: EncryptionKeyRingEntry[] = [
+    { keyId: sanitizeKeyId(keyRing.primaryKeyId), secret: keyRing.primarySecret },
+    ...(keyRing.previousKeys ?? []).filter((k) => Boolean(k.secret)),
+  ];
+
+  if (payload.startsWith('enc:v1:')) {
+    let lastErr: unknown = null;
+    for (const candidate of allCandidates) {
+      try {
+        return decryptAtRest(payload, candidate.secret);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Unable to decrypt v1 encrypted payload.');
+  }
+
+  // enc:v2:<keyId>:<iv>.<tag>.<ciphertext>
+  const body = payload.slice('enc:v2:'.length);
+  const sepIdx = body.indexOf(':');
+  if (sepIdx <= 0) {
+    throw new Error('Malformed v2 encrypted envelope.');
+  }
+  const envelopeKeyId = sanitizeKeyId(body.slice(0, sepIdx));
+  const parts = body.slice(sepIdx + 1).split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed v2 encrypted envelope segments.');
+  }
+  const [ivB64, tagB64, dataB64] = parts;
+  const iv = Buffer.from(ivB64, 'base64url');
+  const tag = Buffer.from(tagB64, 'base64url');
+  const data = Buffer.from(dataB64, 'base64url');
+  const aad = Buffer.from(`enc:v2:${envelopeKeyId}`, 'utf8');
+
+  // Prioritize keys matching the envelope keyId, then fall back across remaining ring secrets
+  const ordered = [
+    ...allCandidates.filter((c) => sanitizeKeyId(c.keyId) === envelopeKeyId),
+    ...allCandidates.filter((c) => sanitizeKeyId(c.keyId) !== envelopeKeyId),
+  ];
+
+  let lastErr: unknown = null;
+  for (const candidate of ordered) {
+    try {
+      const key = deriveEncryptionKeyV2(candidate.secret, envelopeKeyId);
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAAD(aad);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Unable to decrypt v2 encrypted payload.');
+}
+
+export function parseEncryptionKeyRingFromEnv(
+  env: Record<string, string | undefined> = process.env
+): EnvEncryptionConfig {
+  const rawFlag = (env.ENCRYPTION_AT_REST ?? '').trim().toLowerCase();
+  const flagSet = rawFlag.length > 0;
+  const flagExplicitlyEnabled = rawFlag === 'true' || rawFlag === '1' || rawFlag === 'yes';
+  const flagExplicitlyDisabled = rawFlag === 'false' || rawFlag === '0' || rawFlag === 'no';
+
+  const primarySecret = (env.OMNIAGENT_DATA_ENCRYPTION_KEY ?? '').trim();
+  const primaryKeyId = sanitizeKeyId(env.OMNIAGENT_DATA_ENCRYPTION_KEY_ID || 'v2-primary');
+  const keyConfigured = primarySecret.length > 0;
+  const weakKeyWarning = keyConfigured && primarySecret.length < 16;
+
+  const prevRaw = (env.OMNIAGENT_DATA_ENCRYPTION_PREVIOUS_KEYS ?? '').trim();
+  const previousKeys: EncryptionKeyRingEntry[] = [];
+  if (prevRaw) {
+    for (const token of prevRaw.split(',').map((s) => s.trim()).filter(Boolean)) {
+      const colonIdx = token.indexOf(':');
+      if (colonIdx > 0 && colonIdx < token.length - 1) {
+        previousKeys.push({
+          keyId: sanitizeKeyId(token.slice(0, colonIdx)),
+          secret: token.slice(colonIdx + 1),
+        });
+      } else {
+        previousKeys.push({ secret: token });
+      }
+    }
+  }
+
+  const enabled = keyConfigured && !flagExplicitlyDisabled;
+  const misconfigured = flagExplicitlyEnabled && !keyConfigured;
+
+  const keyRing: EncryptionKeyRing | null =
+    keyConfigured || previousKeys.length > 0
+      ? {
+          primaryKeyId,
+          primarySecret: primarySecret || previousKeys[0]!.secret,
+          previousKeys: primarySecret ? previousKeys : previousKeys.slice(1),
+        }
+      : null;
+
+  return {
+    flagSet,
+    flagExplicitlyEnabled,
+    flagExplicitlyDisabled,
+    keyConfigured,
+    weakKeyWarning,
+    enabled,
+    misconfigured,
+    primaryKeyId,
+    keyRing,
+  };
 }
 
 export function isPrivateOrLoopbackHost(hostname: string): boolean {

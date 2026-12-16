@@ -460,3 +460,62 @@ export function formatShareableExchange(input: ShareExchangeInput): string {
   parts.push('', `Response:\n${input.response.trim()}`);
   return parts.join('\n');
 }
+
+export interface AssistantHeaderMetadataInput {
+  specialistName?: string;
+  modelId?: string;
+  readTimeLabel?: string;
+  timeLabel?: string;
+  isStreaming?: boolean;
+  statusMessage?: string;
+}
+
+export interface AssistantHeaderMetadata {
+  primaryName: string;
+  modelLabel: string | null;
+  rightMetaText: string;
+  streamingLabel: string;
+}
+
+/**
+ * Formats an allowed internal model identifier into a concise, human-readable label.
+ */
+export function formatAiModelDisplayName(modelId?: string): string | null {
+  const cleaned = (modelId ?? '').trim().toLowerCase();
+  if (!cleaned) return null;
+  if (cleaned === 'gemini-4-hydrogen') return 'Gemini 4';
+  if (cleaned === 'gemini-3.5-flash-lite') return 'Flash Lite';
+  return cleaned
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/**
+ * Builds clean, unboxed display strings for the modern assistant response header.
+ */
+export function buildAssistantHeaderSummary(
+  input: AssistantHeaderMetadataInput
+): AssistantHeaderMetadata {
+  const specialist = (input.specialistName ?? '').trim();
+  const primaryName = specialist || 'Omni Agent';
+  const modelLabel = formatAiModelDisplayName(input.modelId);
+
+  const rightParts: string[] = [];
+  const timeLabel = (input.timeLabel ?? '').trim();
+  const readTimeLabel = (input.readTimeLabel ?? '').trim();
+  if (timeLabel) rightParts.push(timeLabel);
+  if (readTimeLabel) rightParts.push(readTimeLabel);
+
+  const rawStatus = (input.statusMessage ?? '').trim();
+  const streamingLabel = rawStatus || 'Generating';
+
+  return {
+    primaryName,
+    modelLabel,
+    rightMetaText: rightParts.join(' · '),
+    streamingLabel,
+  };
+}
+

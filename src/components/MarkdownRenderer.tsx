@@ -11,6 +11,11 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { isSafeHref } from '../lib/validation';
+import {
+  getCodeTokenClass,
+  normalizeCodeLanguage,
+  tokenizeCode,
+} from '../lib/codeHighlight';
 
 interface CodeBlockProps {
   language?: string;
@@ -30,11 +35,14 @@ function CodeBlock({ language, code }: CodeBlockProps) {
     }
   };
 
+  const normalizedLang = normalizeCodeLanguage(language);
+  const tokens = tokenizeCode(code, language);
+
   return (
     <div className="my-4 overflow-hidden rounded-xl border border-[#243263]/85 bg-[#0e1530] text-slate-100 shadow-[0_10px_28px_-18px_rgba(20,27,58,0.65)] dark:border-[#25386e] dark:bg-[#080f24]">
       <div className="flex items-center justify-between border-b border-[#223061] bg-[#151f44]/95 px-4 py-2 text-xs text-slate-300 dark:border-[#1f3266] dark:bg-[#0d1736]">
         <span className="font-mono font-medium uppercase tracking-wider text-[11px] text-[#c7d2fe]">
-          {language || 'text'}
+          {normalizedLang}
         </span>
         <button
           type="button"
@@ -56,7 +64,17 @@ function CodeBlock({ language, code }: CodeBlockProps) {
         </button>
       </div>
       <pre className="overflow-x-auto p-4 text-[13.5px] leading-[1.68] font-mono text-[#eef2ff]">
-        <code>{code}</code>
+        <code>
+          {tokens.map((token, idx) =>
+            token.type === 'plain' ? (
+              token.value
+            ) : (
+              <span key={idx} className={getCodeTokenClass(token.type)}>
+                {token.value}
+              </span>
+            )
+          )}
+        </code>
       </pre>
     </div>
   );
@@ -207,6 +225,23 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               >
                 {children}
               </a>
+            );
+          },
+          img({ src, alt }) {
+            if (!src || !isSafeHref(src)) {
+              return (
+                <span className="text-xs italic text-slate-500 dark:text-slate-400">
+                  [{alt || 'Image reference'}]
+                </span>
+              );
+            }
+            return (
+              <img
+                src={src}
+                alt={alt || 'Embedded image'}
+                loading="lazy"
+                className="my-3 max-h-80 rounded-xl border border-[#dce3f2] object-contain dark:border-[#223564]"
+              />
             );
           },
         }}

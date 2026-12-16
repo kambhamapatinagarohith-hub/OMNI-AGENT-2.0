@@ -15,11 +15,13 @@ import {
   Settings,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   User,
   UserPlus,
   X,
 } from 'lucide-react';
+import type { GuestUsageSummary } from '../lib/guestAccess';
 import {
   assumeTemporaryRoleApi,
   beginMfaSetup,
@@ -74,6 +76,8 @@ interface OperatorAuthModalProps {
   onRoleContextChanged?: (user: OperatorUser) => Promise<void> | void;
   onOpenAbout?: () => void;
   onOpenSettings?: () => void;
+  guestUsage?: GuestUsageSummary | null;
+  onRequestUpgrade?: (mode: 'register' | 'login') => void;
 }
 
 function formatRegistrationDate(iso?: string): string {
@@ -102,6 +106,8 @@ export function OperatorAuthModal({
   onRoleContextChanged,
   onOpenAbout,
   onOpenSettings,
+  guestUsage = null,
+  onRequestUpgrade,
 }: OperatorAuthModalProps) {
   const [email, setEmail] = useState<string>(OFFICIAL_BRANDING.defaultAdminEmail);
   const [displayName, setDisplayName] = useState<string>(OFFICIAL_BRANDING.developerName);
@@ -163,8 +169,13 @@ export function OperatorAuthModal({
   const [keepCurrentDevice, setKeepCurrentDevice] = useState(true);
 
   const isAuthenticated = Boolean(authStatus.authenticated && authStatus.user);
+  const isGuestSession = Boolean(
+    isAuthenticated &&
+      (authStatus.user?.role === 'guest' || authStatus.user?.identityClass === 'guest')
+  );
 
   const loadMySessions = useCallback(async () => {
+    if (isGuestSession) return;
     setLoadingSessions(true);
     try {
       const res = await fetchMySessions();
@@ -177,7 +188,7 @@ export function OperatorAuthModal({
     } finally {
       setLoadingSessions(false);
     }
-  }, []);
+  }, [isGuestSession]);
 
   useEffect(() => {
     if (authStatus.sessionPreference?.durationPreset) {
@@ -188,13 +199,13 @@ export function OperatorAuthModal({
   }, [authStatus.sessionPreference?.durationPreset, authStatus.session?.durationPreset]);
 
   useEffect(() => {
-    if (isOpen && isAuthenticated && showSessionsPanel) {
+    if (isOpen && isAuthenticated && !isGuestSession && showSessionsPanel) {
       void loadMySessions();
     }
-  }, [isOpen, isAuthenticated, showSessionsPanel, loadMySessions]);
+  }, [isOpen, isAuthenticated, isGuestSession, showSessionsPanel, loadMySessions]);
 
   useEffect(() => {
-    if (!isOpen || !isAuthenticated) {
+    if (!isOpen || !isAuthenticated || isGuestSession) {
       setMfaSetup(null);
       setMfaVerifyCode('');
       setNewRecoveryCodes(null);
@@ -221,7 +232,7 @@ export function OperatorAuthModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, isAuthenticated, authStatus.user?.email]);
+  }, [isOpen, isAuthenticated, isGuestSession, authStatus.user?.email]);
 
   if (!isOpen) return null;
 
@@ -604,11 +615,13 @@ export function OperatorAuthModal({
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-[#1d5ca8] dark:text-sky-400" aria-hidden="true" />
             <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {isAuthenticated
-                ? 'Account & Session'
-                : isSetupMode
-                  ? 'Initialize Workspace Administrator'
-                  : 'Sign In'}
+              {isGuestSession
+                ? 'Guest Preview Session'
+                : isAuthenticated
+                  ? 'Account & Session'
+                  : isSetupMode
+                    ? 'Initialize Workspace Administrator'
+                    : 'Sign In'}
             </h2>
           </div>
           <button
@@ -628,7 +641,81 @@ export function OperatorAuthModal({
             </p>
           )}
 
-          {isAuthenticated ? (
+          {isGuestSession ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/75 p-4 text-xs dark:border-sky-400/30 dark:bg-[#0c1b36]">
+                <div className="flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-white">
+                  <Sparkles className="h-4 w-4 text-[#1d4ed8] dark:text-sky-300" aria-hidden="true" />
+                  <span>Guest Preview</span>
+                </div>
+                <p className="mt-1.5 leading-relaxed text-slate-600 dark:text-slate-300">
+                  You are exploring OMNI AGENT 2.0 in an isolated temporary session. Register for
+                  free to unlock unlimited AI chat, autonomous automation, live voice, and saved
+                  conversation history.
+                </p>
+                {guestUsage && (
+                  <div className="mt-3 border-t border-blue-200/70 pt-2.5 text-[11px] text-slate-600 dark:border-[#1e3a6d] dark:text-slate-300">
+                    <div>
+                      Preview messages remaining:{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {guestUsage.remainingMessages} / {guestUsage.maxMessages}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {onRequestUpgrade && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onRequestUpgrade('register');
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563eb] px-4 py-2.5 text-xs font-bold tracking-wider text-white uppercase whitespace-nowrap transition-colors hover:bg-[#1d4ed8]"
+                    >
+                      <UserPlus className="h-4 w-4" aria-hidden="true" />
+                      <span>Register for Free</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onRequestUpgrade('login');
+                      }}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 whitespace-nowrap transition-colors hover:bg-slate-50 dark:border-[#24437a] dark:bg-[#0b1b38] dark:text-slate-100 dark:hover:bg-[#12274d]"
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Sign In to Existing Account</span>
+                    </button>
+                  </>
+                )}
+                {onOpenAbout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAbout();
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 whitespace-nowrap hover:bg-slate-50 dark:border-[#1e3a6d] dark:text-slate-300 dark:hover:bg-[#0b1b38]"
+                  >
+                    <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>About OMNI AGENT 2.0</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void onLogout().then(() => onClose())}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-rose-600 whitespace-nowrap hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Exit Guest Session</span>
+                </button>
+              </div>
+            </div>
+          ) : isAuthenticated ? (
             <div className="space-y-4">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-[#1e3a6d] dark:bg-[#0c1b36]">
                 <div className="flex flex-wrap items-center justify-between gap-2">

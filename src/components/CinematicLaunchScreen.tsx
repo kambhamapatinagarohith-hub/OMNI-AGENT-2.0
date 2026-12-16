@@ -1,13 +1,17 @@
-import { ArrowRight, Lock } from 'lucide-react';
+import { ArrowRight, Lock, Sparkles } from 'lucide-react';
 import { OFFICIAL_BRANDING } from '../lib/branding';
+import { GUEST_LANDING_DESCRIPTION } from '../lib/guestAccess';
 import type { ResolvedTheme } from '../lib/themeEngine';
 import { OmniAgentLogo } from './OmniAgentLogo';
 
 interface CinematicLaunchScreenProps {
   instantReveal: boolean;
   theme?: ResolvedTheme;
+  isGuestStarting?: boolean;
+  guestError?: string;
   onSelectRegister: () => void;
   onSelectLogin: () => void;
+  onSelectGuest: () => void;
   onSelectWhatsNew: () => void;
   onOpenAbout: () => void;
 }
@@ -15,8 +19,11 @@ interface CinematicLaunchScreenProps {
 export function CinematicLaunchScreen({
   instantReveal,
   theme = 'dark',
+  isGuestStarting = false,
+  guestError,
   onSelectRegister,
   onSelectLogin,
+  onSelectGuest,
   onSelectWhatsNew,
   onOpenAbout,
 }: CinematicLaunchScreenProps) {
@@ -194,35 +201,77 @@ export function CinematicLaunchScreen({
           </p>
         </div>
 
-        {/* Prominent Authentication Gateway Actions */}
-        <div className="omni-anim-actions mt-8 flex w-full max-w-sm flex-col items-stretch justify-center gap-3 sm:mt-10 sm:max-w-md sm:flex-row sm:items-center sm:gap-4">
-          <button
-            type="button"
-            onClick={onSelectRegister}
-            className="omni-cta-primary group inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl px-7 py-3 text-xs font-bold tracking-[0.18em] text-white uppercase whitespace-nowrap transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-sky-300 sm:min-w-[184px] sm:flex-initial sm:text-[13px]"
-          >
-            <span>REGISTER</span>
-            <ArrowRight
-              className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
-              aria-hidden="true"
-            />
-          </button>
+        {/* Prominent Three-Path Authentication Gateway Actions */}
+        <div className="omni-anim-actions mt-8 flex w-full max-w-2xl flex-col items-center gap-3.5 sm:mt-10">
+          <div className="flex w-full flex-col items-stretch justify-center gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
+            <button
+              type="button"
+              data-testid="launch-login-btn"
+              onClick={onSelectLogin}
+              disabled={isGuestStarting}
+              className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-6 py-3 text-xs font-bold tracking-[0.18em] uppercase whitespace-nowrap transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-3 disabled:opacity-60 sm:min-w-[164px] sm:text-[13px] ${
+                isLight
+                  ? 'border-blue-300 bg-white/95 text-slate-900 shadow-xs hover:border-blue-500 hover:bg-blue-50/70 focus-visible:outline-blue-600'
+                  : 'border-sky-300/35 bg-[#06132b]/88 text-sky-50 hover:border-sky-300/70 hover:bg-[#0c2147]/95 hover:text-white focus-visible:outline-sky-300'
+              }`}
+            >
+              <Lock
+                className={`h-3.5 w-3.5 ${isLight ? 'text-blue-600' : 'text-sky-300'}`}
+                aria-hidden="true"
+              />
+              <span>LOGIN</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onSelectLogin}
-            className={`inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl border px-7 py-3 text-xs font-bold tracking-[0.18em] uppercase whitespace-nowrap transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-3 sm:min-w-[184px] sm:flex-initial sm:text-[13px] ${
-              isLight
-                ? 'border-blue-300 bg-white/95 text-slate-900 shadow-xs hover:border-blue-500 hover:bg-blue-50/70 focus-visible:outline-blue-600'
-                : 'border-sky-300/35 bg-[#06132b]/88 text-sky-50 hover:border-sky-300/70 hover:bg-[#0c2147]/95 hover:text-white focus-visible:outline-sky-300'
+            <button
+              type="button"
+              data-testid="launch-register-btn"
+              onClick={onSelectRegister}
+              disabled={isGuestStarting}
+              className="omni-cta-primary group inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl px-7 py-3 text-xs font-bold tracking-[0.18em] text-white uppercase whitespace-nowrap transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-sky-300 disabled:opacity-60 sm:min-w-[214px] sm:text-[13px]"
+            >
+              <span>REGISTER FOR FREE</span>
+              <ArrowRight
+                className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                aria-hidden="true"
+              />
+            </button>
+
+            <button
+              type="button"
+              data-testid="launch-guest-btn"
+              onClick={onSelectGuest}
+              disabled={isGuestStarting}
+              className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-6 py-3 text-xs font-bold tracking-[0.16em] uppercase whitespace-nowrap transition-all duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-3 disabled:cursor-not-allowed disabled:opacity-60 sm:min-w-[210px] sm:text-[13px] ${
+                isLight
+                  ? 'border-blue-400/70 bg-blue-50/85 text-blue-950 shadow-xs hover:border-blue-600 hover:bg-blue-100/90 focus-visible:outline-blue-600'
+                  : 'border-sky-400/45 bg-[#081a3a]/85 text-sky-200 hover:border-sky-300 hover:bg-[#0d2754]/95 hover:text-white focus-visible:outline-sky-300'
+              }`}
+            >
+              <Sparkles
+                className={`h-3.5 w-3.5 ${isLight ? 'text-blue-600' : 'text-sky-300'}`}
+                aria-hidden="true"
+              />
+              <span>{isGuestStarting ? 'STARTING PREVIEW...' : 'CONTINUE AS GUEST'}</span>
+            </button>
+          </div>
+
+          <p
+            data-testid="launch-guest-description"
+            className={`max-w-xl text-center text-xs leading-relaxed tracking-wide sm:text-[13px] ${
+              isLight ? 'text-slate-600' : 'text-sky-100/80'
             }`}
           >
-            <Lock
-              className={`h-3.5 w-3.5 ${isLight ? 'text-blue-600' : 'text-sky-300'}`}
-              aria-hidden="true"
-            />
-            <span>LOGIN</span>
-          </button>
+            {GUEST_LANDING_DESCRIPTION}
+          </p>
+
+          {guestError && (
+            <p
+              role="alert"
+              className="rounded-lg border border-red-400/40 bg-red-950/50 px-3 py-1.5 text-xs text-red-200"
+            >
+              {guestError}
+            </p>
+          )}
         </div>
 
         {/* Official Developer Identity */}

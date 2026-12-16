@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { Calculator, CalendarClock, ChevronDown, ChevronRight, FileText, Trash2 } from 'lucide-react';
+import {
+  Calculator,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
 import type { ToolCallRecord } from '../types/chat';
 
 interface ToolTraceProps {
@@ -10,6 +20,8 @@ function getToolLabel(name: string): string {
   switch (name) {
     case 'calculate':
       return 'Calculator';
+    case 'math_solve':
+      return 'Math Solver';
     case 'get_current_datetime':
       return 'Date & Time';
     case 'save_note':
@@ -18,6 +30,16 @@ function getToolLabel(name: string): string {
       return 'Read Notes';
     case 'delete_note':
       return 'Delete Note';
+    case 'generate_document':
+      return 'Document Studio';
+    case 'edit_document':
+      return 'Document Editor';
+    case 'generate_image':
+      return 'Image Studio';
+    case 'edit_image':
+      return 'Image Editor';
+    case 'list_my_creations':
+      return 'My Creations';
     default:
       return name;
   }
@@ -26,11 +48,19 @@ function getToolLabel(name: string): string {
 function getToolIcon(name: string) {
   switch (name) {
     case 'calculate':
+    case 'math_solve':
       return <Calculator className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />;
     case 'get_current_datetime':
       return <CalendarClock className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />;
     case 'delete_note':
       return <Trash2 className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />;
+    case 'generate_image':
+    case 'edit_image':
+      return <ImageIcon className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />;
+    case 'edit_document':
+      return <Pencil className="h-3.5 w-3.5 text-indigo-500 shrink-0" aria-hidden="true" />;
+    case 'list_my_creations':
+      return <FolderOpen className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />;
     default:
       return <FileText className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />;
   }
@@ -63,6 +93,28 @@ function summarizeToolCall(call: ToolCallRecord): string {
     case 'delete_note': {
       const removed = call.result.removedNote as { title?: string } | undefined;
       return `Deleted "${removed?.title ?? call.args.identifier ?? 'Note'}"`;
+    }
+    case 'generate_document': {
+      const docs = Array.isArray(call.result.documents)
+        ? (call.result.documents as Array<{ fileName?: string; format?: string }>)
+        : [];
+      const title = typeof call.result.title === 'string' ? call.result.title : 'Document';
+      const formats = docs.map((d) => String(d.format || '').toUpperCase()).filter(Boolean).join(', ');
+      return formats ? `Created "${title}" (${formats})` : `Created "${title}"`;
+    }
+    case 'edit_document': {
+      const doc = call.result.document as { title?: string; format?: string } | undefined;
+      const status = typeof call.result.status === 'string' ? call.result.status : 'updated';
+      return `${status === 'converted' ? 'Converted' : 'Updated'} "${doc?.title ?? 'Document'}"`;
+    }
+    case 'generate_image':
+    case 'edit_image': {
+      const img = call.result.image as { title?: string; quality?: string; aspectRatio?: string } | undefined;
+      return `${call.name === 'edit_image' ? 'Edited' : 'Generated'} "${img?.title ?? 'Visual'}" (${String(img?.quality ?? 'hd').toUpperCase()} · ${img?.aspectRatio ?? '1:1'})`;
+    }
+    case 'list_my_creations': {
+      const counts = call.result.counts as { all?: number; documents?: number; images?: number } | undefined;
+      return `Found ${counts?.all ?? 0} assets (${counts?.documents ?? 0} docs, ${counts?.images ?? 0} images)`;
     }
     default:
       return 'Executed';

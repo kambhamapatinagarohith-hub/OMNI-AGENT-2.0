@@ -16,7 +16,7 @@ export const SUPER_ADMIN_LOGIN_REDIRECT_MESSAGE =
 export const SUPER_ADMIN_REGISTRATION_BLOCKED_MESSAGE =
   'This email address is reserved for administrative access and cannot be registered as a normal user account.';
 
-export type IdentityClass = 'super_admin' | 'registered_user';
+export type IdentityClass = 'super_admin' | 'registered_user' | 'guest';
 export type AuthChannel = 'user' | 'super_admin';
 export type RoleDelegationStatus = 'active' | 'revoked' | 'expired';
 
@@ -358,6 +358,9 @@ export function resolveEffectivePermissions(params: {
   assumedPermissions?: EnterprisePermission[] | null;
   delegatedPermissions?: EnterprisePermission[] | null;
 }): EnterprisePermission[] {
+  if (params.identityClass === 'guest' || params.activeRole === 'guest') {
+    return [...ROLE_DEFINITIONS.guest.permissions];
+  }
   if (params.isAssumingRole) {
     if (Array.isArray(params.assumedPermissions) && params.assumedPermissions.length > 0) {
       return sanitizeDelegatablePermissions(params.assumedPermissions);

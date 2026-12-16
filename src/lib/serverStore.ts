@@ -23,8 +23,13 @@ import {
   DEFAULT_SECURITY_POLICY,
   ROLE_DEFINITIONS,
   decryptAtRest,
+  decryptAtRestWithKeyRing,
   encryptAtRest,
+  encryptAtRestWithKeyRing,
+  isEncryptedEnvelope,
   normalizeEnterpriseRole,
+  parseEncryptionKeyRingFromEnv,
+  type EncryptionKeyRing,
   type EnterprisePermission,
   type EnterpriseRole,
   type SecurityPolicyConfig,
@@ -132,6 +137,23 @@ import {
   type TenantRecord,
   type TenantStatus,
 } from './tenantGovernance.ts';
+import {
+  GUEST_TENANT_ID,
+  buildGuestPseudoEmail,
+  checkGuestUsageAllowance,
+  computeGuestUsageSummary,
+  isGuestIdentityId,
+  isGuestPseudoEmail,
+  isGuestSessionExpired,
+  prepareGuestConversationTransfer,
+  resolveGuestAccessConfig,
+  upsertGuestConversationRecord,
+  type GuestAccessConfig,
+  type GuestConversionDecision,
+  type GuestConversationRecord,
+  type GuestSessionState,
+  type GuestUsageSummary,
+} from './guestAccess.ts';
 
 export interface UserProfileInfo {
   phone?: string;
@@ -196,10 +218,32 @@ export interface RecoverySnapshotMetadata {
   totalTasks: number;
 }
 
+export interface StorageEncryptionAuditResult {
+  envFlagEnabled: boolean;
+  keyConfigured: boolean;
+  weakKeyWarning: boolean;
+  encryptionActive: boolean;
+  misconfigured: boolean;
+  keyId: string | null;
+  stateFileExists: boolean;
+  stateFileEncrypted: boolean;
+  stateEnvelopeFormat: 'enc:v2' | 'enc:v1' | 'plaintext' | 'missing';
+  backupFileExists: boolean;
+  backupFileEncrypted: boolean;
+  backupEnvelopeFormat: 'enc:v2' | 'enc:v1' | 'plaintext' | 'missing';
+  plaintextLeakDetected: boolean;
+  roundTripVerified: boolean;
+  failureReason: string | null;
+}
+
 export interface StorageHealthSnapshot {
   stateFileExists: boolean;
   backupFileExists: boolean;
   encryptionAtRest: boolean;
+  encryptionKeyId?: string | null;
+  encryptionFlagEnabled?: boolean;
+  encryptionMisconfigured?: boolean;
+  encryptionVerifiedOnDisk?: boolean;
   recoveredFromBackup: boolean;
   recoveredInterruptedTasks: number;
   recoveredInterruptedConversations: number;
@@ -798,9 +842,18 @@ export class ServerWorkspaceStore {
   private readonly backupFilePath: string;
   private readonly sessionSecret: Buffer;
   private readonly encryptionSecret: string | null;
+  private readonly encryptionKeyId: string;
+  private readonly encryptionKeyRing: EncryptionKeyRing | null;
+  private readonly encryptionEnabled: boolean;
+  private readonly encryptionFlagEnabled: boolean;
+  private readonly encryptionMisconfigured: boolean;
+  private readonly encryptionWeakKeyWarning: boolean;
+  private knowledgeVersion = 1;
   private readonly revokedSessionIds = new Set<string>();
   private readonly activeSessions = new Map<string, PersistedSessionRecord>();
   private readonly lastSessionActivityPersistMs = new Map<string, number>();
+  private readonly guestSessions = new Map<string, GuestSessionState>();
+  private guestConfig: GuestAccessConfig = resolveGuestAccessConfig();
   private state: WorkspacePersistedState;
   private recoveredInterruptedCount = 0;
   private recoveredInterruptedConversationsCount = 0;
@@ -828,32 +881,135 @@ export class ServerWorkspaceStore {
       ? crypto.createHash('sha256').update(envSecret).digest()
       : crypto.randomBytes(32);
 
-    const encKey = process.env.OMNIAGENT_DATA_ENCRYPTION_KEY?.trim();
-    this.encryptionSecret = encKey && encKey.length > 0 ? encKey : null;
+    const encConfig = parseEncryptionKeyRingFromEnv(process.env);
+    this.encryptionKeyRing = encConfig.keyRing;
+    this.encryptionKeyId = encConfig.primaryKeyId;
+    this.encryptionSecret = encConfig.enabled && encConfig.keyRing ? encConfig.keyRing.primarySecret : null;
+    this.encryptionEnabled = encConfig.enabled && Boolean(this.encryptionSecret);
+    this.encryptionFlagEnabled = encConfig.flagExplicitlyEnabled;
+    this.encryptionMisconfigured = encConfig.misconfigured;
+    this.encryptionWeakKeyWarning = encConfig.weakKeyWarning;
 
     fs.mkdirSync(this.outputsDir, { recursive: true });
     fs.mkdirSync(this.snapshotsDir, { recursive: true });
     const hadStateFile = fs.existsSync(this.stateFilePath);
     this.state = this.loadStateFromDisk();
+
+    if (this.encryptionMisconfigured) {
+      this.recordWriteFailureIntegrityIncident(
+        'encryption.misconfigured',
+        new Error('ENCRYPTION_AT_REST is enabled but OMNIAGENT_DATA_ENCRYPTION_KEY is missing.')
+      );
+    }
+
     const bootReport = this.runProactiveDatabaseIntegrityMonitor({
       autoRepair: true,
       autoRepairOrphanTokens: false,
       actor: 'system_boot',
       persistIfChanged: false,
     });
+
+    let needsEncryptionUpgrade = false;
+    if (this.encryptionEnabled) {
+      try {
+        const rawPrimary = hadStateFile ? fs.readFileSync(this.stateFilePath, 'utf8').trim() : '';
+        if (!hadStateFile || !rawPrimary.startsWith(`enc:v2:${this.encryptionKeyId}:`)) {
+          needsEncryptionUpgrade = true;
+        }
+        if (fs.existsSync(this.backupFilePath)) {
+          const rawBak = fs.readFileSync(this.backupFilePath, 'utf8').trim();
+          if (rawBak && !rawBak.startsWith(`enc:v2:${this.encryptionKeyId}:`)) {
+            needsEncryptionUpgrade = true;
+          }
+        }
+      } catch {
+        needsEncryptionUpgrade = true;
+      }
+    }
+
     if (
       this.recoveredInterruptedCount > 0 ||
       this.recoveredInterruptedConversationsCount > 0 ||
       this.recoveredFromBackup ||
       bootReport.autoRepairedCount > 0 ||
-      !hadStateFile
+      !hadStateFile ||
+      needsEncryptionUpgrade
     ) {
-      this.persist();
+      this.persist(needsEncryptionUpgrade);
     }
   }
 
   isEncryptionAtRestEnabled(): boolean {
-    return this.encryptionSecret !== null;
+    if (!this.encryptionEnabled || !this.encryptionSecret) return false;
+    try {
+      if (!fs.existsSync(this.stateFilePath)) return false;
+      const head = fs.readFileSync(this.stateFilePath, 'utf8').slice(0, 64).trim();
+      return isEncryptedEnvelope(head);
+    } catch {
+      return false;
+    }
+  }
+
+  verifyStorageEncryptionAtRest(): StorageEncryptionAuditResult {
+    const inspectFile = (
+      filePath: string
+    ): { exists: boolean; format: 'enc:v2' | 'enc:v1' | 'plaintext' | 'missing'; raw: string } => {
+      if (!fs.existsSync(filePath)) {
+        return { exists: false, format: 'missing', raw: '' };
+      }
+      const raw = fs.readFileSync(filePath, 'utf8').trim();
+      if (raw.startsWith('enc:v2:')) return { exists: true, format: 'enc:v2', raw };
+      if (raw.startsWith('enc:v1:')) return { exists: true, format: 'enc:v1', raw };
+      return { exists: true, format: 'plaintext', raw };
+    };
+
+    const primary = inspectFile(this.stateFilePath);
+    const backup = inspectFile(this.backupFilePath);
+    const stateFileEncrypted = primary.exists && (primary.format === 'enc:v2' || primary.format === 'enc:v1');
+    const backupFileEncrypted =
+      !backup.exists || backup.format === 'enc:v2' || backup.format === 'enc:v1';
+
+    const plaintextMarkersRe = /"(users|conversations|passwordHash|messages|verificationTokens)"\s*:/;
+    const plaintextLeakDetected =
+      (primary.exists && (!stateFileEncrypted || plaintextMarkersRe.test(primary.raw))) ||
+      (backup.exists && (!backupFileEncrypted || plaintextMarkersRe.test(backup.raw)));
+
+    let roundTripVerified = false;
+    let failureReason: string | null = null;
+    if (this.encryptionMisconfigured) {
+      failureReason = 'ENCRYPTION_AT_REST=true without OMNIAGENT_DATA_ENCRYPTION_KEY configured.';
+    } else if (!this.encryptionEnabled || !this.encryptionSecret) {
+      failureReason = 'Encryption key not configured; storage remains unencrypted on disk.';
+    } else if (!primary.exists) {
+      failureReason = 'Primary state file does not exist on disk yet.';
+    } else if (!stateFileEncrypted || !backupFileEncrypted || plaintextLeakDetected) {
+      failureReason = 'Plaintext storage bytes or unencrypted backup detected on disk.';
+    } else {
+      const parsed = this.tryReadParsedState(this.stateFilePath);
+      if (!parsed) {
+        failureReason = 'Encrypted state file failed authenticated decryption or JSON parsing.';
+      } else {
+        roundTripVerified = true;
+      }
+    }
+
+    return {
+      envFlagEnabled: this.encryptionFlagEnabled,
+      keyConfigured: Boolean(this.encryptionSecret),
+      weakKeyWarning: this.encryptionWeakKeyWarning,
+      encryptionActive: this.isEncryptionAtRestEnabled(),
+      misconfigured: this.encryptionMisconfigured,
+      keyId: this.encryptionEnabled ? this.encryptionKeyId : null,
+      stateFileExists: primary.exists,
+      stateFileEncrypted,
+      stateEnvelopeFormat: primary.format,
+      backupFileExists: backup.exists,
+      backupFileEncrypted,
+      backupEnvelopeFormat: backup.format,
+      plaintextLeakDetected,
+      roundTripVerified,
+      failureReason,
+    };
   }
 
   getRecoveredInterruptedCount(): number {
@@ -884,10 +1040,15 @@ export class ServerWorkspaceStore {
       }
     }
     const snaps = this.listRecoverySnapshots();
+    const encAudit = this.verifyStorageEncryptionAtRest();
     return {
       stateFileExists,
       backupFileExists,
-      encryptionAtRest: this.encryptionSecret !== null,
+      encryptionAtRest: encAudit.encryptionActive && encAudit.roundTripVerified,
+      encryptionKeyId: encAudit.keyId,
+      encryptionFlagEnabled: encAudit.envFlagEnabled,
+      encryptionMisconfigured: encAudit.misconfigured,
+      encryptionVerifiedOnDisk: encAudit.roundTripVerified,
       recoveredFromBackup: this.recoveredFromBackup,
       recoveredInterruptedTasks: this.recoveredInterruptedCount,
       recoveredInterruptedConversations: this.recoveredInterruptedConversationsCount,
@@ -1044,7 +1205,7 @@ export class ServerWorkspaceStore {
       createdBy: params.createdBy.trim().slice(0, 120) || 'system',
       reason,
       sizeBytes: Buffer.byteLength(rawDisk, 'utf8'),
-      encrypted: rawDisk.startsWith('enc:v1:'),
+      encrypted: isEncryptedEnvelope(rawDisk),
       checksumSha256,
       totalUsers: this.state.users.length,
       totalConversations: (this.state.conversations ?? []).length,
@@ -1124,7 +1285,7 @@ export class ServerWorkspaceStore {
       if (!parsed) {
         return {
           valid: false,
-          error: rawDisk.startsWith('enc:v1:')
+          error: isEncryptedEnvelope(rawDisk)
             ? 'Encrypted snapshot cannot be decrypted with the current OMNIAGENT_DATA_ENCRYPTION_KEY.'
             : 'Snapshot payload failed JSON structural validation.',
         };
@@ -1193,9 +1354,14 @@ export class ServerWorkspaceStore {
       if (!rawFile) return null;
 
       let jsonText = rawFile;
-      if (rawFile.startsWith('enc:v1:')) {
-        if (!this.encryptionSecret) return null;
-        jsonText = decryptAtRest(rawFile, this.encryptionSecret);
+      if (isEncryptedEnvelope(rawFile)) {
+        if (this.encryptionKeyRing) {
+          jsonText = decryptAtRestWithKeyRing(rawFile, this.encryptionKeyRing);
+        } else if (this.encryptionSecret) {
+          jsonText = decryptAtRest(rawFile, this.encryptionSecret);
+        } else {
+          return null;
+        }
       }
 
       const parsed = JSON.parse(jsonText) as Partial<WorkspacePersistedState> | null;
@@ -1650,8 +1816,8 @@ export class ServerWorkspaceStore {
     }
   }
 
-  private persist(): void {
-    if (this.transactionDepth > 0) {
+  private persist(forceWrite = false): void {
+    if (this.transactionDepth > 0 && !forceWrite) {
       this.transactionDirty = true;
       return;
     }
@@ -1750,13 +1916,17 @@ export class ServerWorkspaceStore {
 
     const serialized = JSON.stringify(payload, null, 2);
     const nextChecksum = crypto.createHash('sha256').update(serialized).digest('hex');
-    if (this.lastIntegrityChecksum === nextChecksum && fs.existsSync(this.stateFilePath)) {
+    if (!forceWrite && this.lastIntegrityChecksum === nextChecksum && fs.existsSync(this.stateFilePath)) {
       this.skippedRedundantWrites += 1;
       return;
     }
-    const diskContent = this.encryptionSecret
-      ? encryptAtRest(serialized, this.encryptionSecret)
-      : serialized;
+    const diskContent =
+      this.encryptionEnabled && this.encryptionSecret
+        ? encryptAtRestWithKeyRing(serialized, {
+            secret: this.encryptionSecret,
+            keyId: this.encryptionKeyId,
+          })
+        : serialized;
 
     const tmpPath = `${this.stateFilePath}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
     let lastErr: unknown = null;
@@ -1770,10 +1940,27 @@ export class ServerWorkspaceStore {
         fs.closeSync(fd);
         fd = null;
 
-        // Maintain a rolling backup of the previous valid state file for crash/corruption recovery
+        // Maintain an encrypted rolling backup of the previous valid state file for crash/corruption recovery
         if (fs.existsSync(this.stateFilePath)) {
           try {
-            fs.copyFileSync(this.stateFilePath, this.backupFilePath);
+            const prevRaw = fs.readFileSync(this.stateFilePath, 'utf8').trim();
+            let bakContent = prevRaw;
+            if (this.encryptionEnabled && this.encryptionSecret) {
+              if (!prevRaw.startsWith(`enc:v2:${this.encryptionKeyId}:`)) {
+                const prevParsed = this.tryReadParsedState(this.stateFilePath);
+                const prevPlain = prevParsed ? JSON.stringify(prevParsed, null, 2) : serialized;
+                bakContent = encryptAtRestWithKeyRing(prevPlain, {
+                  secret: this.encryptionSecret,
+                  keyId: this.encryptionKeyId,
+                });
+              }
+            }
+            const bakTmp = `${this.backupFilePath}.${process.pid}.tmp`;
+            const bakFd = fs.openSync(bakTmp, 'w', 0o600);
+            fs.writeFileSync(bakFd, bakContent, 'utf8');
+            fs.fsyncSync(bakFd);
+            fs.closeSync(bakFd);
+            fs.renameSync(bakTmp, this.backupFilePath);
             this.lastBackupAt = new Date().toISOString();
           } catch {
             // Backup failure must not block atomic primary rename
@@ -4874,6 +5061,9 @@ export class ServerWorkspaceStore {
     conversationId?: string;
     detail?: string;
   }): void {
+    if (isGuestIdentityId(params.userId) || isGuestPseudoEmail(params.email)) {
+      return;
+    }
     const adminRec =
       (params.userId ? this.findSuperAdminIdentity(params.userId) : undefined) ||
       (params.email ? this.findSuperAdminIdentity(params.email) : undefined);
@@ -5141,6 +5331,7 @@ export class ServerWorkspaceStore {
     email: string;
     displayName: string;
     role: EnterpriseRole;
+    identityClass?: IdentityClass;
     sessionId: string;
     expMs: number;
   }): string {
@@ -5151,6 +5342,7 @@ export class ServerWorkspaceStore {
         email: params.email,
         name: params.displayName,
         role: params.role,
+        cls: params.identityClass ?? (params.role === 'guest' ? 'guest' : 'registered_user'),
         sid: params.sessionId,
         exp: params.expMs,
       }),
@@ -5350,6 +5542,12 @@ export class ServerWorkspaceStore {
   revokeSessionById(sessionId: string): boolean {
     const clean = sessionId.trim();
     if (!clean) return false;
+    const guestRec = this.guestSessions.get(clean);
+    if (guestRec) {
+      this.guestSessions.delete(clean);
+      this.recordRevokedSession(clean, guestRec.expiresAt);
+      return true;
+    }
     const existing = this.activeSessions.get(clean);
     const removed = this.activeSessions.delete(clean);
     this.lastSessionActivityPersistMs.delete(clean);
@@ -5365,6 +5563,17 @@ export class ServerWorkspaceStore {
     if (!refreshToken || typeof refreshToken !== 'string') return { revoked: false };
     const cleanToken = refreshToken.trim();
     if (!cleanToken) return { revoked: false };
+    for (const [sid, rec] of this.guestSessions.entries()) {
+      const matchesCurrent = verifyOpaqueToken(cleanToken, rec.refreshTokenSalt, rec.refreshTokenHash);
+      const matchesPrev =
+        Boolean(rec.previousRefreshTokenSalt && rec.previousRefreshTokenHash) &&
+        verifyOpaqueToken(cleanToken, rec.previousRefreshTokenSalt!, rec.previousRefreshTokenHash!);
+      if (matchesCurrent || matchesPrev) {
+        this.guestSessions.delete(sid);
+        this.recordRevokedSession(sid, rec.expiresAt);
+        return { revoked: true, sessionId: sid, email: rec.pseudoEmail };
+      }
+    }
     for (const [sid, rec] of this.activeSessions.entries()) {
       const matchesCurrent = verifyOpaqueToken(cleanToken, rec.refreshTokenSalt, rec.refreshTokenHash);
       const matchesPrev =
@@ -5745,6 +5954,15 @@ export class ServerWorkspaceStore {
     const nowIso = new Date(nowMs).toISOString();
     const gov = this.getSessionGovernanceSummary();
 
+    const guestRefreshResult = this.tryRefreshGuestSession(cleanToken, {
+      userAgent: params.userAgent,
+      activeInteraction: params.activeInteraction,
+      nowMs,
+    });
+    if (guestRefreshResult !== null) {
+      return guestRefreshResult;
+    }
+
     let matchedRecord: PersistedSessionRecord | null = null;
     let matchKind: 'current' | 'previous_grace' | 'reuse' | null = null;
 
@@ -6123,9 +6341,43 @@ export class ServerWorkspaceStore {
     opts?: { activeInteraction?: boolean; nowMs?: number }
   ): ActiveSessionRecord | null {
     if (!sessionId) return null;
+    const nowMs = opts?.nowMs ?? Date.now();
+    const guestRec = this.guestSessions.get(sessionId);
+    if (guestRec) {
+      const exp = isGuestSessionExpired(guestRec, nowMs);
+      if (exp.expired) {
+        this.guestSessions.delete(sessionId);
+        this.recordRevokedSession(sessionId, guestRec.expiresAt);
+        return null;
+      }
+      if (opts?.activeInteraction !== false) {
+        const nowIso = new Date(nowMs).toISOString();
+        const absMs = Date.parse(guestRec.expiresAt);
+        const nextIdleMs = Math.min(absMs, nowMs + this.guestConfig.idleTimeoutMs);
+        guestRec.lastActivityAt = nowIso;
+        guestRec.idleExpiresAt = new Date(nextIdleMs).toISOString();
+      }
+      return {
+        sessionId: guestRec.sessionId,
+        familyId: guestRec.familyId,
+        userId: guestRec.guestId,
+        tenantId: guestRec.tenantId,
+        actor: `guest#${guestRec.sessionId.slice(0, 6)}`,
+        email: guestRec.pseudoEmail,
+        displayName: guestRec.displayName,
+        role: 'guest',
+        identityClass: 'guest',
+        originalRole: 'guest',
+        issuedAt: guestRec.issuedAt,
+        expiresAt: guestRec.expiresAt,
+        idleExpiresAt: guestRec.idleExpiresAt,
+        inactivityTimeoutMs: this.guestConfig.idleTimeoutMs,
+        lastActivityAt: guestRec.lastActivityAt,
+        activityState: 'active',
+      };
+    }
     const rec = this.activeSessions.get(sessionId);
     if (!rec) return null;
-    const nowMs = opts?.nowMs ?? Date.now();
     if (Date.parse(rec.expiresAt) <= nowMs) return null;
     if (rec.idleExpiresAt && Date.parse(rec.idleExpiresAt) <= nowMs) return null;
 
@@ -6226,6 +6478,12 @@ export class ServerWorkspaceStore {
   revokeSessionToken(token: string | undefined): void {
     const verified = this.verifySessionToken(token);
     if (verified.valid && verified.sessionId) {
+      const guestRec = this.guestSessions.get(verified.sessionId);
+      if (guestRec) {
+        this.guestSessions.delete(verified.sessionId);
+        this.recordRevokedSession(verified.sessionId, guestRec.expiresAt);
+        return;
+      }
       const existing = this.activeSessions.get(verified.sessionId);
       this.activeSessions.delete(verified.sessionId);
       this.lastSessionActivityPersistMs.delete(verified.sessionId);
@@ -6279,6 +6537,7 @@ export class ServerWorkspaceStore {
     clampedByPolicy?: boolean;
     clampReason?: string | null;
     lastReauthenticatedAt?: string;
+    guestUsage?: GuestUsageSummary;
   } {
     if (!token || typeof token !== 'string') return { valid: false };
     const dotIdx = token.indexOf('.');
@@ -6304,6 +6563,7 @@ export class ServerWorkspaceStore {
         email?: string;
         name?: string;
         role?: string;
+        cls?: string;
         sid?: string;
         exp?: number;
       };
@@ -6313,6 +6573,55 @@ export class ServerWorkspaceStore {
       if (!decoded.sid || this.revokedSessionIds.has(decoded.sid)) {
         return { valid: false };
       }
+
+      // Strictly isolate guest tokens from registered-user & Super Admin lookup paths
+      if (
+        decoded.cls === 'guest' ||
+        decoded.role === 'guest' ||
+        isGuestIdentityId(decoded.uid)
+      ) {
+        const guestRec = this.guestSessions.get(decoded.sid);
+        if (!guestRec || guestRec.guestId !== decoded.uid) {
+          return { valid: false };
+        }
+        const exp = isGuestSessionExpired(guestRec, nowMs);
+        if (exp.expired) {
+          this.guestSessions.delete(decoded.sid);
+          this.recordRevokedSession(decoded.sid, guestRec.expiresAt);
+          return { valid: false };
+        }
+        return {
+          valid: true,
+          userId: guestRec.guestId,
+          tenantId: guestRec.tenantId,
+          actor: `guest#${guestRec.sessionId.slice(0, 6)}`,
+          email: guestRec.pseudoEmail,
+          displayName: guestRec.displayName,
+          role: 'guest',
+          identityClass: 'guest',
+          originalRole: 'guest',
+          isAssumingRole: false,
+          assumedRole: null,
+          assumedCustomRoleId: null,
+          assumedCustomRoleName: null,
+          assumedScope: null,
+          assumedStartedAt: null,
+          activeDelegationId: null,
+          activeDelegationScope: null,
+          activeDelegationExpiresAt: null,
+          effectivePermissions: [...ROLE_DEFINITIONS.guest.permissions],
+          status: 'active',
+          emailVerified: false,
+          createdAt: guestRec.issuedAt,
+          sessionId: guestRec.sessionId,
+          expiresAt: new Date(decoded.exp).toISOString(),
+          sessionExpiresAt: guestRec.expiresAt,
+          idleExpiresAt: guestRec.idleExpiresAt,
+          activityState: 'active',
+          guestUsage: computeGuestUsageSummary(guestRec, this.guestConfig),
+        };
+      }
+
       const activeRec = this.activeSessions.get(decoded.sid);
       if (activeRec) {
         if (Date.parse(activeRec.expiresAt) <= nowMs) {
@@ -7651,8 +7960,24 @@ export class ServerWorkspaceStore {
 
   // -------------------- Phase 2: Knowledge Management Repository --------------------
 
-  listKnowledgeDocs(): KnowledgeDocumentRecord[] {
-    return this.state.knowledgeDocs;
+  getKnowledgeVersion(): number {
+    return this.knowledgeVersion;
+  }
+
+  listKnowledgeDocs(options?: {
+    tenantId?: string;
+    includeAllTenants?: boolean;
+  }): KnowledgeDocumentRecord[] {
+    if (!options?.tenantId || options?.includeAllTenants) {
+      return this.state.knowledgeDocs;
+    }
+    const targetTenant = normalizeTenantId(options.tenantId);
+    return this.state.knowledgeDocs.filter(
+      (doc) =>
+        doc.sourceType === 'reference' ||
+        !doc.tenantId ||
+        normalizeTenantId(doc.tenantId) === targetTenant
+    );
   }
 
   getKnowledgeDoc(docId: string): KnowledgeDocumentRecord | undefined {
@@ -7660,20 +7985,25 @@ export class ServerWorkspaceStore {
   }
 
   upsertKnowledgeDoc(doc: KnowledgeDocumentRecord): KnowledgeDocumentRecord {
-    const idx = this.state.knowledgeDocs.findIndex((d) => d.id === doc.id);
+    const normalizedDoc: KnowledgeDocumentRecord = doc.tenantId
+      ? { ...doc, tenantId: normalizeTenantId(doc.tenantId) }
+      : doc;
+    const idx = this.state.knowledgeDocs.findIndex((d) => d.id === normalizedDoc.id);
     if (idx >= 0) {
-      this.state.knowledgeDocs[idx] = doc;
+      this.state.knowledgeDocs[idx] = normalizedDoc;
     } else {
-      this.state.knowledgeDocs.unshift(doc);
+      this.state.knowledgeDocs.unshift(normalizedDoc);
     }
+    this.knowledgeVersion += 1;
     this.persist();
-    return doc;
+    return normalizedDoc;
   }
 
   deleteKnowledgeDoc(docId: string): boolean {
     const before = this.state.knowledgeDocs.length;
     this.state.knowledgeDocs = this.state.knowledgeDocs.filter((d) => d.id !== docId);
     if (this.state.knowledgeDocs.length !== before) {
+      this.knowledgeVersion += 1;
       this.persist();
       return true;
     }
@@ -8756,6 +9086,161 @@ export class ServerWorkspaceStore {
     return { deleted: true };
   }
 
+  unlinkCreationReference(params: {
+    ownerEmail: string;
+    isGuest: boolean;
+    guestSessionId?: string;
+    kind: 'document' | 'image';
+    assetId: string;
+  }): number {
+    const targetId = params.assetId.trim();
+    if (!targetId) return 0;
+    let conversationsUpdated = 0;
+
+    if (params.isGuest) {
+      if (!params.guestSessionId) return 0;
+      const guestRec = this.guestSessions.get(params.guestSessionId);
+      if (!guestRec) return 0;
+      for (const conv of guestRec.conversations) {
+        let changed = false;
+        for (const msg of conv.messages) {
+          if (params.kind === 'document' && Array.isArray(msg.generatedDocuments)) {
+            const next = msg.generatedDocuments.filter((d) => d.id !== targetId);
+            if (next.length !== msg.generatedDocuments.length) {
+              msg.generatedDocuments = next.length > 0 ? next : undefined;
+              changed = true;
+            }
+          } else if (params.kind === 'image' && Array.isArray(msg.images)) {
+            const next = msg.images.filter((img) => img.id !== targetId);
+            if (next.length !== msg.images.length) {
+              msg.images = next.length > 0 ? next : undefined;
+              changed = true;
+            }
+          }
+          if (changed && !msg.text.trim() && !msg.images?.length && !msg.generatedDocuments?.length) {
+            msg.text =
+              params.kind === 'document'
+                ? '_Generated document deleted._'
+                : '_Generated image deleted._';
+          }
+        }
+        if (changed) {
+          conv.updatedAt = new Date().toISOString();
+          conversationsUpdated++;
+        }
+      }
+      return conversationsUpdated;
+    }
+
+    const cleanEmail = this.normalizeEmail(params.ownerEmail);
+    if (!cleanEmail) return 0;
+    const list = this.state.conversations ?? [];
+    for (const conv of list) {
+      if (conv.ownerEmail !== cleanEmail) continue;
+      let changed = false;
+      for (const msg of conv.messages) {
+        if (params.kind === 'document' && Array.isArray(msg.generatedDocuments)) {
+          const next = msg.generatedDocuments.filter((d) => d.id !== targetId);
+          if (next.length !== msg.generatedDocuments.length) {
+            msg.generatedDocuments = next.length > 0 ? next : undefined;
+            changed = true;
+          }
+        } else if (params.kind === 'image' && Array.isArray(msg.images)) {
+          const next = msg.images.filter((img) => img.id !== targetId);
+          if (next.length !== msg.images.length) {
+            msg.images = next.length > 0 ? next : undefined;
+            changed = true;
+          }
+        }
+        if (changed && !msg.text.trim() && !msg.images?.length && !msg.generatedDocuments?.length) {
+          msg.text =
+            params.kind === 'document'
+              ? '_Generated document deleted._'
+              : '_Generated image deleted._';
+        }
+      }
+      if (changed) {
+        conv.updatedAt = new Date().toISOString();
+        conversationsUpdated++;
+      }
+    }
+    if (conversationsUpdated > 0) {
+      this.state.conversations = list;
+      this.persist();
+    }
+    return conversationsUpdated;
+  }
+
+  renameCreationReference(params: {
+    ownerEmail: string;
+    isGuest: boolean;
+    guestSessionId?: string;
+    kind: 'document' | 'image';
+    assetId: string;
+    newTitle: string;
+    newFileName?: string;
+  }): number {
+    const targetId = params.assetId.trim();
+    if (!targetId) return 0;
+    let conversationsUpdated = 0;
+
+    const applyRename = (messages: Array<{ generatedDocuments?: Array<{ id: string; title: string; fileName: string; updatedAt?: string }>; images?: Array<{ id: string; title?: string; fileName?: string; updatedAt?: string }> }>) => {
+      let changed = false;
+      const nowIso = new Date().toISOString();
+      for (const msg of messages) {
+        if (params.kind === 'document' && Array.isArray(msg.generatedDocuments)) {
+          for (const d of msg.generatedDocuments) {
+            if (d.id === targetId) {
+              d.title = params.newTitle;
+              if (params.newFileName) d.fileName = params.newFileName;
+              d.updatedAt = nowIso;
+              changed = true;
+            }
+          }
+        } else if (params.kind === 'image' && Array.isArray(msg.images)) {
+          for (const img of msg.images) {
+            if (img.id === targetId) {
+              img.title = params.newTitle;
+              if (params.newFileName) img.fileName = params.newFileName;
+              img.updatedAt = nowIso;
+              changed = true;
+            }
+          }
+        }
+      }
+      return changed;
+    };
+
+    if (params.isGuest) {
+      if (!params.guestSessionId) return 0;
+      const guestRec = this.guestSessions.get(params.guestSessionId);
+      if (!guestRec) return 0;
+      for (const conv of guestRec.conversations) {
+        if (applyRename(conv.messages)) {
+          conv.updatedAt = new Date().toISOString();
+          conversationsUpdated++;
+        }
+      }
+      return conversationsUpdated;
+    }
+
+    const cleanEmail = this.normalizeEmail(params.ownerEmail);
+    if (!cleanEmail) return 0;
+    const list = this.state.conversations ?? [];
+    for (const conv of list) {
+      if (conv.ownerEmail !== cleanEmail) continue;
+      if (applyRename(conv.messages)) {
+        conv.updatedAt = new Date().toISOString();
+        conversationsUpdated++;
+      }
+    }
+    if (conversationsUpdated > 0) {
+      this.state.conversations = list;
+      this.persist();
+    }
+    return conversationsUpdated;
+  }
+
   /**
    * Automatically creates or updates the owner-scoped persistent conversation for an
    * autonomous task (`AutonomousOrchestrator`). Strictly strips `scheduler:` / `recovery:`
@@ -9125,6 +9610,729 @@ export class ServerWorkspaceStore {
       reassignedCount,
       fallbackRatePct: logs.length > 0 ? Math.round((fallbackCount / logs.length) * 1000) / 10 : 0,
       byAgent,
+    };
+  }
+
+  // -------------------- Isolated Temporary Guest Access & Conversion --------------------
+
+  getGuestAccessConfig(): GuestAccessConfig {
+    return { ...this.guestConfig };
+  }
+
+  configureGuestAccess(overrides: Partial<GuestAccessConfig>): GuestAccessConfig {
+    this.guestConfig = { ...this.guestConfig, ...overrides };
+    return this.getGuestAccessConfig();
+  }
+
+  getActiveGuestSessionsCount(): number {
+    this.pruneExpiredGuestSessions(Date.now());
+    return this.guestSessions.size;
+  }
+
+  private pruneExpiredGuestSessions(nowMs = Date.now()): void {
+    for (const [sid, rec] of this.guestSessions.entries()) {
+      const exp = isGuestSessionExpired(rec, nowMs);
+      if (this.revokedSessionIds.has(sid) || exp.expired) {
+        this.guestSessions.delete(sid);
+        this.revokedSessionIds.add(sid);
+      }
+    }
+  }
+
+  private findGuestByRefreshToken(
+    refreshToken: string | undefined
+  ): { rec: GuestSessionState; matchKind: 'current' | 'previous_grace' | 'reuse' } | null {
+    const clean = typeof refreshToken === 'string' ? refreshToken.trim() : '';
+    if (!clean) return null;
+    const nowMs = Date.now();
+    for (const rec of this.guestSessions.values()) {
+      if (this.revokedSessionIds.has(rec.sessionId)) continue;
+      if (verifyOpaqueToken(clean, rec.refreshTokenSalt, rec.refreshTokenHash)) {
+        return { rec, matchKind: 'current' };
+      }
+      if (
+        rec.previousRefreshTokenSalt &&
+        rec.previousRefreshTokenHash &&
+        verifyOpaqueToken(clean, rec.previousRefreshTokenSalt, rec.previousRefreshTokenHash)
+      ) {
+        const graceUntilMs = rec.previousRefreshGraceUntil
+          ? Date.parse(rec.previousRefreshGraceUntil)
+          : 0;
+        return {
+          rec,
+          matchKind: graceUntilMs > nowMs ? 'previous_grace' : 'reuse',
+        };
+      }
+      if (
+        Array.isArray(rec.retiredTokenHashes) &&
+        rec.retiredTokenHashes.some((entry) => verifyOpaqueToken(clean, entry.salt, entry.hash))
+      ) {
+        return { rec, matchKind: 'reuse' };
+      }
+    }
+    return null;
+  }
+
+  startOrResumeGuestSession(params?: {
+    existingAccessToken?: string;
+    existingRefreshToken?: string;
+    userAgent?: string | null;
+    ipAddress?: string | null;
+    nowMs?: number;
+  }): {
+    token: string;
+    refreshToken: string;
+    userId: string;
+    tenantId: string;
+    actor: string;
+    email: string;
+    displayName: string;
+    role: 'guest';
+    identityClass: 'guest';
+    originalRole: 'guest';
+    isAssumingRole: false;
+    assumedRole: null;
+    assumedCustomRoleId: null;
+    assumedCustomRoleName: null;
+    assumedScope: null;
+    assumedStartedAt: null;
+    activeDelegationId: null;
+    activeDelegationScope: null;
+    activeDelegationExpiresAt: null;
+    effectivePermissions: EnterprisePermission[];
+    status: UserAccountStatus;
+    emailVerified: false;
+    createdAt: string;
+    sessionId: string;
+    expiresAt: string;
+    sessionExpiresAt: string;
+    idleExpiresAt: string;
+    activityState: SessionActivityState;
+    guestUsage: GuestUsageSummary;
+    resumed: boolean;
+  } {
+    const nowMs = params?.nowMs ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    this.pruneExpiredGuestSessions(nowMs);
+
+    // Prevent duplicate guest identities if caller already holds a valid active guest session
+    let existingGuest: GuestSessionState | undefined;
+    if (params?.existingAccessToken) {
+      const verified = this.verifySessionToken(params.existingAccessToken);
+      if (verified.valid && verified.identityClass === 'guest' && verified.sessionId) {
+        existingGuest = this.guestSessions.get(verified.sessionId);
+      }
+    }
+    if (!existingGuest && params?.existingRefreshToken) {
+      const found = this.findGuestByRefreshToken(params.existingRefreshToken);
+      if (found && found.matchKind === 'current' && !isGuestSessionExpired(found.rec, nowMs).expired) {
+        existingGuest = found.rec;
+      }
+    }
+
+    const device = parseDeviceInfoFromHeaders({
+      userAgent: params?.userAgent,
+      ipAddress: params?.ipAddress,
+    });
+
+    if (existingGuest) {
+      const absMs = Date.parse(existingGuest.expiresAt);
+      const accessExpMs = Math.min(absMs, nowMs + this.guestConfig.accessTokenTtlMs);
+      const idleExpMs = Math.min(absMs, nowMs + this.guestConfig.idleTimeoutMs);
+      existingGuest.lastActivityAt = nowIso;
+      existingGuest.idleExpiresAt = new Date(idleExpMs).toISOString();
+
+      const refreshToken = crypto.randomBytes(32).toString('base64url');
+      const refreshTokenSalt = crypto.randomBytes(16).toString('hex');
+      const refreshTokenHash = hashOpaqueToken(refreshToken, refreshTokenSalt);
+      existingGuest.previousRefreshTokenSalt = existingGuest.refreshTokenSalt;
+      existingGuest.previousRefreshTokenHash = existingGuest.refreshTokenHash;
+      existingGuest.previousRefreshGraceUntil = new Date(
+        nowMs + REFRESH_TOKEN_RACE_GRACE_MS
+      ).toISOString();
+      existingGuest.refreshTokenSalt = refreshTokenSalt;
+      existingGuest.refreshTokenHash = refreshTokenHash;
+
+      const accessToken = this.signAccessToken({
+        userId: existingGuest.guestId,
+        tenantId: existingGuest.tenantId,
+        email: existingGuest.pseudoEmail,
+        displayName: existingGuest.displayName,
+        role: 'guest',
+        identityClass: 'guest',
+        sessionId: existingGuest.sessionId,
+        expMs: accessExpMs,
+      });
+
+      return {
+        token: accessToken,
+        refreshToken,
+        userId: existingGuest.guestId,
+        tenantId: existingGuest.tenantId,
+        actor: `guest#${existingGuest.sessionId.slice(0, 6)}`,
+        email: existingGuest.pseudoEmail,
+        displayName: existingGuest.displayName,
+        role: 'guest',
+        identityClass: 'guest',
+        originalRole: 'guest',
+        isAssumingRole: false,
+        assumedRole: null,
+        assumedCustomRoleId: null,
+        assumedCustomRoleName: null,
+        assumedScope: null,
+        assumedStartedAt: null,
+        activeDelegationId: null,
+        activeDelegationScope: null,
+        activeDelegationExpiresAt: null,
+        effectivePermissions: [...ROLE_DEFINITIONS.guest.permissions],
+        status: 'active',
+        emailVerified: false,
+        createdAt: existingGuest.issuedAt,
+        sessionId: existingGuest.sessionId,
+        expiresAt: new Date(accessExpMs).toISOString(),
+        sessionExpiresAt: existingGuest.expiresAt,
+        idleExpiresAt: existingGuest.idleExpiresAt,
+        activityState: 'active',
+        guestUsage: computeGuestUsageSummary(existingGuest, this.guestConfig),
+        resumed: true,
+      };
+    }
+
+    // Prevent excessive concurrent guest sessions from the same network prefix
+    const samePrefix = [...this.guestSessions.values()].filter(
+      (g) => g.ipPrefix === device.ipPrefix
+    );
+    if (samePrefix.length >= this.guestConfig.maxConcurrentSessionsPerIp) {
+      const oldest = [...samePrefix].sort(
+        (a, b) => Date.parse(a.lastActivityAt) - Date.parse(b.lastActivityAt)
+      )[0];
+      if (oldest) {
+        this.guestSessions.delete(oldest.sessionId);
+        this.revokedSessionIds.add(oldest.sessionId);
+      }
+    }
+
+    let guestId = `gst_${crypto.randomBytes(10).toString('hex')}`;
+    while ([...this.guestSessions.values()].some((g) => g.guestId === guestId)) {
+      guestId = `gst_${crypto.randomBytes(10).toString('hex')}`;
+    }
+    const sessionId = crypto.randomBytes(12).toString('hex');
+    const familyId = `gfam_${crypto.randomBytes(10).toString('hex')}`;
+    const pseudoEmail = buildGuestPseudoEmail(guestId);
+
+    const absExpMs = nowMs + this.guestConfig.absoluteTtlMs;
+    const accessExpMs = Math.min(absExpMs, nowMs + this.guestConfig.accessTokenTtlMs);
+    const idleExpMs = Math.min(absExpMs, nowMs + this.guestConfig.idleTimeoutMs);
+
+    const refreshToken = crypto.randomBytes(32).toString('base64url');
+    const refreshTokenSalt = crypto.randomBytes(16).toString('hex');
+    const refreshTokenHash = hashOpaqueToken(refreshToken, refreshTokenSalt);
+    const userAgentHash = params?.userAgent
+      ? crypto.createHash('sha256').update(params.userAgent.slice(0, 400)).digest('hex').slice(0, 16)
+      : undefined;
+
+    const record: GuestSessionState = {
+      guestId,
+      sessionId,
+      familyId,
+      pseudoEmail,
+      displayName: 'Guest',
+      role: 'guest',
+      identityClass: 'guest',
+      tenantId: GUEST_TENANT_ID,
+      issuedAt: nowIso,
+      expiresAt: new Date(absExpMs).toISOString(),
+      idleExpiresAt: new Date(idleExpMs).toISOString(),
+      lastActivityAt: nowIso,
+      messageCount: 0,
+      tokensUsed: 0,
+      ipPrefix: device.ipPrefix,
+      userAgentHash,
+      refreshTokenSalt,
+      refreshTokenHash,
+      retiredTokenHashes: [],
+      transferredConversationIds: [],
+      conversations: [],
+    };
+    this.guestSessions.set(sessionId, record);
+
+    const token = this.signAccessToken({
+      userId: guestId,
+      tenantId: GUEST_TENANT_ID,
+      email: pseudoEmail,
+      displayName: 'Guest',
+      role: 'guest',
+      identityClass: 'guest',
+      sessionId,
+      expMs: accessExpMs,
+    });
+
+    return {
+      token,
+      refreshToken,
+      userId: guestId,
+      tenantId: GUEST_TENANT_ID,
+      actor: `guest#${sessionId.slice(0, 6)}`,
+      email: pseudoEmail,
+      displayName: 'Guest',
+      role: 'guest',
+      identityClass: 'guest',
+      originalRole: 'guest',
+      isAssumingRole: false,
+      assumedRole: null,
+      assumedCustomRoleId: null,
+      assumedCustomRoleName: null,
+      assumedScope: null,
+      assumedStartedAt: null,
+      activeDelegationId: null,
+      activeDelegationScope: null,
+      activeDelegationExpiresAt: null,
+      effectivePermissions: [...ROLE_DEFINITIONS.guest.permissions],
+      status: 'active',
+      emailVerified: false,
+      createdAt: nowIso,
+      sessionId,
+      expiresAt: new Date(accessExpMs).toISOString(),
+      sessionExpiresAt: record.expiresAt,
+      idleExpiresAt: record.idleExpiresAt,
+      activityState: 'active',
+      guestUsage: computeGuestUsageSummary(record, this.guestConfig),
+      resumed: false,
+    };
+  }
+
+  private tryRefreshGuestSession(
+    cleanRefreshToken: string,
+    opts: { userAgent?: string | null; activeInteraction?: boolean; nowMs: number }
+  ): ReturnType<ServerWorkspaceStore['refreshSessionWithToken']> | null {
+    const found = this.findGuestByRefreshToken(cleanRefreshToken);
+    if (!found) return null;
+
+    const { rec, matchKind } = found;
+    if (matchKind === 'previous_grace') {
+      return {
+        ok: false,
+        code: 'REFRESH_RACE_RETRY',
+        message: 'Session refresh already completed in another tab. Retrying.',
+        retryable: true,
+      };
+    }
+    if (matchKind === 'reuse') {
+      this.guestSessions.delete(rec.sessionId);
+      this.recordRevokedSession(rec.sessionId, rec.expiresAt);
+      return {
+        ok: false,
+        code: 'TOKEN_REUSE_DETECTED',
+        message: 'Guest session terminated due to token reuse.',
+        affectedEmail: rec.pseudoEmail,
+        revokedCount: 1,
+      };
+    }
+
+    const exp = isGuestSessionExpired(rec, opts.nowMs);
+    if (exp.expired) {
+      this.guestSessions.delete(rec.sessionId);
+      this.recordRevokedSession(rec.sessionId, rec.expiresAt);
+      return {
+        ok: false,
+        code: exp.reason === 'idle_timeout' ? 'SESSION_IDLE_EXPIRED' : 'SESSION_EXPIRED',
+        message:
+          exp.reason === 'idle_timeout'
+            ? 'Your guest session expired due to inactivity. Continue as Guest again or register for free.'
+            : 'Your guest preview session expired. Register for free to unlock your complete AI workspace.',
+      };
+    }
+
+    const absMs = Date.parse(rec.expiresAt);
+    const accessExpMs = Math.min(absMs, opts.nowMs + this.guestConfig.accessTokenTtlMs);
+    if (opts.activeInteraction === true) {
+      rec.lastActivityAt = new Date(opts.nowMs).toISOString();
+      rec.idleExpiresAt = new Date(
+        Math.min(absMs, opts.nowMs + this.guestConfig.idleTimeoutMs)
+      ).toISOString();
+    }
+
+    const nextRefresh = crypto.randomBytes(32).toString('base64url');
+    const nextSalt = crypto.randomBytes(16).toString('hex');
+    const nextHash = hashOpaqueToken(nextRefresh, nextSalt);
+    rec.retiredTokenHashes = [
+      ...(rec.retiredTokenHashes ?? []).slice(-5),
+      { salt: rec.refreshTokenSalt, hash: rec.refreshTokenHash },
+    ];
+    rec.previousRefreshTokenSalt = rec.refreshTokenSalt;
+    rec.previousRefreshTokenHash = rec.refreshTokenHash;
+    rec.previousRefreshGraceUntil = new Date(
+      opts.nowMs + REFRESH_TOKEN_RACE_GRACE_MS
+    ).toISOString();
+    rec.refreshTokenSalt = nextSalt;
+    rec.refreshTokenHash = nextHash;
+
+    const accessToken = this.signAccessToken({
+      userId: rec.guestId,
+      tenantId: rec.tenantId,
+      email: rec.pseudoEmail,
+      displayName: rec.displayName,
+      role: 'guest',
+      identityClass: 'guest',
+      sessionId: rec.sessionId,
+      expMs: accessExpMs,
+    });
+
+    return {
+      ok: true,
+      token: accessToken,
+      refreshToken: nextRefresh,
+      userId: rec.guestId,
+      tenantId: rec.tenantId,
+      actor: `guest#${rec.sessionId.slice(0, 6)}`,
+      email: rec.pseudoEmail,
+      displayName: rec.displayName,
+      role: 'guest',
+      identityClass: 'guest',
+      originalRole: 'guest',
+      isAssumingRole: false,
+      assumedRole: null,
+      assumedCustomRoleId: null,
+      assumedCustomRoleName: null,
+      assumedScope: null,
+      assumedStartedAt: null,
+      activeDelegationId: null,
+      activeDelegationScope: null,
+      activeDelegationExpiresAt: null,
+      effectivePermissions: [...ROLE_DEFINITIONS.guest.permissions],
+      status: 'active',
+      emailVerified: false,
+      createdAt: rec.issuedAt,
+      sessionId: rec.sessionId,
+      expiresAt: new Date(accessExpMs).toISOString(),
+      sessionExpiresAt: rec.expiresAt,
+      idleExpiresAt: rec.idleExpiresAt,
+      inactivityTimeoutMs: this.guestConfig.idleTimeoutMs,
+      durationPreset: '1h',
+      effectivePreset: '1h',
+      clampedByPolicy: false,
+      clampReason: null,
+      activityState: 'active',
+      mfaEnabled: false,
+      mfaRequiredByPolicy: false,
+      suspicious: false,
+      suspiciousReasons: [],
+    };
+  }
+
+  getGuestUsageForSession(sessionId: string | undefined): GuestUsageSummary | null {
+    if (!sessionId) return null;
+    const rec = this.guestSessions.get(sessionId);
+    if (!rec) return null;
+    return computeGuestUsageSummary(rec, this.guestConfig);
+  }
+
+  checkAndConsumeGuestChatTurn(params: {
+    sessionId: string | undefined;
+    addMessages?: number;
+    nowMs?: number;
+  }): {
+    allowed: boolean;
+    code?: 'GUEST_SESSION_EXPIRED' | 'GUEST_LIMIT_REACHED';
+    reason?: string;
+    usage?: GuestUsageSummary;
+  } {
+    if (!params.sessionId) {
+      return {
+        allowed: false,
+        code: 'GUEST_SESSION_EXPIRED',
+        reason: 'Guest session not found. Please continue as guest again or register for free.',
+      };
+    }
+    const rec = this.guestSessions.get(params.sessionId);
+    if (!rec) {
+      return {
+        allowed: false,
+        code: 'GUEST_SESSION_EXPIRED',
+        reason: 'Guest session expired or closed. Please continue as guest again or register for free.',
+      };
+    }
+    const nowMs = params.nowMs ?? Date.now();
+    const check = checkGuestUsageAllowance(rec, this.guestConfig, {
+      addMessages: params.addMessages ?? 1,
+      nowMs,
+    });
+    if (!check.allowed) {
+      if (check.code === 'GUEST_SESSION_EXPIRED') {
+        this.guestSessions.delete(rec.sessionId);
+        this.revokedSessionIds.add(rec.sessionId);
+      }
+      return check;
+    }
+    const addCount = Math.max(0, params.addMessages ?? 1);
+    rec.messageCount += addCount;
+    const absMs = Date.parse(rec.expiresAt);
+    rec.lastActivityAt = new Date(nowMs).toISOString();
+    rec.idleExpiresAt = new Date(
+      Math.min(absMs, nowMs + this.guestConfig.idleTimeoutMs)
+    ).toISOString();
+    return {
+      allowed: true,
+      usage: computeGuestUsageSummary(rec, this.guestConfig),
+    };
+  }
+
+  refundGuestChatTurn(sessionId: string | undefined, count = 1): void {
+    if (!sessionId) return;
+    const rec = this.guestSessions.get(sessionId);
+    if (!rec) return;
+    rec.messageCount = Math.max(0, rec.messageCount - Math.max(0, count));
+  }
+
+  recordGuestChatTokens(sessionId: string | undefined, tokens: number): GuestUsageSummary | null {
+    if (!sessionId) return null;
+    const rec = this.guestSessions.get(sessionId);
+    if (!rec) return null;
+    if (Number.isFinite(tokens) && tokens > 0) {
+      rec.tokensUsed += Math.round(tokens);
+    }
+    return computeGuestUsageSummary(rec, this.guestConfig);
+  }
+
+  listGuestConversations(sessionId: string | undefined): GuestConversationRecord[] {
+    if (!sessionId) return [];
+    const rec = this.guestSessions.get(sessionId);
+    if (!rec) return [];
+    return rec.conversations.map((c) => ({ ...c, messages: [...c.messages] }));
+  }
+
+  upsertGuestConversation(params: {
+    sessionId: string | undefined;
+    conversationId: string;
+    raw: {
+      title?: unknown;
+      messages?: unknown;
+      pinned?: unknown;
+      createdAt?: unknown;
+      updatedAt?: unknown;
+    };
+    nowMs?: number;
+  }):
+    | { ok: true; record: GuestConversationRecord; usage: GuestUsageSummary }
+    | { ok: false; status: 400 | 401 | 403; error: string; code: string } {
+    if (!params.sessionId) {
+      return { ok: false, status: 401, error: 'Active guest session required.', code: 'GUEST_SESSION_EXPIRED' };
+    }
+    const nowMs = params.nowMs ?? Date.now();
+    const rec = this.guestSessions.get(params.sessionId);
+    if (!rec || isGuestSessionExpired(rec, nowMs).expired) {
+      if (rec) {
+        this.guestSessions.delete(rec.sessionId);
+        this.revokedSessionIds.add(rec.sessionId);
+      }
+      return { ok: false, status: 401, error: 'Guest session expired.', code: 'GUEST_SESSION_EXPIRED' };
+    }
+    const result = upsertGuestConversationRecord({
+      session: rec,
+      conversationId: params.conversationId,
+      raw: params.raw,
+      config: this.guestConfig,
+      nowMs,
+    });
+    if (!result.ok) return result;
+    const absMs = Date.parse(rec.expiresAt);
+    rec.lastActivityAt = new Date(nowMs).toISOString();
+    rec.idleExpiresAt = new Date(
+      Math.min(absMs, nowMs + this.guestConfig.idleTimeoutMs)
+    ).toISOString();
+    return {
+      ok: true,
+      record: result.record,
+      usage: computeGuestUsageSummary(rec, this.guestConfig),
+    };
+  }
+
+  deleteGuestConversation(sessionId: string | undefined, conversationId: string): boolean {
+    if (!sessionId) return false;
+    const rec = this.guestSessions.get(sessionId);
+    if (!rec) return false;
+    const prevLen = rec.conversations.length;
+    rec.conversations = rec.conversations.filter((c) => c.id !== conversationId);
+    return rec.conversations.length !== prevLen;
+  }
+
+  revokeGuestSession(params: {
+    guestToken?: string;
+    refreshToken?: string;
+    sessionId?: string;
+  }): boolean {
+    let sid = params.sessionId?.trim();
+    if (!sid && params.guestToken) {
+      const verified = this.verifySessionToken(params.guestToken);
+      if (verified.valid && verified.identityClass === 'guest' && verified.sessionId) {
+        sid = verified.sessionId;
+      }
+    }
+    if (!sid && params.refreshToken) {
+      const found = this.findGuestByRefreshToken(params.refreshToken);
+      if (found) sid = found.rec.sessionId;
+    }
+    if (!sid) return false;
+    const rec = this.guestSessions.get(sid);
+    if (!rec) return false;
+    rec.conversations = [];
+    this.guestSessions.delete(sid);
+    this.recordRevokedSession(sid, rec.expiresAt);
+    return true;
+  }
+
+  convertGuestSessionToRegisteredUser(params: {
+    guestToken?: string;
+    guestRefreshToken?: string;
+    targetUserId?: string;
+    targetEmail: string;
+    decision: GuestConversionDecision;
+    consent: boolean;
+    conversationIds?: string[];
+    nowMs?: number;
+  }):
+    | {
+        ok: true;
+        action: 'transferred' | 'fresh' | 'no_guest_session';
+        transferredCount: number;
+        skippedDuplicateCount: number;
+        transferredConversations: PersistedConversationRecord[];
+        revokedGuestSessionId?: string;
+        guestId?: string;
+      }
+    | { ok: false; status: 400 | 403 | 404 | 409; code: string; error: string } {
+    const cleanTargetEmail = this.normalizeEmail(params.targetEmail);
+    const targetUser = this.state.users.find(
+      (u) =>
+        u.email === cleanTargetEmail &&
+        (!params.targetUserId || u.id === params.targetUserId)
+    );
+    if (!targetUser) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'REGISTERED_USER_REQUIRED',
+        error: 'Verified registered account is required to complete guest conversion.',
+      };
+    }
+    if (targetUser.emailVerified === false || targetUser.status !== 'active') {
+      return {
+        ok: false,
+        status: 403,
+        code: 'ACCOUNT_NOT_VERIFIED',
+        error: 'Please verify your email address before transferring guest conversations.',
+      };
+    }
+
+    // Verify guest session ownership cryptographically via signed guestToken OR matching refresh cookie
+    const nowMs = params.nowMs ?? Date.now();
+    let guestRec: GuestSessionState | undefined;
+    if (params.guestToken) {
+      const verified = this.verifySessionToken(params.guestToken);
+      if (verified.valid && verified.identityClass === 'guest' && verified.sessionId) {
+        guestRec = this.guestSessions.get(verified.sessionId);
+      } else {
+        return {
+          ok: false,
+          status: 403,
+          code: 'INVALID_GUEST_PROOF',
+          error: 'Guest session proof is invalid, expired, or already converted.',
+        };
+      }
+    }
+    if (!guestRec && params.guestRefreshToken) {
+      const found = this.findGuestByRefreshToken(params.guestRefreshToken);
+      if (found && found.matchKind === 'current') {
+        guestRec = found.rec;
+      }
+    }
+
+    if (!guestRec) {
+      return {
+        ok: true,
+        action: 'no_guest_session',
+        transferredCount: 0,
+        skippedDuplicateCount: 0,
+        transferredConversations: [],
+      };
+    }
+
+    const exp = isGuestSessionExpired(guestRec, nowMs);
+    if (exp.expired) {
+      this.guestSessions.delete(guestRec.sessionId);
+      this.revokedSessionIds.add(guestRec.sessionId);
+      return {
+        ok: false,
+        status: exp.reason === 'converted' ? 409 : 403,
+        code: exp.reason === 'converted' ? 'GUEST_ALREADY_CONVERTED' : 'GUEST_SESSION_EXPIRED',
+        error:
+          exp.reason === 'converted'
+            ? 'This guest session was already converted.'
+            : 'The guest session expired before transfer.',
+      };
+    }
+
+    const existingKeys = new Set(
+      (this.state.conversations ?? [])
+        .filter((c) => c.ownerEmail === targetUser.email && c.idempotencyKey)
+        .map((c) => c.idempotencyKey!)
+    );
+
+    const prep = prepareGuestConversationTransfer({
+      session: guestRec,
+      decision: params.decision,
+      consent: params.consent,
+      conversationIds: params.conversationIds,
+      targetUserId: targetUser.id,
+      targetEmail: targetUser.email,
+      targetTenantId: normalizeTenantId(targetUser.tenantId),
+      existingUserConversationIdempotencyKeys: existingKeys,
+      nowMs,
+    });
+
+    if (!prep.ok) {
+      return prep;
+    }
+
+    const { result } = prep;
+    if (result.action === 'transferred' && result.recordsToPersist.length > 0) {
+      const list = this.state.conversations ?? [];
+      for (const conv of result.recordsToPersist) {
+        list.unshift(conv);
+      }
+      this.state.conversations = retainFairConversations(list, MAX_CONVERSATIONS_STORED);
+      guestRec.transferredConversationIds.push(...result.transferredGuestConversationIds);
+      const uIdx = this.state.users.findIndex((u) => u.id === targetUser.id);
+      if (uIdx >= 0) {
+        const userRec = this.state.users[uIdx];
+        const ownedCount = (this.state.conversations ?? []).filter(
+          (c) => c.ownerEmail === targetUser.email
+        ).length;
+        this.state.users[uIdx] = {
+          ...userRec,
+          totalConversations: Math.max(userRec.totalConversations ?? 0, ownedCount),
+          lastActiveAt: new Date(nowMs).toISOString(),
+        };
+      }
+      this.persist();
+    }
+
+    // Terminate & purge the temporary guest session cleanly so old guest token cannot be reused
+    const revokedSid = guestRec.sessionId;
+    guestRec.convertedToUserId = targetUser.id;
+    guestRec.convertedAt = new Date(nowMs).toISOString();
+    guestRec.conversations = [];
+    this.guestSessions.delete(revokedSid);
+    this.recordRevokedSession(revokedSid, guestRec.expiresAt);
+
+    return {
+      ok: true,
+      action: result.action,
+      transferredCount: result.recordsToPersist.length,
+      skippedDuplicateCount: result.skippedDuplicateCount,
+      transferredConversations: result.recordsToPersist,
+      revokedGuestSessionId: revokedSid,
+      guestId: guestRec.guestId,
     };
   }
 }

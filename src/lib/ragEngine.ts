@@ -54,6 +54,7 @@ export interface KnowledgeChunk {
 
 export interface KnowledgeDocumentRecord {
   id: string;
+  tenantId?: string;
   title: string;
   fileName: string;
   format: string;
@@ -79,8 +80,13 @@ export interface RagFilterOptions {
   businessProcess?: string;
   includeOutdated?: boolean;
   allowedClassifications?: Array<'public' | 'internal' | 'confidential' | 'restricted'>;
+  tenantId?: string;
   limit?: number;
   minScore?: number;
+  maxChunksPerDoc?: number;
+  deduplicate?: boolean;
+  rerank?: boolean;
+  allowLowScore?: boolean;
 }
 
 export interface RagRetrievedChunk {
@@ -101,9 +107,13 @@ export interface RagRetrievedChunk {
   keywordScore: number;
   semanticScore: number;
   combinedScore: number;
+  rerankScore?: number;
+  queryCoverageRatio?: number;
   retrievalMode: 'hybrid_embedding' | 'hybrid_lexical';
   referenceCode: string;
 }
+
+export type RagConfidenceLevel = 'high' | 'medium' | 'low' | 'insufficient';
 
 export interface RagQueryResult {
   query: string;
@@ -116,6 +126,14 @@ export interface RagQueryResult {
   results: RagRetrievedChunk[];
   outdatedWarnings: string[];
   missingCoverageNotice: string | null;
+  contextRelevanceScore?: number;
+  precisionScore?: number;
+  completenessScore?: number;
+  confidenceLevel?: RagConfidenceLevel;
+  rejectedLowConfidenceCount?: number;
+  deduplicatedCount?: number;
+  tokenEstimate?: number;
+  lowConfidenceAbstention?: boolean;
 }
 
 export type KnowledgeQualityIssueType = 'outdated' | 'conflict' | 'incomplete' | 'duplicate';
@@ -156,15 +174,71 @@ export const KNOWLEDGE_PLATFORMS: Array<{ id: KnowledgePlatform; label: string }
   { id: 'general', label: 'General Enterprise' },
 ];
 
-const VECTOR_DIMS = 96;
+const VECTOR_DIMS = 128;
 
 const RAG_STOP_WORDS = new Set([
-  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'have', 'about',
-  'what', 'when', 'where', 'which', 'will', 'would', 'could', 'should', 'can', 'does',
-  'are', 'was', 'were', 'been', 'being', 'has', 'had', 'not', 'but', 'all', 'any', 'how',
-  'why', 'who', 'our', 'their', 'they', 'them', 'then', 'than', 'also', 'only', 'just',
+  'in', 'to', 'of', 'on', 'at', 'by', 'as', 'is', 'it', 'be', 'do', 'we', 'or', 'an', 'if', 'so', 'no', 'up',
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'have', 'about', 'out', 'per', 'via',
+  'what', 'when', 'where', 'which', 'will', 'would', 'could', 'should', 'can', 'does', 'did', 'its', 'may',
+  'are', 'was', 'were', 'been', 'being', 'has', 'had', 'not', 'but', 'all', 'any', 'how', 'get', 'got',
+  'why', 'who', 'our', 'their', 'they', 'them', 'then', 'than', 'also', 'only', 'just', 'off', 'etc',
   'more', 'most', 'very', 'some', 'such', 'use', 'used', 'using', 'please', 'help', 'explain',
+  'tell', 'show', 'give', 'need', 'want', 'make', 'find', 'list', 'know', 'check', 'look',
 ]);
+
+const GENERIC_LOW_SIGNAL_TERMS = new Set([
+  'integration', 'integrations', 'system', 'systems', 'process', 'processes', 'error', 'errors',
+  'failure', 'failures', 'failed', 'guide', 'standard', 'standards', 'security', 'data', 'config',
+  'configuration', 'setup', 'issue', 'issues', 'policy', 'policies', 'cloud', 'workflow', 'workflows',
+  'report', 'reports', 'document', 'documentation', 'architecture', 'design', 'pattern', 'patterns',
+  'rule', 'rules', 'best', 'practice', 'practices', 'enterprise', 'team', 'user', 'users',
+]);
+
+const SYNONYM_EXPANSION_MAP: Record<string, string[]> = {
+  oauth: ['authentication', 'bearer', 'token', 'client'],
+  oauth2: ['oauth', 'authentication', 'bearer', 'token'],
+  auth: ['authentication', 'oauth', 'x.509', 'saml', 'mtls'],
+  authentication: ['oauth', 'x.509', 'ws-security', 'saml', 'mtls'],
+  isu: ['integration', 'issg', 'authentication', 'user'],
+  issg: ['isu', 'domain', 'security'],
+  bp: ['business', 'approval', 'entry', 'completion'],
+  eib: ['outbound', 'inbound', 'xml', 'sequence-generator'],
+  rca: ['root-cause', 'triage', 'failure', 'validation'],
+  sla: ['resolution', 'hours', 'minutes', 'tier-1'],
+  retry: ['retries', 'backoff', '429', '503', 'transient', 'replay'],
+  retries: ['retry', 'backoff', '429', '503', 'transient'],
+  throttling: ['429', '503', 'backoff', 'retries', 'transient'],
+  outage: ['failure', '503', 'error', 'triage'],
+  outages: ['failure', '503', 'error', 'triage'],
+  connector: ['connectors', 'eib', 'studio', 'integration'],
+  connectors: ['connector', 'eib', 'studio', 'integration'],
+  onboarding: ['hire', 'lifecycle', 'hrsd', 'provisioning'],
+  offboarding: ['lifecycle', 'hrsd', 'retire'],
+  payroll: ['peci', 'picof', 'compensation', 'eib'],
+  peci: ['payroll', 'tier-1', '4', 'hours'],
+  picof: ['payroll', 'peci'],
+  clean: ['odata', 'btp', 'released', 'side-by-side'],
+  journal: ['fico', 'xblnr', 'balancing', 'g/l', 'idempotency'],
+  idoc: ['51', '56', 'replay', 'ariba'],
+  cmdb: ['csdm', 'acl', 'technical', 'services'],
+  hrsd: ['lifecycle', 'onboarding', 'servicenow', 'import', 'transform'],
+  encryption: ['aes', 'encrypted', 'tls', 'credential', 'secret'],
+  encrypt: ['aes', 'encrypted', 'credential', 'secret'],
+  credential: ['oauth', 'secret', 'alias', 'encrypted'],
+  credentials: ['oauth', 'secret', 'alias', 'encrypted'],
+  supervisory: ['position', 'job', 'cost-center', 'staffing'],
+  retention: ['years', 'audit', 'compliance', 'history'],
+  approval: ['approvals', 'cab', 'change', 'levels'],
+};
+
+const PLATFORM_HINT_TERMS: Array<{ platform: KnowledgePlatform; re: RegExp }> = [
+  { platform: 'workday', re: /\b(workday|isu|issg|eib|peci|picof|supervisory\s+org)\b/i },
+  { platform: 'sap', re: /\b(sap\b|s\/4hana|btp|fico|idoc|xblnr|ariba|abap|cap\/rap)\b/i },
+  { platform: 'servicenow', re: /\b(servicenow|hrsd|itsm|integrationhub|cmdb|csdm|transform\s+map)\b/i },
+  { platform: 'salesforce', re: /\b(salesforce|apex|soql|lwc|governor\s+limits)\b/i },
+  { platform: 'oracle', re: /\b(oracle\s+fusion|otbi|hdl|hsdl|oic)\b/i },
+  { platform: 'dynamics365', re: /\b(dynamics\s*365|d365|dataverse|dual-write)\b/i },
+];
 
 export function tokenizeRagText(input: string): string[] {
   return (input || '')
@@ -330,8 +404,20 @@ export function chunkDocumentText(params: {
       } else {
         if (buffer) {
           rawChunks.push({ heading: section.heading, text: buffer });
-          const tail = overlapChars > 0 ? buffer.slice(-overlapChars).trim() : '';
-          buffer = tail && tail.length + para.length + 1 <= targetChars ? `${tail}\n${para}` : '';
+          let tail = '';
+          if (overlapChars > 0 && buffer.length > overlapChars) {
+            const rawStart = buffer.length - overlapChars;
+            const sentenceSnap = buffer.indexOf('. ', rawStart);
+            const wordSnap = buffer.indexOf(' ', rawStart);
+            const cleanStart =
+              sentenceSnap !== -1 && sentenceSnap < buffer.length - 24
+                ? sentenceSnap + 2
+                : wordSnap !== -1 && wordSnap < buffer.length - 12
+                  ? wordSnap + 1
+                  : rawStart;
+            tail = buffer.slice(cleanStart).trim();
+          }
+          buffer = tail && tail.length + para.length + 2 <= targetChars ? `${tail}\n\n${para}` : '';
           if (buffer) continue;
         }
         // Oversized single paragraph: slice cleanly near sentence/word boundary
@@ -352,17 +438,28 @@ export function chunkDocumentText(params: {
             rawChunks.push({ heading: section.heading, text: slice });
           }
           if (end >= para.length) break;
-          cursor = Math.max(cursor + 1, end - overlapChars);
+          const rawNext = Math.max(cursor + 1, end - overlapChars);
+          const nextWord = para.indexOf(' ', rawNext);
+          cursor = nextWord !== -1 && nextWord < end ? nextWord + 1 : rawNext;
         }
       }
     }
     if (buffer && rawChunks.length < maxChunks) {
-      rawChunks.push({ heading: section.heading, text: buffer });
+      if (
+        buffer.length < 85 &&
+        rawChunks.length > 0 &&
+        rawChunks[rawChunks.length - 1].heading === section.heading &&
+        rawChunks[rawChunks.length - 1].text.length + buffer.length + 2 <= targetChars + 180
+      ) {
+        rawChunks[rawChunks.length - 1].text = `${rawChunks[rawChunks.length - 1].text}\n\n${buffer}`;
+      } else {
+        rawChunks.push({ heading: section.heading, text: buffer });
+      }
     }
   }
 
   return rawChunks.slice(0, maxChunks).map((chunk, idx) => {
-    const searchable = `${params.documentTitle} ${chunk.heading} ${params.metadata.platform} ${params.metadata.module} ${params.metadata.businessProcess} ${chunk.text}`;
+    const searchable = `${params.documentTitle} ${chunk.heading} ${params.metadata.platform} ${params.metadata.module} ${params.metadata.businessProcess} ${(params.metadata.tags ?? []).join(' ')} ${chunk.text}`;
     return {
       id: `${params.documentId}_v${params.documentVersion}_c${idx + 1}`,
       documentId: params.documentId,
@@ -402,6 +499,7 @@ export function detectIncompleteDocument(content: string): {
 
 export function createKnowledgeDocument(params: {
   id: string;
+  tenantId?: string;
   title: string;
   fileName: string;
   format: string;
@@ -438,6 +536,7 @@ export function createKnowledgeDocument(params: {
 
   return {
     id: params.id,
+    ...(params.tenantId?.trim() ? { tenantId: params.tenantId.trim() } : {}),
     title,
     fileName: params.fileName.trim().slice(0, 180) || `${title}.txt`,
     format: params.format.trim().toUpperCase().slice(0, 16) || 'TXT',
@@ -553,8 +652,78 @@ function buildSmartExcerpt(text: string, terms: string[], maxLen = 360): string 
   return `${bestIndex > 0 ? '…' : ''}${slice}${bestIndex + maxLen < clean.length ? '…' : ''}`;
 }
 
+function chunkTokenSet(text: string): Set<string> {
+  return new Set(tokenizeRagText(text));
+}
+
+function jaccardSetSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const t of a) {
+    if (b.has(t)) intersection += 1;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+function detectExplicitQueryPlatforms(query: string): KnowledgePlatform[] {
+  const hits: KnowledgePlatform[] = [];
+  for (const entry of PLATFORM_HINT_TERMS) {
+    if (entry.re.test(query)) hits.push(entry.platform);
+  }
+  return Array.from(new Set(hits));
+}
+
+function expandQueryTerms(queryTerms: string[]): {
+  allTerms: Array<{ term: string; weight: number; isExpanded: boolean }>;
+  specificTerms: string[];
+} {
+  const seen = new Map<string, { term: string; weight: number; isExpanded: boolean }>();
+  const specificTerms: string[] = [];
+
+  for (const term of queryTerms) {
+    seen.set(term, { term, weight: 1, isExpanded: false });
+    if (!GENERIC_LOW_SIGNAL_TERMS.has(term)) {
+      specificTerms.push(term);
+    }
+    const synonyms = SYNONYM_EXPANSION_MAP[term];
+    if (synonyms) {
+      for (const syn of synonyms) {
+        if (!seen.has(syn)) {
+          seen.set(syn, { term: syn, weight: 0.55, isExpanded: true });
+        }
+      }
+    }
+  }
+
+  return {
+    allTerms: Array.from(seen.values()),
+    specificTerms,
+  };
+}
+
+function countQueryBigramsMatched(queryTerms: string[], haystackLower: string): number {
+  if (queryTerms.length < 2) return 0;
+  let matches = 0;
+  for (let i = 0; i < queryTerms.length - 1; i++) {
+    const a = queryTerms[i];
+    const b = queryTerms[i + 1];
+    const idxA = haystackLower.indexOf(a);
+    if (idxA === -1) continue;
+    const window = haystackLower.slice(idxA, idxA + a.length + b.length + 36);
+    if (window.includes(b)) matches += 1;
+  }
+  return matches;
+}
+
 /**
- * Hybrid BM25-style keyword + vector cosine similarity retrieval with strict metadata filtering.
+ * Optimized Two-Stage Hybrid RAG Retrieval:
+ * - Metadata + tenant isolation filtering
+ * - Calibrated BM25 + lexical/neural cosine similarity + synonym expansion
+ * - Cross-signal re-ranking (query coverage, title/heading alignment, bigram proximity, completeness/freshness)
+ * - Generic-term & cross-vendor false-positive rejection
+ * - Near-duplicate chunk suppression & per-document diversity cap
+ * - Adaptive Top-K pruning & built-in context relevance scoring
  */
 export function retrieveKnowledgeHybrid(params: {
   query: string;
@@ -565,13 +734,20 @@ export function retrieveKnowledgeHybrid(params: {
   const started = Date.now();
   const query = (params.query || '').trim();
   const filters: RagFilterOptions = params.filters ?? {};
-  const limit = Math.max(1, Math.min(filters.limit ?? 6, 20));
-  const minScore = typeof filters.minScore === 'number' ? filters.minScore : 0.14;
+  const limit = Math.max(1, Math.min(filters.limit ?? 4, 20));
+  const rawMinScore = typeof filters.minScore === 'number' ? filters.minScore : 0.26;
+  const minScore = filters.allowLowScore ? rawMinScore : Math.max(rawMinScore, 0.22);
   const includeOutdated = filters.includeOutdated === true;
+  const deduplicateEnabled = filters.deduplicate !== false;
+  const rerankEnabled = filters.rerank !== false;
+  const callerTenant = filters.tenantId?.trim().toLowerCase();
 
   const eligibleDocs = params.documents.filter((doc) => {
     if (doc.status === 'archived') return false;
     if (!includeOutdated && doc.status === 'outdated') return false;
+    if (callerTenant && doc.tenantId && doc.sourceType !== 'reference') {
+      if (doc.tenantId.trim().toLowerCase() !== callerTenant) return false;
+    }
     if (filters.platform && filters.platform !== 'all' && doc.metadata.platform !== filters.platform) {
       return false;
     }
@@ -615,7 +791,41 @@ export function retrieveKnowledgeHybrid(params: {
   }
 
   const queryTerms = Array.from(new Set(tokenizeRagText(query)));
-  const queryVec = buildLexicalVector(query);
+  if (queryTerms.length === 0) {
+    return {
+      query,
+      filters,
+      totalDocumentsScanned: eligibleDocs.length,
+      totalChunksScanned: allChunks.length,
+      durationMs: Math.max(0, Date.now() - started),
+      cacheHit: false,
+      usedNeuralEmbeddings: false,
+      results: [],
+      outdatedWarnings: [],
+      missingCoverageNotice:
+        'Query did not contain specific searchable terms; skipped retrieval to avoid injecting unrelated knowledge.',
+      contextRelevanceScore: 0,
+      precisionScore: 100,
+      completenessScore: 0,
+      confidenceLevel: 'insufficient',
+      rejectedLowConfidenceCount: 0,
+      deduplicatedCount: 0,
+      tokenEstimate: 0,
+      lowConfidenceAbstention: true,
+    };
+  }
+
+  const { allTerms: weightedTerms, specificTerms: querySpecificTerms } = expandQueryTerms(queryTerms);
+  const queryPlatformHints = detectExplicitQueryPlatforms(query);
+  const singleTargetPlatform =
+    filters.platform && filters.platform !== 'all'
+      ? filters.platform
+      : queryPlatformHints.length === 1
+        ? queryPlatformHints[0]
+        : null;
+
+  const expandedQueryStr = weightedTerms.map((w) => w.term).join(' ');
+  const queryVec = buildLexicalVector(`${query} ${expandedQueryStr}`);
   const hasQueryEmbedding = Boolean(params.queryEmbedding && params.queryEmbedding.length > 0);
   let usedNeuralEmbeddings = false;
 
@@ -623,10 +833,10 @@ export function retrieveKnowledgeHybrid(params: {
   const df = new Map<string, number>();
   const totalChunks = Math.max(1, allChunks.length);
   let avgChunkLen = 0;
-  for (const { chunk } of allChunks) {
+  for (const { doc, chunk } of allChunks) {
     avgChunkLen += chunk.text.length;
-    const lower = `${chunk.documentTitle} ${chunk.heading} ${chunk.text}`.toLowerCase();
-    for (const term of queryTerms) {
+    const lower = `${doc.title} ${chunk.heading} ${doc.metadata.platform} ${doc.metadata.module} ${(doc.metadata.tags ?? []).join(' ')} ${chunk.text}`.toLowerCase();
+    for (const { term } of weightedTerms) {
       if (lower.includes(term)) {
         df.set(term, (df.get(term) ?? 0) + 1);
       }
@@ -634,23 +844,29 @@ export function retrieveKnowledgeHybrid(params: {
   }
   avgChunkLen = Math.max(120, avgChunkLen / totalChunks);
 
-  const scored: RagRetrievedChunk[] = [];
+  const scored: Array<RagRetrievedChunk & { _rawChunkText: string }> = [];
   const k1 = 1.4;
   const b = 0.65;
+  let rejectedLowConfidenceCount = 0;
 
   for (const { doc, chunk } of allChunks) {
-    const titleLower = `${doc.title} ${chunk.heading} ${doc.metadata.platform} ${doc.metadata.module} ${doc.metadata.businessProcess}`.toLowerCase();
+    const tagsJoined = (doc.metadata.tags ?? []).join(' ');
+    const titleLower = `${doc.title} ${chunk.heading} ${doc.metadata.platform} ${doc.metadata.module} ${doc.metadata.businessProcess} ${tagsJoined}`.toLowerCase();
     const bodyLower = chunk.text.toLowerCase();
+    const combinedLower = `${titleLower} ${bodyLower}`;
 
-    // 1. BM25-inspired keyword score normalized to [0, 1]
+    // 1. BM25-inspired weighted keyword score normalized to [0, 1]
     let bm25Raw = 0;
     let maxPossible = 0;
-    const matchedTerms: string[] = [];
+    const directMatchedTerms: string[] = [];
+    const allMatchedTerms: string[] = [];
+    let specificMatchedCount = 0;
+    let titleMatchedSpecificCount = 0;
 
-    for (const term of queryTerms) {
+    for (const { term, weight, isExpanded } of weightedTerms) {
       const termDf = df.get(term) ?? 0;
       const idf = Math.log(1 + (totalChunks - termDf + 0.5) / (termDf + 0.5));
-      maxPossible += idf * 2.4;
+      maxPossible += idf * 2.2 * weight;
 
       let tf = 0;
       let pos = 0;
@@ -660,58 +876,121 @@ export function retrieveKnowledgeHybrid(params: {
         if (tf >= 8) break;
       }
       const inTitle = titleLower.includes(term);
-      if (inTitle) tf += 2.2;
+      if (inTitle) tf += 2.3;
 
       if (tf > 0) {
-        matchedTerms.push(term);
+        allMatchedTerms.push(term);
+        if (!isExpanded) {
+          directMatchedTerms.push(term);
+          if (!GENERIC_LOW_SIGNAL_TERMS.has(term)) {
+            specificMatchedCount += 1;
+            if (inTitle) titleMatchedSpecificCount += 1;
+          }
+        } else if (!GENERIC_LOW_SIGNAL_TERMS.has(term)) {
+          specificMatchedCount += 0.6;
+        }
         const normLen = 1 - b + b * (chunk.text.length / avgChunkLen);
-        bm25Raw += idf * ((tf * (k1 + 1)) / (tf + k1 * normLen));
+        bm25Raw += idf * weight * ((tf * (k1 + 1)) / (tf + k1 * normLen));
       }
     }
 
-    const keywordScore =
-      queryTerms.length === 0
-        ? 0.35
-        : maxPossible > 0
-          ? Math.min(1, bm25Raw / Math.max(1e-6, maxPossible * 0.65))
-          : 0;
+    // Reject chunks that only matched generic words (e.g. "integration", "error") when query asks about specific concepts
+    if (querySpecificTerms.length > 0 && specificMatchedCount === 0) {
+      rejectedLowConfidenceCount += 1;
+      continue;
+    }
 
-    // 2. Semantic cosine similarity (neural embedding if available on both, else deterministic lexical vector)
+    const keywordScore =
+      maxPossible > 0
+        ? Math.min(1, bm25Raw / Math.max(1e-6, maxPossible * 0.58))
+        : 0;
+
+    // 2. Semantic cosine similarity (neural embedding or backward-compatible lexical vector)
     let semanticScore = 0;
     let retrievalMode: 'hybrid_embedding' | 'hybrid_lexical' = 'hybrid_lexical';
     if (hasQueryEmbedding && chunk.embedding && chunk.embedding.length === params.queryEmbedding!.length) {
       semanticScore = cosineSimilarity(params.queryEmbedding!, chunk.embedding);
       retrievalMode = 'hybrid_embedding';
       usedNeuralEmbeddings = true;
-    } else if (queryTerms.length > 0) {
-      semanticScore = cosineSimilarity(queryVec, chunk.lexicalVector);
+    } else {
+      const chunkVec =
+        chunk.lexicalVector && chunk.lexicalVector.length === queryVec.length
+          ? chunk.lexicalVector
+          : buildLexicalVector(`${titleLower} ${chunk.text}`);
+      semanticScore = cosineSimilarity(queryVec, chunkVec);
     }
-
-    // 3. Weighted hybrid blend + gentle recency/status adjustment
-    let combined =
-      retrievalMode === 'hybrid_embedding'
-        ? semanticScore * 0.62 + keywordScore * 0.38
-        : keywordScore * 0.62 + semanticScore * 0.38;
-
-    // Exact phrase boost
-    if (query.length >= 6 && bodyLower.includes(query.toLowerCase())) {
-      combined = Math.min(1, combined + 0.16);
-    }
-    // Slight penalty for outdated or draft docs so current verified docs rank first
-    if (doc.status === 'outdated') combined *= 0.72;
-    else if (doc.status === 'draft') combined *= 0.88;
 
     // Guard against compact hashed-trigram hash collisions admitting completely unrelated chunks
     if (
       retrievalMode === 'hybrid_lexical' &&
-      queryTerms.length > 0 &&
-      matchedTerms.length === 0 &&
-      semanticScore < 0.62
+      allMatchedTerms.length === 0 &&
+      semanticScore < 0.68
     ) {
+      rejectedLowConfidenceCount += 1;
       continue;
     }
 
-    if (queryTerms.length === 0 || combined >= minScore) {
+    // 3. Stage-1 hybrid score
+    let baseScore =
+      retrievalMode === 'hybrid_embedding'
+        ? semanticScore * 0.6 + keywordScore * 0.4
+        : keywordScore * 0.64 + semanticScore * 0.36;
+
+    if (query.length >= 6 && combinedLower.includes(query.toLowerCase())) {
+      baseScore = Math.min(1, baseScore + 0.16);
+    }
+
+    // 4. Stage-2 Cross-Signal Re-Ranking (per-query-term deduplicated coverage)
+    const directMatchedSet = new Set(directMatchedTerms);
+    const allMatchedSet = new Set(allMatchedTerms);
+    let effectiveMatchedCount = 0;
+    for (const qTerm of queryTerms) {
+      if (directMatchedSet.has(qTerm)) {
+        effectiveMatchedCount += 1;
+      } else {
+        const syns = SYNONYM_EXPANSION_MAP[qTerm];
+        if (syns && syns.some((s) => allMatchedSet.has(s))) {
+          effectiveMatchedCount += 0.65;
+        }
+      }
+    }
+    const queryCoverageRatio =
+      queryTerms.length > 0 ? Math.min(1, effectiveMatchedCount / queryTerms.length) : 0;
+    const titleAlignmentRatio =
+      querySpecificTerms.length > 0
+        ? Math.min(1, titleMatchedSpecificCount / Math.max(1, Math.min(querySpecificTerms.length, 3)))
+        : 0;
+    const bigramMatches = countQueryBigramsMatched(queryTerms, combinedLower);
+    const bigramBoost = Math.min(0.12, bigramMatches * 0.05);
+
+    let combined = rerankEnabled
+      ? Math.min(
+          1,
+          baseScore * 0.72 +
+            queryCoverageRatio * 0.18 +
+            titleAlignmentRatio * 0.12 +
+            bigramBoost
+        )
+      : baseScore;
+
+    // Cross-vendor guardrail: when query targets one specific platform, demote chunks from another vendor
+    if (singleTargetPlatform && doc.metadata.platform !== singleTargetPlatform && doc.metadata.platform !== 'general') {
+      if (directMatchedTerms.length < 2) {
+        rejectedLowConfidenceCount += 1;
+        continue;
+      }
+      combined *= 0.54;
+    }
+
+    // Freshness, canonical precedence, and completeness weighting
+    if (doc.status === 'outdated') combined *= 0.65;
+    else if (doc.status === 'draft') combined *= 0.85;
+    if (doc.isIncomplete) combined *= 0.72;
+    if (doc.sourceType === 'reference' && !doc.isIncomplete) {
+      combined = Math.min(1, combined + 0.015);
+    }
+
+    if (combined >= minScore) {
       scored.push({
         chunkId: chunk.id,
         documentId: doc.id,
@@ -725,19 +1004,137 @@ export function retrieveKnowledgeHybrid(params: {
         module: doc.metadata.module,
         businessProcess: doc.metadata.businessProcess,
         heading: chunk.heading,
-        excerpt: buildSmartExcerpt(chunk.text, matchedTerms.length > 0 ? matchedTerms : queryTerms),
-        matchedTerms,
+        excerpt: buildSmartExcerpt(chunk.text, directMatchedTerms.length > 0 ? directMatchedTerms : allMatchedTerms),
+        matchedTerms: directMatchedTerms.length > 0 ? directMatchedTerms : allMatchedTerms,
         keywordScore: Math.round(keywordScore * 1000) / 1000,
         semanticScore: Math.round(semanticScore * 1000) / 1000,
         combinedScore: Math.round(combined * 1000) / 1000,
+        rerankScore: Math.round(combined * 1000) / 1000,
+        queryCoverageRatio: Math.round(queryCoverageRatio * 1000) / 1000,
         retrievalMode,
         referenceCode: `${doc.id.slice(0, 12)}#c${chunk.chunkIndex}`,
+        _rawChunkText: chunk.text,
       });
+    } else {
+      rejectedLowConfidenceCount += 1;
     }
   }
 
-  scored.sort((a, b) => b.combinedScore - a.combinedScore);
-  const topResults = scored.slice(0, limit);
+  scored.sort((a, b) => b.combinedScore - a.combinedScore || b.versionNumber - a.versionNumber);
+
+  // Stage 3: Duplicate & Redundant Chunk Suppression + Per-Document Diversity Cap + Adaptive Top-K
+  const uniqueDocCount = new Set(scored.map((s) => s.documentId)).size;
+  const maxPerDoc = filters.maxChunksPerDoc ?? (uniqueDocCount > 1 ? 2 : 3);
+  const docCounts = new Map<string, number>();
+  const kept: Array<
+    RagRetrievedChunk & { _tokens: Set<string>; _normHeading: string; _rawChunkText: string }
+  > = [];
+  let deduplicatedCount = 0;
+  const topCandidateScore = scored[0]?.combinedScore ?? 0;
+
+  for (const item of scored) {
+    if (kept.length >= limit) break;
+
+    // Adaptive Top-K tail cutoff: don't pad context with weak tail hits when top match is strong
+    if (
+      kept.length >= 2 &&
+      topCandidateScore >= 0.52 &&
+      item.combinedScore < Math.max(0.32, topCandidateScore * 0.45)
+    ) {
+      rejectedLowConfidenceCount += 1;
+      continue;
+    }
+
+    const currentDocCount = docCounts.get(item.documentId) ?? 0;
+    if (currentDocCount >= maxPerDoc) {
+      deduplicatedCount += 1;
+      continue;
+    }
+
+    const normHeading = item.heading.toLowerCase().trim();
+    const itemTokens = chunkTokenSet(item._rawChunkText);
+
+    if (deduplicateEnabled) {
+      const isNearDup = kept.some((prev) => {
+        const sim = jaccardSetSimilarity(prev._tokens, itemTokens);
+        if (sim >= 0.72) return true;
+        if (prev.documentId === item.documentId && prev._normHeading === normHeading && sim >= 0.5) {
+          return true;
+        }
+        return false;
+      });
+      if (isNearDup) {
+        deduplicatedCount += 1;
+        continue;
+      }
+    }
+
+    docCounts.set(item.documentId, currentDocCount + 1);
+    kept.push({ ...item, _tokens: itemTokens, _normHeading: normHeading });
+  }
+
+  // Compute pairwise redundancy among kept chunks for relevance/precision scoring
+  let maxIntraSim = 0;
+  for (let i = 0; i < kept.length; i++) {
+    for (let j = i + 1; j < kept.length; j++) {
+      const sim = jaccardSetSimilarity(kept[i]._tokens, kept[j]._tokens);
+      if (sim > maxIntraSim) maxIntraSim = sim;
+    }
+  }
+
+  const topResults: RagRetrievedChunk[] = kept.map(({ _tokens: _t, _normHeading: _h, _rawChunkText: _r, ...clean }) => clean as RagRetrievedChunk);
+
+  const avgScore =
+    topResults.length > 0
+      ? topResults.reduce((sum, r) => sum + r.combinedScore, 0) / topResults.length
+      : 0;
+  const topCoverage = topResults[0]?.queryCoverageRatio ?? 0;
+  const avgCoverage =
+    topResults.length > 0
+      ? topResults.reduce((sum, r) => sum + (r.queryCoverageRatio ?? 0), 0) / topResults.length
+      : 0;
+
+  const confidenceLevel: RagConfidenceLevel =
+    topResults.length === 0 || topCandidateScore < 0.26
+      ? 'insufficient'
+      : topCandidateScore < 0.44 || topCoverage < 0.42
+        ? 'low'
+        : topCandidateScore < 0.56
+          ? 'medium'
+          : 'high';
+
+  const redundancyPenalty = Math.min(18, maxIntraSim * 22);
+  const normalizedTop = Math.min(1, topCandidateScore / 0.68);
+  const normalizedAvg = Math.min(1, avgScore / 0.58);
+  const contextRelevanceScore =
+    topResults.length === 0
+      ? 0
+      : Math.round(
+          Math.max(
+            0,
+            Math.min(
+              100,
+              normalizedTop * 46 + normalizedAvg * 24 + topCoverage * 22 + avgCoverage * 12 - redundancyPenalty
+            )
+          )
+        );
+  const precisionScore =
+    topResults.length === 0
+      ? 100
+      : Math.round(Math.max(0, Math.min(100, normalizedAvg * 68 + (1 - maxIntraSim) * 32)));
+  const completenessScore =
+    topResults.length === 0
+      ? 0
+      : Math.round(Math.max(0, Math.min(100, topCoverage * 65 + Math.min(1, topResults.length / 2) * 35)));
+  const lowConfidenceAbstention =
+    topResults.length === 0 ||
+    confidenceLevel === 'insufficient' ||
+    confidenceLevel === 'low';
+
+  const tokenEstimate = topResults.reduce(
+    (sum, r) => sum + Math.max(12, Math.ceil((r.excerpt.length + r.documentTitle.length + 48) / 4)),
+    0
+  );
 
   const outdatedWarnings = Array.from(
     new Set(
@@ -751,8 +1148,10 @@ export function retrieveKnowledgeHybrid(params: {
   if (eligibleDocs.length === 0) {
     missingCoverageNotice =
       'No knowledge base documents matched the active metadata filters. Responses rely on general platform knowledge and attached chat files.';
-  } else if (topResults.length === 0 && queryTerms.length > 0) {
-    missingCoverageNotice = `Searched ${eligibleDocs.length} knowledge document(s) (${allChunks.length} chunks), but none met the relevance threshold for this query. Avoid inventing undocumented tenant specifics.`;
+  } else if (topResults.length === 0) {
+    missingCoverageNotice = `Searched ${eligibleDocs.length} knowledge document(s) (${allChunks.length} chunks), but none met the relevance threshold for this query. Explicitly acknowledge missing internal documentation rather than inventing tenant specifics.`;
+  } else if (lowConfidenceAbstention) {
+    missingCoverageNotice = `Retrieved snippets had low confidence (${Math.round(topCandidateScore * 100)}%) for all terms in this query. Acknowledge unverified gaps explicitly.`;
   }
 
   return {
@@ -766,6 +1165,14 @@ export function retrieveKnowledgeHybrid(params: {
     results: topResults,
     outdatedWarnings,
     missingCoverageNotice,
+    contextRelevanceScore,
+    precisionScore,
+    completenessScore,
+    confidenceLevel,
+    rejectedLowConfidenceCount,
+    deduplicatedCount,
+    tokenEstimate,
+    lowConfidenceAbstention,
   };
 }
 
@@ -935,11 +1342,22 @@ export function analyzeKnowledgeQuality(
 }
 
 export function formatRagContextForPrompt(result: RagQueryResult): string {
-  if (result.results.length === 0) return '';
+  if (result.results.length === 0) {
+    if (result.lowConfidenceAbstention && result.totalDocumentsScanned > 0 && result.missingCoverageNotice) {
+      return `### RETRIEVED KNOWLEDGE BASE STATUS (INSUFFICIENT CONFIDENCE)\n${result.missingCoverageNotice}`;
+    }
+    return '';
+  }
   const lines: string[] = [
     '### RETRIEVED ENTERPRISE KNOWLEDGE BASE CONTEXT (HYBRID RAG)',
     'Use these verified retrieved snippets to ground your answer. Cite exact reference codes (e.g. `[ref]`) for documented facts. Clearly separate **Documented Facts** from **Context-Based Interpretations**, **Assumptions**, and **General Recommendations**. Do NOT invent tenant-specific values missing from these snippets.',
   ];
+
+  if (result.lowConfidenceAbstention) {
+    lines.push(
+      '**Confidence Notice:** Retrieved snippets have partial/low relevance to some query terms. Explicitly acknowledge any missing or unverified internal details rather than guessing.'
+    );
+  }
 
   for (const r of result.results) {
     lines.push(

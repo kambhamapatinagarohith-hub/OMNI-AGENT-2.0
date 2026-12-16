@@ -289,7 +289,7 @@ export const ENTERPRISE_SPECIALIST_AGENTS: EnterpriseSpecialistSpec[] = [
     mission: 'Functional Design Documents (FDD), Technical Design Documents (TDD), BRDs, Gap Analyses, Configuration Guides, UAT/Test Scripts, Executive Decks, and Implementation Plans.',
     keyModules: ['FDD / TDD / BRD', 'Gap & Impact Analysis', 'UAT & Test Scripts', 'Config Guides', 'Word / Excel / PPTX', 'Process Diagrams'],
     isolationRule: 'Structure every deliverable with clear document control metadata, traceability, assumptions, and explicit placeholder callouts where client data is absent.',
-    allowedTools: ['create_word_doc', 'create_excel_report', 'create_powerpoint_deck', 'create_markdown_summary', 'knowledge_search', 'read_notes'],
+    allowedTools: ['create_pdf_report', 'create_word_doc', 'create_excel_report', 'create_csv_export', 'create_powerpoint_deck', 'create_markdown_summary', 'knowledge_search', 'read_notes'],
     signals: [
       { pattern: /\b(\bfdd\b|\btdd\b|\bbrd\b|functional\s*design|technical\s*design|business\s*requirement\s*doc|uat\s*(?:doc|script|plan|test)|test\s*(?:script|case|scenario)|gap\s*analysis|impact\s*assessment)\b/i, weight: 5.5 },
       { pattern: /\b(configuration\s*guide|troubleshooting\s*report|implementation\s*plan|current[- ]state|future[- ]state|powerpoint|pptx|xlsx|docx|deliverable|runbook|sop\b)\b/i, weight: 4 },

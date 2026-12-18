@@ -24,6 +24,8 @@ import {
   performUniversalDocumentActionApi,
   previewUniversalDocumentApi,
 } from '../lib/autonomousClient';
+import { assetPersistenceEngine } from '../lib/assetPersistenceQueue';
+import { generatePersistenceKey } from '../lib/creationsShared';
 import { formatDocumentSize, renderUniversalFormatIcon } from './GeneratedDocumentCard';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -126,12 +128,32 @@ export function DocumentStudioModal({
     if (actionBusy) return;
     setActionBusy(action);
     setError(null);
+    const idempotencyKey = generatePersistenceKey('docmodal');
     try {
+      const studioSource = activeDoc.sourceStudio ?? 'document_studio';
       const res = await performUniversalDocumentActionApi({
         docId: activeDoc.id,
         action,
         instruction: extra?.instruction,
         targetFormat: extra?.targetFormat,
+        conversationId: activeDoc.conversationId,
+        sourceStudio: studioSource,
+        idempotencyKey,
+      });
+      void assetPersistenceEngine.registerGeneratedAsset({
+        kind: 'document',
+        assetId: res.document.id,
+        title: res.document.title,
+        fileName: res.document.fileName,
+        format: res.document.format,
+        sourceStudio: res.document.sourceStudio ?? studioSource,
+        conversationId: res.document.conversationId,
+        idempotencyKey: res.document.idempotencyKey || idempotencyKey,
+        recoveryPayload: {
+          format: res.document.format,
+          category: res.document.category,
+          sourcePrompt: res.document.sourcePrompt,
+        },
       });
       setPayload(res);
       if (action === 'edit') {
@@ -143,12 +165,12 @@ export function DocumentStudioModal({
       );
       const label =
         action === 'convert'
-          ? `Converted to ${res.document.fileName}`
+          ? `Converted to ${res.document.fileName} & saved to your records`
           : action === 'alternative'
-            ? `Created executive version: ${res.document.fileName}`
+            ? `Created executive version: ${res.document.fileName} & saved to your records`
             : action === 'regenerate'
-              ? `Regenerated ${res.document.fileName}`
-              : `Updated ${res.document.fileName}`;
+              ? `Regenerated ${res.document.fileName} & saved to your records`
+              : `Updated ${res.document.fileName} & saved to your records`;
       onNotify?.('success', label);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Document update failed.');

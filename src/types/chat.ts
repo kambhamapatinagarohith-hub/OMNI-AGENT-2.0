@@ -36,6 +36,13 @@ export interface ChatImageAttachment {
   aspectRatio?: ImageAspectRatio;
   quality?: ImageQualityTier;
   source: 'generated' | 'uploaded' | 'edited';
+  sourceStudio?: 'ai_chat' | 'document_studio' | 'image_studio';
+  saveStatus?: 'saving' | 'saved' | 'pending' | 'failed';
+  version?: number;
+  versionId?: string;
+  storageReference?: string;
+  isDeleted?: boolean;
+  idempotencyKey?: string;
   revisedFromId?: string;
   conversationId?: string;
   createdAt: string;

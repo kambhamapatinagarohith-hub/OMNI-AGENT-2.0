@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Download,
   Image as ImageIcon,
@@ -19,6 +19,8 @@ import {
   GuestRestrictedError,
   uploadMediaImageApi,
 } from '../lib/autonomousClient';
+import { assetPersistenceEngine } from '../lib/assetPersistenceQueue';
+import { formatSaveStatusLabel, generatePersistenceKey } from '../lib/creationsShared';
 import type { GuestConversionReason } from '../lib/guestAccess';
 import {
   IMAGE_EXPORT_FORMAT_OPTIONS,
@@ -84,8 +86,15 @@ export function ImageStudioWorkspace({
   const [error, setError] = useState<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    if (initialEditImage) {
+      setSourceImage(initialEditImage);
+      setSelectedImage(initialEditImage);
+    }
+  }, [initialEditImage]);
+
   const resolvedSelected = selectedImage
-    ? images.find((img) => img.id === selectedImage.id) ?? null
+    ? images.find((img) => img.id === selectedImage.id) ?? selectedImage
     : null;
   const activePreview = resolvedSelected ?? images[0] ?? null;
 
@@ -114,15 +123,32 @@ export function ImageStudioWorkspace({
         reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
         reader.readAsDataURL(file);
       });
+      const idempotencyKey = generatePersistenceKey('imgupload');
       const uploaded = await uploadMediaImageApi({
         base64Data: dataUrl,
         mimeType: mime,
         fileName: file.name,
+        sourceStudio: 'image_studio',
+        idempotencyKey,
+      });
+      void assetPersistenceEngine.registerGeneratedAsset({
+        kind: 'image',
+        assetId: uploaded.id,
+        title: uploaded.title || uploaded.fileName || file.name,
+        fileName: uploaded.fileName || file.name,
+        format: uploaded.mimeType.split('/')[1] || 'png',
+        sourceStudio: 'image_studio',
+        conversationId: uploaded.conversationId,
+        idempotencyKey: uploaded.idempotencyKey || idempotencyKey,
+        recoveryPayload: {
+          fallbackMimeType: mime,
+          fallbackSvgOrBase64: dataUrl,
+        },
       });
       setSourceImage(uploaded);
       setSelectedImage(uploaded);
       onImageProduced(uploaded, `Uploaded ${uploaded.fileName || 'source visual'}`);
-      onNotify('success', 'Source image ready for AI editing or export.');
+      onNotify('success', 'Source image ready & automatically saved to your records.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
@@ -139,6 +165,7 @@ export function ImageStudioWorkspace({
     }
     setError(null);
     setIsGenerating(true);
+    const idempotencyKey = generatePersistenceKey(sourceImage ? 'imgedit' : 'imgstudio');
     try {
       const result = sourceImage
         ? await editImageApi({
@@ -146,17 +173,39 @@ export function ImageStudioWorkspace({
             sourceMediaId: sourceImage.id,
             aspectRatio,
             quality,
+            sourceStudio: 'image_studio',
+            idempotencyKey,
           })
         : await generateImageApi({
             prompt: trimmed,
             aspectRatio,
             quality,
+            sourceStudio: 'image_studio',
+            idempotencyKey,
           });
+      void assetPersistenceEngine.registerGeneratedAsset({
+        kind: 'image',
+        assetId: result.image.id,
+        title: result.image.title || result.image.fileName || trimmed.slice(0, 64),
+        fileName: result.image.fileName || `${result.image.id}.png`,
+        format: result.image.mimeType.split('/')[1]?.replace('+xml', '') || 'png',
+        sourceStudio: 'image_studio',
+        conversationId: result.image.conversationId,
+        idempotencyKey: result.image.idempotencyKey || idempotencyKey,
+        recoveryPayload: {
+          sourcePrompt: trimmed,
+          aspectRatio,
+          quality,
+          fallbackMimeType: result.image.mimeType,
+        },
+      });
       setSelectedImage(result.image);
       onImageProduced(result.image, result.caption);
       onNotify(
         'success',
-        sourceImage ? 'Image edit completed.' : 'Generated new visual.'
+        sourceImage
+          ? 'Image edit completed & automatically saved to your records.'
+          : 'Generated visual & automatically saved to your records.'
       );
       setPrompt('');
     } catch (err) {
@@ -204,9 +253,15 @@ export function ImageStudioWorkspace({
               Generate Standard, HD, or UHD 4K visuals, edit uploaded images, and export in PNG, JPEG, WebP, or SVG.
             </p>
           </div>
-          <span className="font-mono text-[11px] font-semibold tabular-nums text-[#3730a3] dark:text-indigo-300">
-            {images.length} {images.length === 1 ? 'asset' : 'assets'}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              Automatically saved to your records
+            </span>
+            <span className="font-mono text-[11px] font-semibold tabular-nums text-[#3730a3] dark:text-indigo-300">
+              {images.length} {images.length === 1 ? 'asset' : 'assets'}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -393,13 +448,18 @@ export function ImageStudioWorkspace({
                     <h2 className="truncate font-display text-sm font-bold text-[#141b3a] dark:text-white">
                       {activePreview.title || activePreview.fileName || activePreview.prompt || 'Selected Visual'}
                     </h2>
-                    <div className="font-mono text-[11px] text-[#52607a] dark:text-slate-400">
-                      {activePreview.aspectRatio ?? '1:1'} ·{' '}
-                      {activePreview.quality === 'uhd'
-                        ? 'UHD 4K'
-                        : activePreview.quality === 'hd'
-                          ? 'HD'
-                          : 'Standard'}
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#52607a] dark:text-slate-400">
+                      <span>
+                        {activePreview.aspectRatio ?? '1:1'} ·{' '}
+                        {activePreview.quality === 'uhd'
+                          ? 'UHD 4K'
+                          : activePreview.quality === 'hd'
+                            ? 'HD'
+                            : 'Standard'}
+                      </span>
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        {formatSaveStatusLabel(activePreview.saveStatus ?? 'saved')}
+                      </span>
                     </div>
                   </div>
                   <button

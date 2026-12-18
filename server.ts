@@ -198,9 +198,14 @@ import {
   type IdentityClass,
 } from './src/lib/superAdminGovernance.ts';
 import {
+  canAccessCapability,
+  GUEST_ACCESS_RESTRICTED_COPY,
   GUEST_CONVERSION_PROMPTS,
+  isGuestRole,
   type GuestConversionDecision,
+  type GuestConversionReason,
   type GuestUsageSummary,
+  type OmniCapability,
 } from './src/lib/guestAccess.ts';
 import {
   canAccessTenantResource,
@@ -2569,7 +2574,51 @@ async function startServer() {
 
   const isGuestAuthedRequest = (req: Request): boolean => {
     const user = (req as AuthedRequest).workspaceUser;
-    return Boolean(user && (user.role === 'guest' || user.identityClass === 'guest'));
+    return isGuestRole(user);
+  };
+
+  const respondGuestRestricted = (
+    req: Request,
+    res: Response,
+    capability: string,
+    conversionReason: GuestConversionReason = 'general',
+    auditAction = 'security.guest_restricted'
+  ): void => {
+    const authed = req as AuthedRequest;
+    const { requestId } = getReqIds(req);
+    systemMonitor.recordSecurityEvent('rbac_denied');
+    workspaceStore.recordAudit({
+      actor: authed.workspaceActor ?? 'guest',
+      action: auditAction,
+      category: 'security',
+      resource: `${req.method} ${req.path}`,
+      outcome: 'blocked',
+      detail: `Guest session blocked from restricted capability "${capability}" (${req.method} ${req.path}).`,
+    });
+    res.status(403).json({
+      heading: GUEST_ACCESS_RESTRICTED_COPY.heading,
+      error: GUEST_ACCESS_RESTRICTED_COPY.message,
+      code: 'GUEST_RESTRICTED',
+      capability,
+      requiresRegistration: true,
+      conversionReason,
+      requestId,
+    });
+  };
+
+  const requireCapability = (
+    capability: OmniCapability | (string & {}),
+    conversionReason: GuestConversionReason = 'general'
+  ) => {
+    return (req: Request, res: Response, next: NextFunction): void => {
+      const authed = req as AuthedRequest;
+      const user = authed.workspaceUser;
+      if (!user || !canAccessCapability(user, capability)) {
+        respondGuestRestricted(req, res, capability, conversionReason);
+        return;
+      }
+      next();
+    };
   };
 
   const requireRegisteredUser = (
@@ -2579,24 +2628,8 @@ async function startServer() {
   ): void => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
-    if (!user || user.role === 'guest' || user.identityClass === 'guest') {
-      const { requestId } = getReqIds(req);
-      systemMonitor.recordSecurityEvent('rbac_denied');
-      workspaceStore.recordAudit({
-        actor: authed.workspaceActor ?? 'guest',
-        action: 'security.guest_restricted',
-        category: 'security',
-        resource: `${req.method} ${req.path}`,
-        outcome: 'blocked',
-        detail: `Guest session blocked from restricted registered-only endpoint ${req.method} ${req.path}.`,
-      });
-      res.status(403).json({
-        error: GUEST_CONVERSION_PROMPTS.general.message,
-        code: 'GUEST_RESTRICTED',
-        requiresRegistration: true,
-        conversionReason: 'general',
-        requestId,
-      });
+    if (!user || isGuestRole(user) || !canAccessCapability(user, 'personal_workspace')) {
+      respondGuestRestricted(req, res, 'personal_workspace', 'general');
       return;
     }
     next();
@@ -2607,30 +2640,26 @@ async function startServer() {
       const authed = req as AuthedRequest;
       const user = authed.workspaceUser;
       const role = user?.role;
-      if (role === 'guest' || user?.identityClass === 'guest') {
-        const { requestId } = getReqIds(req);
-        systemMonitor.recordSecurityEvent('rbac_denied');
-        workspaceStore.recordAudit({
-          actor: authed.workspaceActor ?? 'guest',
-          action: 'security.guest_permission_blocked',
-          category: 'security',
-          resource: `${req.method} ${req.path}`,
-          outcome: 'blocked',
-          detail: `Guest role denied permission "${permission}" on ${req.method} ${req.path}.`,
-        });
-        const isAutomationPerm =
-          permission.startsWith('automation.') ||
-          permission.startsWith('schedules.') ||
-          permission.startsWith('workflows.');
-        res.status(403).json({
-          error: isAutomationPerm
-            ? GUEST_CONVERSION_PROMPTS.autonomous.message
-            : GUEST_CONVERSION_PROMPTS.general.message,
-          code: 'GUEST_RESTRICTED',
-          requiresRegistration: true,
-          conversionReason: isAutomationPerm ? 'autonomous' : 'general',
-          requestId,
-        });
+      const mappedCapability: OmniCapability =
+        permission.startsWith('automation.') ||
+        permission.startsWith('schedules.') ||
+        permission.startsWith('workflows.')
+          ? 'automation'
+          : permission.startsWith('admin.') || permission.startsWith('system.')
+            ? 'admin'
+            : permission.startsWith('agents.')
+              ? 'multi_agent'
+              : permission.startsWith('deliverables.')
+                ? 'document_studio'
+                : 'analytics';
+      if (isGuestRole(user) || !canAccessCapability(user, mappedCapability)) {
+        respondGuestRestricted(
+          req,
+          res,
+          mappedCapability,
+          mappedCapability === 'automation' ? 'autonomous' : 'general',
+          'security.guest_permission_blocked'
+        );
         return;
       }
       if (
@@ -3222,68 +3251,50 @@ async function startServer() {
     });
   });
 
-  app.get('/api/auth/guest/conversations', requireWorkspaceAuth, (req: Request, res: Response) => {
-    const authed = req as AuthedRequest;
-    if (!isGuestAuthedRequest(req)) {
+  app.get(
+    '/api/auth/guest/conversations',
+    requireWorkspaceAuth,
+    requireCapability('personal_workspace', 'save_conversations'),
+    (_req: Request, res: Response) => {
       res.status(403).json({
-        error: 'Guest conversation store is only used by guest preview sessions.',
-        code: 'FORBIDDEN',
-      });
-      return;
-    }
-    const conversations = workspaceStore.listGuestConversations(authed.workspaceSessionId);
-    const guestUsage = workspaceStore.getGuestUsageForSession(authed.workspaceSessionId);
-    res.json({ conversations, guestUsage });
-  });
-
-  app.put('/api/auth/guest/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
-    const authed = req as AuthedRequest;
-    if (!isGuestAuthedRequest(req)) {
-      res.status(403).json({
-        error: 'Guest conversation store is only used by guest preview sessions.',
-        code: 'FORBIDDEN',
-      });
-      return;
-    }
-    const id = String(req.params.id ?? '').trim();
-    const outcome = workspaceStore.upsertGuestConversation({
-      sessionId: authed.workspaceSessionId,
-      conversationId: id,
-      raw: (req.body ?? {}) as {
-        title?: unknown;
-        messages?: unknown;
-        pinned?: unknown;
-        createdAt?: unknown;
-        updatedAt?: unknown;
-      },
-    });
-    if (!outcome.ok) {
-      res.status(outcome.status).json({
-        error: outcome.error,
-        code: outcome.code,
-        requiresRegistration: outcome.status === 403 || outcome.status === 401,
+        heading: GUEST_ACCESS_RESTRICTED_COPY.heading,
+        error: GUEST_ACCESS_RESTRICTED_COPY.message,
+        code: 'GUEST_RESTRICTED',
+        requiresRegistration: true,
         conversionReason: 'save_conversations',
-        guestUsage: workspaceStore.getGuestUsageForSession(authed.workspaceSessionId),
       });
-      return;
     }
-    res.json({ conversation: outcome.record, guestUsage: outcome.usage });
-  });
+  );
 
-  app.delete('/api/auth/guest/conversations/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
-    const authed = req as AuthedRequest;
-    if (!isGuestAuthedRequest(req)) {
-      res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-      return;
+  app.put(
+    '/api/auth/guest/conversations/:id',
+    requireWorkspaceAuth,
+    requireCapability('personal_workspace', 'save_conversations'),
+    (_req: Request, res: Response) => {
+      res.status(403).json({
+        heading: GUEST_ACCESS_RESTRICTED_COPY.heading,
+        error: GUEST_ACCESS_RESTRICTED_COPY.message,
+        code: 'GUEST_RESTRICTED',
+        requiresRegistration: true,
+        conversionReason: 'save_conversations',
+      });
     }
-    const id = String(req.params.id ?? '').trim();
-    const deleted = workspaceStore.deleteGuestConversation(authed.workspaceSessionId, id);
-    res.json({
-      deleted,
-      id,
-      guestUsage: workspaceStore.getGuestUsageForSession(authed.workspaceSessionId),
-    });
-  });
+  );
+
+  app.delete(
+    '/api/auth/guest/conversations/:id',
+    requireWorkspaceAuth,
+    requireCapability('personal_workspace', 'save_conversations'),
+    (_req: Request, res: Response) => {
+      res.status(403).json({
+        heading: GUEST_ACCESS_RESTRICTED_COPY.heading,
+        error: GUEST_ACCESS_RESTRICTED_COPY.message,
+        code: 'GUEST_RESTRICTED',
+        requiresRegistration: true,
+        conversionReason: 'save_conversations',
+      });
+    }
+  );
 
   app.post(
     '/api/auth/guest/convert',
@@ -8729,7 +8740,11 @@ async function startServer() {
 
   // ==================== LIVE CHAT & STREAMING ROUTES ====================
 
-  app.post('/api/chat', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/chat',
+    requireWorkspaceAuth,
+    requireCapability('ai_chat', 'ai_chat'),
+    async (req: Request, res: Response) => {
     const { requestId, correlationId } = getReqIds(req);
     const startedAt = Date.now();
     let dedupKey = '';
@@ -11835,7 +11850,11 @@ async function startServer() {
     }
   }
 
-  app.post('/api/chat/stream', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/chat/stream',
+    requireWorkspaceAuth,
+    requireCapability('ai_chat', 'ai_chat'),
+    async (req: Request, res: Response) => {
     const { requestId, correlationId } = getReqIds(req);
     let clientDisconnected = false;
     let activeAbortController: AbortController | null = null;
@@ -12119,7 +12138,11 @@ async function startServer() {
 
   // -------------------- Multimodal Media Upload, Protected Serving, Image Generation & Document Export --------------------
 
-  app.post('/api/media/upload', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post(
+    '/api/media/upload',
+    requireWorkspaceAuth,
+    requireCapability('file_operations', 'file_operations'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12164,7 +12187,11 @@ async function startServer() {
     res.status(201).json({ image: saved.attachment });
   });
 
-  app.get('/api/media/:mediaId', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get(
+    '/api/media/:mediaId',
+    requireWorkspaceAuth,
+    requireCapability('file_operations', 'file_operations'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12199,7 +12226,11 @@ async function startServer() {
     res.send(owned.buffer);
   });
 
-  app.post('/api/images/generate', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/images/generate',
+    requireWorkspaceAuth,
+    requireCapability('image_studio', 'image_studio'),
+    async (req: Request, res: Response) => {
     const startedAt = Date.now();
     const { requestId } = getReqIds(req);
     const authed = req as AuthedRequest;
@@ -12319,7 +12350,11 @@ async function startServer() {
     }
   });
 
-  app.post('/api/images/edit', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/images/edit',
+    requireWorkspaceAuth,
+    requireCapability('image_studio', 'image_studio'),
+    async (req: Request, res: Response) => {
     const startedAt = Date.now();
     const { requestId } = getReqIds(req);
     const authed = req as AuthedRequest;
@@ -12483,7 +12518,11 @@ async function startServer() {
     }
   });
 
-  app.get('/api/images/list', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get(
+    '/api/images/list',
+    requireWorkspaceAuth,
+    requireCapability('image_studio', 'image_studio'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12502,7 +12541,11 @@ async function startServer() {
     });
   });
 
-  app.post('/api/images/regenerate', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/images/regenerate',
+    requireWorkspaceAuth,
+    requireCapability('image_studio', 'image_studio'),
+    async (req: Request, res: Response) => {
     const startedAt = Date.now();
     const { requestId } = getReqIds(req);
     const authed = req as AuthedRequest;
@@ -12615,7 +12658,11 @@ async function startServer() {
     }
   });
 
-  app.get('/api/documents/list', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get(
+    '/api/documents/list',
+    requireWorkspaceAuth,
+    requireCapability('document_studio', 'document_studio'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12632,7 +12679,11 @@ async function startServer() {
     res.json({ documents });
   });
 
-  app.post('/api/documents/generate', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/documents/generate',
+    requireWorkspaceAuth,
+    requireCapability('document_studio', 'document_studio'),
+    async (req: Request, res: Response) => {
     const startedAt = Date.now();
     const { requestId } = getReqIds(req);
     const authed = req as AuthedRequest;
@@ -12756,7 +12807,11 @@ async function startServer() {
     }
   });
 
-  app.get('/api/documents/:docId/preview', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get(
+    '/api/documents/:docId/preview',
+    requireWorkspaceAuth,
+    requireCapability('document_studio', 'document_studio'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12797,7 +12852,11 @@ async function startServer() {
     });
   });
 
-  app.get('/api/documents/:docId/download', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get(
+    '/api/documents/:docId/download',
+    requireWorkspaceAuth,
+    requireCapability('document_studio', 'document_studio'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12831,7 +12890,11 @@ async function startServer() {
     res.send(owned.buffer);
   });
 
-  app.post('/api/documents/:docId/action', requireWorkspaceAuth, async (req: Request, res: Response) => {
+  app.post(
+    '/api/documents/:docId/action',
+    requireWorkspaceAuth,
+    requireCapability('document_studio', 'document_studio'),
+    async (req: Request, res: Response) => {
     const startedAt = Date.now();
     const { requestId } = getReqIds(req);
     const authed = req as AuthedRequest;
@@ -12945,7 +13008,11 @@ async function startServer() {
 
   // -------------------- Centralized Asset Management (`My Creations`) --------------------
 
-  app.get('/api/creations', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.get(
+    '/api/creations',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -12983,6 +13050,7 @@ async function startServer() {
   app.patch(
     '/api/creations/:kind/:id/rename',
     requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
     (req: Request, res: Response) => {
       const authed = req as AuthedRequest;
       const user = authed.workspaceUser;
@@ -13021,7 +13089,11 @@ async function startServer() {
     }
   );
 
-  app.delete('/api/creations/:kind/:id', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.delete(
+    '/api/creations/:kind/:id',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -13056,7 +13128,11 @@ async function startServer() {
     res.json(outcome);
   });
 
-  app.post('/api/creations/bulk-delete', requireWorkspaceAuth, (req: Request, res: Response) => {
+  app.post(
+    '/api/creations/bulk-delete',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
     const authed = req as AuthedRequest;
     const user = authed.workspaceUser;
     if (!user) {
@@ -13241,7 +13317,7 @@ async function startServer() {
       : '';
     if (upgradeToken) {
       const initialVerified = workspaceStore.verifySessionToken(upgradeToken);
-      if (initialVerified.valid && initialVerified.email) {
+      if (initialVerified.valid && initialVerified.email && canAccessCapability(initialVerified, 'ai_chat')) {
         authenticatedChatSockets.set(clientWs, {
           userId: initialVerified.userId,
           email: initialVerified.email,
@@ -13304,7 +13380,7 @@ async function startServer() {
       if (parsed.type === 'auth') {
         const tok = typeof parsed.authToken === 'string' ? parsed.authToken.trim() : '';
         const v = tok ? workspaceStore.verifySessionToken(tok) : { valid: false };
-        if (v.valid && v.email) {
+        if (v.valid && v.email && canAccessCapability(v, 'ai_chat')) {
           authenticatedChatSockets.set(clientWs, {
             userId: v.userId,
             email: v.email,
@@ -13313,7 +13389,16 @@ async function startServer() {
           safeSend({ type: 'auth_ok', email: v.email, role: v.role });
         } else {
           authenticatedChatSockets.delete(clientWs);
-          safeSend({ type: 'auth_error', error: 'Invalid or expired session token.' });
+          if (v.valid && isGuestRole(v)) {
+            safeSend({
+              type: 'auth_error',
+              code: 'GUEST_RESTRICTED',
+              requiresRegistration: true,
+              error: GUEST_ACCESS_RESTRICTED_COPY.message,
+            });
+          } else {
+            safeSend({ type: 'auth_error', error: 'Invalid or expired session token.' });
+          }
         }
         return;
       }
@@ -13365,6 +13450,29 @@ async function startServer() {
           });
           return;
         }
+        if (!canAccessCapability(verified, 'ai_chat') || isGuestRole(verified)) {
+          authenticatedChatSockets.delete(clientWs);
+          systemMonitor.recordSecurityEvent('rbac_denied');
+          workspaceStore.recordAudit({
+            actor: verified.actor ?? verified.email ?? 'guest',
+            action: 'security.rejected_ws_chat_guest',
+            category: 'security',
+            resource: '/ws',
+            outcome: 'blocked',
+            detail: 'Rejected guest access to AI Chat WebSocket.',
+          });
+          safeSend({
+            type: 'error',
+            requestId,
+            code: 'GUEST_RESTRICTED',
+            requiresRegistration: true,
+            conversionReason: 'ai_chat',
+            heading: GUEST_ACCESS_RESTRICTED_COPY.heading,
+            error: GUEST_ACCESS_RESTRICTED_COPY.message,
+            retryable: false,
+          });
+          return;
+        }
         authenticatedChatSockets.set(clientWs, {
           userId: verified.userId,
           email: verified.email,
@@ -13404,61 +13512,18 @@ async function startServer() {
           return;
         }
 
-        const isGuestWs = verified.role === 'guest' || verified.identityClass === 'guest';
-        let wsGuestTurnConsumed = false;
-        let wsCompleted = false;
-
-        if (isGuestWs) {
-          const guestTurn = workspaceStore.checkAndConsumeGuestChatTurn({
-            sessionId: verified.sessionId,
-            addMessages: 1,
-          });
-          if (!guestTurn.allowed) {
-            if (guestTurn.code === 'GUEST_LIMIT_REACHED') {
-              safeSend({
-                type: 'error',
-                requestId,
-                code: 'GUEST_LIMIT_REACHED',
-                requiresRegistration: true,
-                conversionReason: 'limit_reached',
-                guestUsage: guestTurn.usage,
-                error: GUEST_CONVERSION_PROMPTS.limit_reached.message,
-                retryable: false,
-              });
-            } else {
-              safeSend({
-                type: 'error',
-                requestId,
-                code: 'GUEST_SESSION_EXPIRED',
-                requiresRegistration: true,
-                error:
-                  guestTurn.reason ??
-                  'Your guest session has expired. Register for free or start a new guest preview.',
-                retryable: false,
-              });
-            }
-            return;
-          }
-          wsGuestTurnConsumed = true;
-        }
-
-        if (!isGuestWs) {
-          workspaceStore.recordUserActivity({
-            userId: verified.userId,
-            email: verified.email,
-            type: 'query',
-            conversationId:
-              typeof parsed.payload?.conversationId === 'string'
-                ? parsed.payload.conversationId
-                : undefined,
-          });
-        }
+        workspaceStore.recordUserActivity({
+          userId: verified.userId,
+          email: verified.email,
+          type: 'query',
+          conversationId:
+            typeof parsed.payload?.conversationId === 'string'
+              ? parsed.payload.conversationId
+              : undefined,
+        });
 
         // Idempotent guard: ignore duplicate requestId while already running
         if (activeRequests.has(requestId)) {
-          if (isGuestWs && wsGuestTurnConsumed) {
-            workspaceStore.refundGuestChatTurn(verified.sessionId, 1);
-          }
           systemMonitor.recordDuplicatePrevented();
           return;
         }
@@ -13470,7 +13535,7 @@ async function startServer() {
         activeRequests.set(requestId, entry);
 
         const wsTenantId = verified.tenantId ? normalizeTenantId(verified.tenantId) : DEFAULT_TENANT_ID;
-        const wsUserRecord = isGuestWs ? null : workspaceStore.getUserByEmail(verified.email);
+        const wsUserRecord = workspaceStore.getUserByEmail(verified.email);
         const wsIncludeAllTenants = isCrossTenantSuperAdmin(wsUserRecord);
         try {
           await executeStreamingChat({
@@ -13482,7 +13547,7 @@ async function startServer() {
             callerTenantId: wsIncludeAllTenants ? undefined : wsTenantId,
             includeAllTenants: wsIncludeAllTenants,
             quotaKey: wsQuotaKey,
-            isGuest: isGuestWs,
+            isGuest: false,
             guestSessionId: verified.sessionId,
             requesterId: verified.userId,
             requesterEmail: verified.email,
@@ -13495,11 +13560,7 @@ async function startServer() {
               safeSend({ ...event, requestId });
             },
           });
-          wsCompleted = true;
         } catch (err) {
-          if (isGuestWs && wsGuestTurnConsumed && !wsCompleted) {
-            workspaceStore.refundGuestChatTurn(verified.sessionId, 1);
-          }
           if (!isClosed && !entry.cancelled && !isAbortOrCancelError(err)) {
             const { httpCode, message: rawFormatted } = formatGeminiError(err);
             const record = systemMonitor.recordError({
@@ -13516,7 +13577,6 @@ async function startServer() {
             const failureReason = classifyAiFailureReason(err);
             const promptForRecovery = getLastUserPromptText(parsed.payload?.messages);
             const queuedRecovery =
-              !isGuestWs &&
               verified.email &&
               promptForRecovery &&
               isRecoverableAiFailure(failureReason, err)
@@ -13634,7 +13694,7 @@ async function startServer() {
       return;
     }
 
-    if (verifiedLive.role === 'guest' || verifiedLive.identityClass === 'guest') {
+    if (!canAccessCapability(verifiedLive, 'ai_chat') || isGuestRole(verifiedLive)) {
       systemMonitor.recordSecurityEvent('rbac_denied');
       workspaceStore.recordAudit({
         actor: verifiedLive.actor ?? verifiedLive.email,
@@ -13648,8 +13708,9 @@ async function startServer() {
         type: 'error',
         code: 'GUEST_RESTRICTED',
         requiresRegistration: true,
-        conversionReason: 'general',
-        message: GUEST_CONVERSION_PROMPTS.general.message,
+        conversionReason: 'ai_chat',
+        heading: GUEST_ACCESS_RESTRICTED_COPY.heading,
+        message: GUEST_ACCESS_RESTRICTED_COPY.message,
       });
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.close(4403, 'Registration required');

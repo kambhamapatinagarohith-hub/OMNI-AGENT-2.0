@@ -9,48 +9,110 @@ import {
 export const GUEST_TENANT_ID = 'guest_sandbox';
 
 export const GUEST_LANDING_DESCRIPTION =
-  'Explore OMNI AGENT 2.0 instantly. Experience intelligent AI assistance before creating your free account.';
+  'Explore OMNI AGENT 2.0 public overview. Register for free or log in to unlock AI Chat, Document Studio, Image Studio, and Automation.';
+
+export type OmniCapability =
+  | 'public_welcome'
+  | 'public_overview'
+  | 'public_about'
+  | 'auth_entry'
+  | 'ai_chat'
+  | 'document_studio'
+  | 'image_studio'
+  | 'my_creations'
+  | 'automation'
+  | 'multi_agent'
+  | 'erp_specialist'
+  | 'omnimath'
+  | 'itsm'
+  | 'analytics'
+  | 'file_operations'
+  | 'personal_workspace'
+  | 'account_settings'
+  | 'admin';
+
+export const GUEST_PUBLIC_CAPABILITIES: ReadonlySet<string> = new Set<OmniCapability>([
+  'public_welcome',
+  'public_overview',
+  'public_about',
+  'auth_entry',
+]);
+
+export interface CapabilitySubject {
+  role?: string | null;
+  identityClass?: string | null;
+}
+
+export function isGuestRole(user?: CapabilitySubject | null): boolean {
+  if (!user) return false;
+  return user.role === 'guest' || user.identityClass === 'guest';
+}
+
+/**
+ * Centralized default-deny authorization policy:
+ * Guests can ONLY access explicitly designated public capabilities.
+ * Any current or newly introduced capability defaults to restricted for guests.
+ */
+export function canAccessCapability(
+  user: CapabilitySubject | null | undefined,
+  capability: OmniCapability | (string & {})
+): boolean {
+  if (GUEST_PUBLIC_CAPABILITIES.has(capability)) {
+    return true;
+  }
+  if (!user || isGuestRole(user)) {
+    return false;
+  }
+  if (capability === 'admin') {
+    return user.role === 'admin' || user.identityClass === 'super_admin';
+  }
+  return true;
+}
+
+export const GUEST_ACCESS_RESTRICTED_COPY = {
+  heading: 'UNLOCK THE COMPLETE OMNI EXPERIENCE',
+  message:
+    "You're currently exploring OMNI as a guest. Register for free or log in to unlock AI Chat, Document Studio, Automation, and all available productivity capabilities.",
+  registerAction: 'REGISTER FOR FREE',
+  loginAction: 'LOGIN TO OMNI',
+} as const;
 
 export type GuestConversionTrigger =
   | 'general'
   | 'autonomous'
   | 'save_conversations'
   | 'limit_reached'
-  | 'account_settings';
+  | 'account_settings'
+  | 'studios'
+  | 'ai_chat'
+  | 'document_studio'
+  | 'image_studio'
+  | 'my_creations'
+  | 'file_operations';
 
 export type GuestConversionReason = GuestConversionTrigger;
+
+const STANDARD_GUEST_PROMPT = {
+  title: GUEST_ACCESS_RESTRICTED_COPY.heading,
+  message: GUEST_ACCESS_RESTRICTED_COPY.message,
+  ctaLabel: GUEST_ACCESS_RESTRICTED_COPY.registerAction,
+};
 
 export const GUEST_CONVERSION_PROMPTS: Record<
   GuestConversionTrigger,
   { title: string; message: string; ctaLabel: string }
 > = {
-  general: {
-    title: 'Unlock Full OMNI Workspace',
-    message: 'Enjoying OMNI? Register for free to unlock your complete AI experience.',
-    ctaLabel: 'Register for Free',
-  },
-  autonomous: {
-    title: 'Autonomous Automation',
-    message: 'Ready to experience autonomous automation? Create your free account.',
-    ctaLabel: 'Create Free Account',
-  },
-  save_conversations: {
-    title: 'Save Your Workspace History',
-    message:
-      'Want to save your conversations? Register and access your personalized OMNI workspace.',
-    ctaLabel: 'Register to Save Chats',
-  },
-  limit_reached: {
-    title: 'Guest Preview Limit Reached',
-    message: 'Enjoying OMNI? Register for free to unlock your complete AI experience.',
-    ctaLabel: 'Register for Free',
-  },
-  account_settings: {
-    title: 'Personalized Account & Preferences',
-    message:
-      'Want to save your conversations? Register and access your personalized OMNI workspace.',
-    ctaLabel: 'Register for Free',
-  },
+  general: { ...STANDARD_GUEST_PROMPT },
+  autonomous: { ...STANDARD_GUEST_PROMPT },
+  save_conversations: { ...STANDARD_GUEST_PROMPT },
+  limit_reached: { ...STANDARD_GUEST_PROMPT },
+  account_settings: { ...STANDARD_GUEST_PROMPT },
+  studios: { ...STANDARD_GUEST_PROMPT },
+  ai_chat: { ...STANDARD_GUEST_PROMPT },
+  document_studio: { ...STANDARD_GUEST_PROMPT },
+  image_studio: { ...STANDARD_GUEST_PROMPT },
+  my_creations: { ...STANDARD_GUEST_PROMPT },
+  file_operations: { ...STANDARD_GUEST_PROMPT },
 };
 
 export const GUEST_TRANSFER_COPY = {

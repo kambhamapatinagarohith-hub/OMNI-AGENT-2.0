@@ -12,7 +12,7 @@ import type {
 } from '../types/chat.ts';
 import type { GuestUsageSummary } from './guestAccess.ts';
 import type { GeneratedDocumentRecord } from './documentEngineShared.ts';
-import { getInMemorySessionToken } from './autonomousClient.ts';
+import { getInMemorySessionToken, GuestRestrictedError } from './autonomousClient.ts';
 
 export interface ChatPayload {
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
@@ -286,6 +286,17 @@ export class OmniChatSocket {
           this.clearRequestWatchdog(req);
           req.settled = true;
           this.pending.delete(msg.requestId);
+          if (msg.code === 'GUEST_RESTRICTED' || msg.code === 'GUEST_LIMIT_REACHED' || msg.requiresRegistration) {
+            req.reject(
+              new GuestRestrictedError(
+                msg.error ||
+                  "You're currently exploring OMNI as a guest. Register for free or log in to unlock AI Chat, Document Studio, Automation, and all available productivity capabilities.",
+                msg.conversionReason ?? 'ai_chat',
+                msg.guestUsage
+              )
+            );
+            break;
+          }
           const errorObj = Object.assign(
             new Error(msg.error || 'We encountered a temporary issue. Your request has not been completed. Please try again.'),
             {

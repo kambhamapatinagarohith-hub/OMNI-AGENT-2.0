@@ -242,6 +242,33 @@ export class GuestLimitError extends Error {
   }
 }
 
+function throwIfGuestRestricted(
+  status: number,
+  payload: {
+    error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
+    guestUsage?: GuestUsageSummary | null;
+  } | null | undefined,
+  fallbackReason: GuestConversionReason = 'general'
+): void {
+  if (
+    status === 403 &&
+    payload &&
+    (payload.code === 'GUEST_RESTRICTED' ||
+      payload.code === 'GUEST_LIMIT_REACHED' ||
+      payload.requiresRegistration === true)
+  ) {
+    throw new GuestRestrictedError(
+      payload.error ||
+        "You're currently exploring OMNI as a guest. Register for free or log in to unlock AI Chat, Document Studio, Automation, and all available productivity capabilities.",
+      payload.conversionReason ?? fallbackReason,
+      payload.guestUsage ?? undefined
+    );
+  }
+}
+
 export class ReauthRequiredError extends Error {
   readonly status = 403;
   readonly code = 'REAUTH_REQUIRED';
@@ -2964,7 +2991,13 @@ export async function fetchProtectedMediaObjectUrl(url: string): Promise<string>
 
   const res = await authenticatedFetch(url, { timeoutMs: 15_000 });
   if (!res.ok) {
-    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    const errPayload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      requiresRegistration?: boolean;
+      conversionReason?: GuestConversionReason;
+    };
+    throwIfGuestRestricted(res.status, errPayload, 'file_operations');
     throw new Error(errPayload.error || `Failed to load image (HTTP ${res.status}).`);
   }
   const blob = await res.blob();
@@ -2997,8 +3030,12 @@ export async function uploadMediaImageApi(params: {
   const data = (await res.json().catch(() => ({}))) as {
     image?: ChatImageAttachment;
     error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
   };
   if (!res.ok || !data.image) {
+    throwIfGuestRestricted(res.status, data, 'file_operations');
     throw new Error(data.error || 'Could not upload image.');
   }
   return data.image;
@@ -3018,7 +3055,13 @@ export async function listImagesApi(): Promise<ChatImageAttachment[]> {
     timeoutMs: 15_000,
   });
   if (!res.ok) {
-    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    const errPayload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      requiresRegistration?: boolean;
+      conversionReason?: GuestConversionReason;
+    };
+    throwIfGuestRestricted(res.status, errPayload, 'image_studio');
     throw new ImageGenerationClientError(
       errPayload.error || `Failed to load images (HTTP ${res.status}).`,
       res.status
@@ -3043,20 +3086,14 @@ export async function generateImageApi(params: {
   const data = (await res.json().catch(() => ({}))) as Partial<ImageStudioResult> & {
     error?: string;
     code?: string;
+    requiresRegistration?: boolean;
     conversionReason?: GuestConversionReason;
   };
   if (data.guestUsage) {
     setInMemoryGuestUsage(data.guestUsage);
   }
   if (!res.ok || !data.image) {
-    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
-      throw new GuestRestrictedError(
-        data.error ||
-          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
-        data.conversionReason ?? 'limit_reached',
-        data.guestUsage
-      );
-    }
+    throwIfGuestRestricted(res.status, data, 'image_studio');
     throw new ImageGenerationClientError(
       data.error || 'Could not generate image.',
       res.status
@@ -3083,20 +3120,14 @@ export async function editImageApi(params: {
   const data = (await res.json().catch(() => ({}))) as Partial<ImageStudioResult> & {
     error?: string;
     code?: string;
+    requiresRegistration?: boolean;
     conversionReason?: GuestConversionReason;
   };
   if (data.guestUsage) {
     setInMemoryGuestUsage(data.guestUsage);
   }
   if (!res.ok || !data.image) {
-    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
-      throw new GuestRestrictedError(
-        data.error ||
-          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
-        data.conversionReason ?? 'limit_reached',
-        data.guestUsage
-      );
-    }
+    throwIfGuestRestricted(res.status, data, 'image_studio');
     throw new ImageGenerationClientError(
       data.error || 'Could not edit image.',
       res.status
@@ -3121,20 +3152,14 @@ export async function regenerateImageApi(params: {
   const data = (await res.json().catch(() => ({}))) as Partial<ImageStudioResult> & {
     error?: string;
     code?: string;
+    requiresRegistration?: boolean;
     conversionReason?: GuestConversionReason;
   };
   if (data.guestUsage) {
     setInMemoryGuestUsage(data.guestUsage);
   }
   if (!res.ok || !data.image) {
-    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
-      throw new GuestRestrictedError(
-        data.error ||
-          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
-        data.conversionReason ?? 'limit_reached',
-        data.guestUsage
-      );
-    }
+    throwIfGuestRestricted(res.status, data, 'image_studio');
     throw new ImageGenerationClientError(
       data.error || 'Could not regenerate image.',
       res.status
@@ -3158,7 +3183,13 @@ export async function listUniversalDocumentsApi(): Promise<GeneratedDocumentReco
     timeoutMs: 15_000,
   });
   if (!res.ok) {
-    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    const errPayload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      requiresRegistration?: boolean;
+      conversionReason?: GuestConversionReason;
+    };
+    throwIfGuestRestricted(res.status, errPayload, 'document_studio');
     throw new DocumentGenerationClientError(
       errPayload.error || `Failed to load documents (HTTP ${res.status}).`,
       res.status
@@ -3192,6 +3223,7 @@ export async function generateUniversalDocumentApi(params: {
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
     code?: string;
+    requiresRegistration?: boolean;
     conversionReason?: GuestConversionReason;
     guestUsage?: GuestUsageSummary;
     spec?: StructuredDocumentSpec;
@@ -3201,14 +3233,7 @@ export async function generateUniversalDocumentApi(params: {
     latencyMs?: number;
   };
   if (!res.ok || !data.documents) {
-    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
-      throw new GuestRestrictedError(
-        data.error ||
-          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
-        data.conversionReason ?? 'limit_reached',
-        data.guestUsage
-      );
-    }
+    throwIfGuestRestricted(res.status, data, 'document_studio');
     throw new DocumentGenerationClientError(
       data.error || 'Could not generate document.',
       res.status
@@ -3236,8 +3261,12 @@ export async function previewUniversalDocumentApi(
   );
   const data = (await res.json().catch(() => ({}))) as Partial<DocumentPreviewPayload> & {
     error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
   };
   if (!res.ok || !data.document || !data.spec) {
+    throwIfGuestRestricted(res.status, data, 'document_studio');
     throw new DocumentGenerationClientError(
       data.error || `Failed to load document preview (HTTP ${res.status}).`,
       res.status
@@ -3274,19 +3303,13 @@ export async function performUniversalDocumentActionApi(params: {
   const data = (await res.json().catch(() => ({}))) as Partial<DocumentPreviewPayload> & {
     error?: string;
     code?: string;
+    requiresRegistration?: boolean;
     conversionReason?: GuestConversionReason;
     guestUsage?: GuestUsageSummary;
     modelUsed?: string;
   };
   if (!res.ok || !data.document || !data.spec) {
-    if (res.status === 403 && data.code === 'GUEST_LIMIT_REACHED') {
-      throw new GuestRestrictedError(
-        data.error ||
-          'Want to continue without interruptions? Create your free account to unlock unlimited usage.',
-        data.conversionReason ?? 'limit_reached',
-        data.guestUsage
-      );
-    }
+    throwIfGuestRestricted(res.status, data, 'document_studio');
     throw new DocumentGenerationClientError(
       data.error || `Document action failed (HTTP ${res.status}).`,
       res.status
@@ -3310,7 +3333,13 @@ export async function downloadUniversalDocumentFile(
     timeoutMs: 30_000,
   });
   if (!res.ok) {
-    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    const errPayload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      requiresRegistration?: boolean;
+      conversionReason?: GuestConversionReason;
+    };
+    throwIfGuestRestricted(res.status, errPayload, 'document_studio');
     throw new DocumentGenerationClientError(
       errPayload.error || `Failed to download ${doc.fileName} (HTTP ${res.status}).`,
       res.status
@@ -3346,7 +3375,13 @@ export async function listCreationsApi(params?: {
     timeoutMs: 15_000,
   });
   if (!res.ok) {
-    const errPayload = (await res.json().catch(() => ({}))) as { error?: string };
+    const errPayload = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      code?: string;
+      requiresRegistration?: boolean;
+      conversionReason?: GuestConversionReason;
+    };
+    throwIfGuestRestricted(res.status, errPayload, 'my_creations');
     throw new Error(errPayload.error || `Failed to load creations (HTTP ${res.status}).`);
   }
   return (await res.json()) as CreationsListResponse;
@@ -3368,8 +3403,12 @@ export async function renameCreationApi(params: {
   );
   const data = (await res.json().catch(() => ({}))) as Partial<CreationRenameResult> & {
     error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
   };
   if (!res.ok || !data.ok) {
+    throwIfGuestRestricted(res.status, data, 'my_creations');
     throw new Error(data.error || `Could not rename ${params.kind} (HTTP ${res.status}).`);
   }
   return data as CreationRenameResult;
@@ -3388,8 +3427,12 @@ export async function deleteCreationApi(params: {
   );
   const data = (await res.json().catch(() => ({}))) as Partial<CreationDeleteResult> & {
     error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
   };
   if (!res.ok || !data.ok) {
+    throwIfGuestRestricted(res.status, data, 'my_creations');
     throw new Error(data.error || `Could not delete ${params.kind} (HTTP ${res.status}).`);
   }
   return data as CreationDeleteResult;
@@ -3406,8 +3449,12 @@ export async function bulkDeleteCreationsApi(
   });
   const data = (await res.json().catch(() => ({}))) as Partial<BulkDeleteCreationsResult> & {
     error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
   };
   if (!res.ok) {
+    throwIfGuestRestricted(res.status, data, 'my_creations');
     throw new Error(data.error || `Bulk delete failed (HTTP ${res.status}).`);
   }
   return data as BulkDeleteCreationsResult;

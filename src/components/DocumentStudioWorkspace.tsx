@@ -20,6 +20,8 @@ import {
   GuestRestrictedError,
   listUniversalDocumentsApi,
 } from '../lib/autonomousClient';
+import { assetPersistenceEngine } from '../lib/assetPersistenceQueue';
+import { generatePersistenceKey } from '../lib/creationsShared';
 import type { GuestConversionReason } from '../lib/guestAccess';
 import { GeneratedDocumentCard } from './GeneratedDocumentCard';
 
@@ -190,17 +192,35 @@ export function DocumentStudioWorkspace({
     }
     setError(null);
     setIsGenerating(true);
+    const idempotencyKey = generatePersistenceKey('docstudio');
     try {
       const result = await generateUniversalDocumentApi({
         prompt: trimmedPrompt,
         formats: selectedFormats,
         category,
         title: title.trim() || undefined,
+        sourceStudio: 'document_studio',
+        idempotencyKey,
       });
       setDocuments((prev) => {
         const nextMap = new Map(prev.map((d) => [d.id, d]));
         for (const created of result.documents) {
           nextMap.set(created.id, created);
+          void assetPersistenceEngine.registerGeneratedAsset({
+            kind: 'document',
+            assetId: created.id,
+            title: created.title,
+            fileName: created.fileName,
+            format: created.format,
+            sourceStudio: 'document_studio',
+            conversationId: created.conversationId,
+            idempotencyKey: created.idempotencyKey || `${idempotencyKey}_${created.format}`,
+            recoveryPayload: {
+              format: created.format,
+              category: created.category,
+              sourcePrompt: trimmedPrompt,
+            },
+          });
         }
         return [...nextMap.values()];
       });
@@ -209,7 +229,7 @@ export function DocumentStudioWorkspace({
         'success',
         `Generated ${result.documents.length} verified ${
           result.documents.length === 1 ? 'document' : 'documents'
-        }.`
+        } & automatically saved to your records.`
       );
       if (result.documents[0]) {
         onInspectDocument(result.documents[0]);
@@ -240,7 +260,11 @@ export function DocumentStudioWorkspace({
               Generate, preview, edit with AI, convert across 13 office &amp; structured formats, and download verified files.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              Automatically saved to your records
+            </span>
             <span className="font-mono text-[11px] font-semibold tabular-nums text-[#3730a3] dark:text-indigo-300">
               {mergedDocuments.length} {mergedDocuments.length === 1 ? 'file' : 'files'}
             </span>

@@ -276,6 +276,8 @@ export async function executeUnifiedChatOrchestration(params: {
   contextExcerpt: string;
   rawMediaIds?: string[];
   conversationId?: string;
+  sourceStudio?: 'ai_chat' | 'document_studio' | 'image_studio';
+  idempotencyKey?: string;
   documentStore: ConfinedDocumentStore;
   mediaStore: ConfinedMediaStore;
   owner: DocumentOwnerContext;
@@ -284,6 +286,7 @@ export async function executeUnifiedChatOrchestration(params: {
 }): Promise<UnifiedChatOrchestrationResult | null> {
   const { intent } = params;
   if (intent.kind === 'chat') return null;
+  const sourceStudio = params.sourceStudio ?? 'ai_chat';
 
   if (intent.kind === 'document_generate') {
     params.onStatus?.(
@@ -297,6 +300,8 @@ export async function executeUnifiedChatOrchestration(params: {
       title: intent.docIntent.suggestedTitle,
       contextExcerpt: params.contextExcerpt,
       conversationId: params.conversationId,
+      sourceStudio,
+      idempotencyKey: params.idempotencyKey,
       owner: params.owner,
     });
     return {
@@ -332,10 +337,12 @@ export async function executeUnifiedChatOrchestration(params: {
       aspectRatio: intent.aspectRatio,
       quality: intent.quality,
       source: 'generated',
+      sourceStudio,
+      idempotencyKey: params.idempotencyKey,
       conversationId: params.conversationId,
     });
     const summaryText = [
-      `I created your **${intent.quality.toUpperCase()} (${intent.aspectRatio})** visual and saved it to **Image Studio** and **My Creations**.`,
+      `I created your **${intent.quality.toUpperCase()} (${intent.aspectRatio})** visual and automatically saved it to **Image Studio** and **My Creations**.`,
       '',
       rendered.caption ? `> ${rendered.caption}` : '',
       '',
@@ -401,12 +408,14 @@ export async function executeUnifiedChatOrchestration(params: {
       aspectRatio: owned.entry.aspectRatio ?? intent.aspectRatio,
       quality: owned.entry.quality ?? intent.quality,
       source: 'edited',
+      sourceStudio,
+      idempotencyKey: params.idempotencyKey,
       revisedFromId: owned.entry.id,
       conversationId: params.conversationId ?? owned.entry.conversationId,
     });
     return {
       handled: true,
-      text: `I updated your visual based on **"${intent.instruction.slice(0, 120)}"** and saved the new version to **Image Studio** and **My Creations**.`,
+      text: `I updated your visual based on **"${intent.instruction.slice(0, 120)}"** and automatically saved the new version to **Image Studio** and **My Creations**.`,
       generatedImages: [saved.attachment],
       modelUsed: edited.modelUsed,
       specialistId: 'visual_studio_agent',
@@ -440,6 +449,8 @@ export async function executeUnifiedChatOrchestration(params: {
       aspectRatio: intent.aspectRatio,
       quality: intent.quality,
       source: 'generated',
+      sourceStudio,
+      idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:cover` : undefined,
       conversationId: params.conversationId,
     });
 
@@ -462,6 +473,8 @@ export async function executeUnifiedChatOrchestration(params: {
       contextExcerpt: params.contextExcerpt,
       embeddedVisuals: [embeddedVisual],
       conversationId: params.conversationId,
+      sourceStudio,
+      idempotencyKey: params.idempotencyKey,
       owner: params.owner,
     });
 
@@ -478,7 +491,7 @@ export async function executeUnifiedChatOrchestration(params: {
       '',
       generated.spec.summary,
       '',
-      'Both the document file(s) and companion visual are attached below and saved in **My Creations**.',
+      'Both the document file(s) and companion visual are attached below and automatically saved to your **My Creations** records.',
     ].join('\n');
 
     return {
@@ -525,6 +538,7 @@ export async function executeUnifiedChatOrchestration(params: {
         aspectRatio: '16:9',
         quality: 'hd',
         source: 'generated',
+        sourceStudio,
         conversationId: params.conversationId ?? targetDoc.conversationId,
       });
 
@@ -548,12 +562,14 @@ export async function executeUnifiedChatOrchestration(params: {
         targetFormat: intent.targetFormat ?? targetDoc.format,
         attachVisuals: [attachVisual],
         conversationId: params.conversationId ?? targetDoc.conversationId,
+        sourceStudio,
+        idempotencyKey: params.idempotencyKey,
       });
       if (!actionRes.ok) return null;
 
       return {
         handled: true,
-        text: `I generated a **16:9 HD** cover visual and added it to **${actionRes.payload.document.title}** (.${actionRes.payload.document.format.toUpperCase()}).`,
+        text: `I generated a **16:9 HD** cover visual and added it to **${actionRes.payload.document.title}** (.${actionRes.payload.document.format.toUpperCase()}). Automatically saved to your records.`,
         generatedDocuments: [actionRes.payload.document],
         generatedImages: [savedImage.attachment],
         replacedDocumentId: targetDoc.id,
@@ -580,6 +596,8 @@ export async function executeUnifiedChatOrchestration(params: {
       instruction: intent.instruction,
       targetFormat: intent.targetFormat,
       conversationId: params.conversationId ?? targetDoc.conversationId,
+      sourceStudio,
+      idempotencyKey: params.idempotencyKey,
     });
     if (!actionRes.ok) return null;
 
@@ -588,8 +606,8 @@ export async function executeUnifiedChatOrchestration(params: {
       handled: true,
       text:
         intent.action === 'convert'
-          ? `Converted **${updatedDoc.title}** to **${DOCUMENT_FORMAT_META[updatedDoc.format].shortLabel}**. Download or preview the final file below.`
-          : `Updated **${updatedDoc.title}** (v${updatedDoc.version ?? 1}, **${DOCUMENT_FORMAT_META[updatedDoc.format].shortLabel}**) based on your instructions.`,
+          ? `Converted **${updatedDoc.title}** to **${DOCUMENT_FORMAT_META[updatedDoc.format].shortLabel}** and saved to your records. Download or preview the final file below.`
+          : `Updated **${updatedDoc.title}** (v${updatedDoc.version ?? 1}, **${DOCUMENT_FORMAT_META[updatedDoc.format].shortLabel}**) and saved to your records.`,
       generatedDocuments: [updatedDoc],
       replacedDocumentId: intent.action === 'edit' ? targetDoc.id : undefined,
       modelUsed: actionRes.modelUsed || 'gemini-3.5-flash-lite',

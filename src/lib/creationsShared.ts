@@ -6,25 +6,40 @@ import type {
 } from './documentEngineShared.ts';
 
 export type CreationKind = 'document' | 'image';
+export type CreationAssetType = 'DOCUMENT' | 'IMAGE';
+export type AssetSourceStudio = 'ai_chat' | 'document_studio' | 'image_studio';
+export type AssetSaveStatus = 'saving' | 'saved' | 'pending' | 'failed';
 export type CreationsFilterCategory = 'all' | 'documents' | 'images' | 'recent';
+export type CreationsDateFilter = 'all' | 'today' | 'last_7_days' | 'last_30_days';
 export type CreationsSortMode = 'newest' | 'oldest' | 'name' | 'size';
 export type CreationStatus = 'ready' | 'cleanup_pending';
 
 export interface UnifiedCreationRecord {
   id: string;
+  assetId: string;
+  userId?: string;
   kind: CreationKind;
+  assetType: CreationAssetType;
   title: string;
+  assetName: string;
   fileName: string;
   format: string;
+  assetFormat: string;
   mimeType: string;
   category?: DocumentCategory | 'image';
   sizeBytes: number;
   status: CreationStatus;
+  saveStatus: AssetSaveStatus;
+  sourceStudio: AssetSourceStudio;
+  storageReference: string;
   verified?: boolean;
   source?: 'generated' | 'uploaded' | 'edited';
   aspectRatio?: ImageAspectRatio;
   quality?: ImageQualityTier;
   version?: number;
+  versionId: string;
+  isDeleted: boolean;
+  idempotencyKey?: string;
   groupId?: string;
   sourcePrompt?: string;
   summary?: string;
@@ -47,6 +62,13 @@ export interface CreationsListCounts {
 export interface CreationsListResponse {
   creations: UnifiedCreationRecord[];
   counts: CreationsListCounts;
+}
+
+export interface PersistCreationResult {
+  ok: boolean;
+  creation: UnifiedCreationRecord;
+  deduplicated: boolean;
+  verified: boolean;
 }
 
 export interface CreationDeleteItemInput {
@@ -117,4 +139,48 @@ export function isDocumentCreationFormat(
   record: UnifiedCreationRecord
 ): record is UnifiedCreationRecord & { format: UniversalDocumentFormat } {
   return record.kind === 'document';
+}
+
+export function normalizeSourceStudio(
+  raw: unknown,
+  fallback: AssetSourceStudio = 'ai_chat'
+): AssetSourceStudio {
+  if (raw === 'ai_chat' || raw === 'document_studio' || raw === 'image_studio') {
+    return raw;
+  }
+  return fallback;
+}
+
+export function formatSourceStudioLabel(studio?: AssetSourceStudio): string {
+  switch (studio) {
+    case 'document_studio':
+      return 'Document Studio';
+    case 'image_studio':
+      return 'Image Studio';
+    case 'ai_chat':
+    default:
+      return 'AI Chat';
+  }
+}
+
+export function formatSaveStatusLabel(status?: AssetSaveStatus): string {
+  switch (status) {
+    case 'saving':
+      return 'Saving';
+    case 'pending':
+      return 'Pending';
+    case 'failed':
+      return 'Save Failed';
+    case 'saved':
+    default:
+      return 'Saved';
+  }
+}
+
+export function generatePersistenceKey(prefix = 'idem'): string {
+  const rand =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${rand}`;
 }

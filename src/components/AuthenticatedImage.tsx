@@ -18,6 +18,7 @@ import {
   IMAGE_EXPORT_FORMAT_OPTIONS,
   type ImageExportFormat,
 } from '../lib/imageExportClient';
+import { formatSaveStatusLabel } from '../lib/creationsShared';
 
 interface AuthenticatedImageProps {
   image: ChatImageAttachment;
@@ -222,21 +223,37 @@ export function AuthenticatedImage({
               </button>
             </div>
           ) : (
-            <div className="truncate font-semibold text-[#1e295b] dark:text-slate-200">
-              {image.title || image.fileName ? (
-                image.title || image.fileName
-              ) : (
-                <>
-                  {image.source === 'generated'
-                    ? 'Generated '
-                    : image.source === 'edited'
-                      ? 'Edited '
-                      : 'Uploaded '}
-                  {image.source === 'uploaded' ? 'Image' : 'Visual'}
-                </>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 truncate font-semibold text-[#1e295b] dark:text-slate-200">
+                {image.title || image.fileName ? (
+                  image.title || image.fileName
+                ) : (
+                  <>
+                    {image.source === 'generated'
+                      ? 'Generated '
+                      : image.source === 'edited'
+                        ? 'Edited '
+                        : 'Uploaded '}
+                    {image.source === 'uploaded' ? 'Image' : 'Visual'}
+                  </>
+                )}
+                {image.aspectRatio ? ` · ${image.aspectRatio}` : ''}
+                {image.quality === 'uhd' ? ' · UHD 4K' : image.quality === 'hd' ? ' · HD' : ''}
+              </div>
+              {image.saveStatus && (
+                <span
+                  data-testid={`image-save-status-${image.id}`}
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    image.saveStatus === 'failed'
+                      ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                      : image.saveStatus === 'pending' || image.saveStatus === 'saving'
+                        ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  }`}
+                >
+                  {formatSaveStatusLabel(image.saveStatus)}
+                </span>
               )}
-              {image.aspectRatio ? ` · ${image.aspectRatio}` : ''}
-              {image.quality === 'uhd' ? ' · UHD 4K' : image.quality === 'hd' ? ' · HD' : ''}
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-1">
@@ -317,7 +334,7 @@ export function AuthenticatedImage({
               ) : (
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span>Save</span>
+              <span>Download</span>
             </button>
             {onDelete && (
               <button

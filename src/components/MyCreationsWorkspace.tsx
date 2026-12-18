@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   CheckSquare,
@@ -20,11 +21,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  CreationsFilterCategory,
-  CreationsListCounts,
-  CreationsSortMode,
-  UnifiedCreationRecord,
+import {
+  formatSaveStatusLabel,
+  formatSourceStudioLabel,
+  type AssetSaveStatus,
+  type CreationsDateFilter,
+  type CreationsFilterCategory,
+  type CreationsListCounts,
+  type CreationsSortMode,
+  type UnifiedCreationRecord,
 } from '../lib/creationsShared';
 import {
   DOCUMENT_FORMAT_META,
@@ -40,6 +45,10 @@ import {
   regenerateImageApi,
   renameCreationApi,
 } from '../lib/autonomousClient';
+import {
+  assetPersistenceEngine,
+  type PendingAssetSyncItem,
+} from '../lib/assetPersistenceQueue';
 import type { GuestConversionReason } from '../lib/guestAccess';
 import type { ChatImageAttachment } from '../types/chat';
 import {
@@ -96,8 +105,10 @@ export function MyCreationsWorkspace({
   const [category, setCategory] = useState<CreationsFilterCategory>('all');
   const [query, setQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState('all');
+  const [dateFilter, setDateFilter] = useState<CreationsDateFilter>('all');
   const [sort, setSort] = useState<CreationsSortMode>('newest');
   const [items, setItems] = useState<UnifiedCreationRecord[]>([]);
+  const [queueItems, setQueueItems] = useState<PendingAssetSyncItem[]>([]);
   const [counts, setCounts] = useState<CreationsListCounts>({
     all: 0,
     documents: 0,
@@ -124,6 +135,7 @@ export function MyCreationsWorkspace({
         category,
         query: query.trim() || undefined,
         format: formatFilter !== 'all' ? formatFilter : undefined,
+        dateFilter,
         sort,
         limit: 200,
       });
@@ -143,11 +155,22 @@ export function MyCreationsWorkspace({
     } finally {
       setLoading(false);
     }
-  }, [category, query, formatFilter, sort]);
+  }, [category, query, formatFilter, dateFilter, sort]);
 
   useEffect(() => {
     void loadCreations();
   }, [loadCreations, refreshSignal]);
+
+  useEffect(() => {
+    const unsubQueue = assetPersistenceEngine.subscribe(setQueueItems);
+    const unsubSaved = assetPersistenceEngine.onAssetSaved(() => {
+      void loadCreations();
+    });
+    return () => {
+      unsubQueue();
+      unsubSaved();
+    };
+  }, [loadCreations]);
 
   const availableFormats = useMemo(() => {
     const fmts = new Set<string>();
@@ -156,6 +179,25 @@ export function MyCreationsWorkspace({
     }
     return [...fmts].sort();
   }, [items]);
+
+  const unsavedQueueItems = useMemo(() => {
+    const existingIds = new Set(items.map((it) => it.id));
+    const q = query.trim().toLowerCase();
+    return queueItems.filter((entry) => {
+      if (entry.saveStatus === 'saved') return false;
+      if (entry.assetId && existingIds.has(entry.assetId)) return false;
+      if (category === 'documents' && entry.kind !== 'document') return false;
+      if (category === 'images' && entry.kind !== 'image') return false;
+      if (formatFilter !== 'all' && entry.format.toLowerCase() !== formatFilter.toLowerCase()) {
+        return false;
+      }
+      if (q) {
+        const hay = `${entry.title} ${entry.fileName} ${entry.format}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [queueItems, items, category, formatFilter, query]);
 
   const toggleSelect = (item: UnifiedCreationRecord) => {
     const key = `${item.kind}:${item.id}`;
@@ -315,11 +357,20 @@ export function MyCreationsWorkspace({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#dce3f2] pb-4 dark:border-[#1d2d57]">
           <div>
-            <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#141b3a] dark:text-white">
-              My Creations
-            </h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#141b3a] dark:text-white">
+                My Creations
+              </h1>
+              <span
+                data-testid="creations-auto-save-notice"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/90 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-200"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                Automatically saved to your records.
+              </span>
+            </div>
             <p className="mt-0.5 text-xs text-[#52607a] dark:text-slate-400">
-              Centralized asset manager for every generated document, presentation, spreadsheet, and AI visual.
+              Centralized records manager for every generated document, presentation, spreadsheet, and AI visual.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -435,6 +486,19 @@ export function MyCreationsWorkspace({
             </select>
 
             <select
+              aria-label="Filter creations by date"
+              data-testid="creations-date-filter"
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value as CreationsDateFilter)}
+              className="rounded-xl border border-[#cfd8ec] bg-[#f8faff] px-2.5 py-1.5 text-xs font-medium text-[#141b3a] focus:border-[#4f46e5] focus:outline-none dark:border-[#24396b] dark:bg-[#081127] dark:text-slate-100"
+            >
+              <option value="all">All dates</option>
+              <option value="today">Today</option>
+              <option value="last_7_days">Last 7 days</option>
+              <option value="last_30_days">Last 30 days</option>
+            </select>
+
+            <select
               aria-label="Sort creations"
               value={sort}
               onChange={(e) => setSort(e.target.value as CreationsSortMode)}
@@ -457,12 +521,89 @@ export function MyCreationsWorkspace({
           </div>
         )}
 
+        {unsavedQueueItems.length > 0 && (
+          <div
+            data-testid="creations-recovery-queue"
+            className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 dark:border-amber-500/40 dark:bg-amber-950/25"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                Background Persistence Queue ({unsavedQueueItems.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => void assetPersistenceEngine.flushPending()}
+                className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-[#0d1836] dark:text-amber-200"
+              >
+                Retry All
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {unsavedQueueItems.map((qItem) => (
+                <div
+                  key={qItem.key}
+                  data-testid={`pending-creation-card-${qItem.key}`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3 text-xs dark:border-amber-500/30 dark:bg-[#0b1533]"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate font-semibold text-[#141b3a] dark:text-white">
+                        {qItem.title}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          qItem.saveStatus === 'failed'
+                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : qItem.saveStatus === 'saving'
+                              ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {formatSaveStatusLabel(qItem.saveStatus)}
+                      </span>
+                    </div>
+                    <div className="truncate font-mono text-[10.5px] text-[#52607a] dark:text-slate-400">
+                      {formatSourceStudioLabel(qItem.sourceStudio)} · .{qItem.format.toUpperCase()} · {formatDateShort(qItem.createdAt)}
+                    </div>
+                    {qItem.lastError && (
+                      <p className="line-clamp-1 text-[11px] text-rose-700 dark:text-rose-300">
+                        {qItem.lastError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid={`retry-save-btn-${qItem.key}`}
+                      onClick={() => void assetPersistenceEngine.retryAsset(qItem.key)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#2563eb] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1d4ed8]"
+                    >
+                      <RotateCw className="h-3 w-3" aria-hidden="true" />
+                      <span>Retry Save</span>
+                    </button>
+                    {qItem.saveStatus === 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => assetPersistenceEngine.dismissAsset(qItem.key)}
+                        aria-label={`Dismiss ${qItem.title}`}
+                        className="rounded-lg border border-[#cfd8ec] p-1 text-[#52607a] hover:bg-[#eef2ff] dark:border-[#24396b] dark:text-slate-300"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {loading && items.length === 0 ? (
           <div className="flex items-center justify-center rounded-2xl border border-[#dce3f2] bg-white py-20 text-xs text-[#52607a] dark:border-[#1f3263] dark:bg-[#0b1533] dark:text-slate-400">
             <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#2563eb]" aria-hidden="true" />
             Loading your creations…
           </div>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && unsavedQueueItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#cfd8ec] bg-white/80 px-6 py-16 text-center dark:border-[#223564] dark:bg-[#0b1533]/80">
             <FolderOpen className="mb-3 h-9 w-9 text-[#94a3b8] dark:text-slate-500" aria-hidden="true" />
             <p className="text-sm font-semibold text-[#141b3a] dark:text-white">
@@ -590,14 +731,50 @@ export function MyCreationsWorkspace({
                             : item.category}
                         </span>
                         <span aria-hidden="true">·</span>
+                        <span>{formatSourceStudioLabel(item.sourceStudio)}</span>
+                        <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{formatDocumentSize(item.sizeBytes)}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{formatDateShort(item.updatedAt || item.createdAt)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                          {item.status === 'cleanup_pending' ? 'Pending cleanup' : item.verified ? 'Verified' : 'Ready'}
+                        <span title={`Updated ${formatDateShort(item.updatedAt || item.createdAt)}`}>
+                          Created {formatDateShort(item.createdAt)}
                         </span>
+                        <span aria-hidden="true">·</span>
+                        {(() => {
+                          const liveQueueMatch = queueItems.find((q) => q.assetId === item.id);
+                          const effectiveStatus: AssetSaveStatus =
+                            liveQueueMatch?.saveStatus ??
+                            item.saveStatus ??
+                            (item.verified === false ? 'failed' : 'saved');
+                          const statusText =
+                            item.status === 'cleanup_pending'
+                              ? 'Pending cleanup'
+                              : formatSaveStatusLabel(effectiveStatus);
+                          const pillStyle =
+                            effectiveStatus === 'failed' || item.status === 'cleanup_pending'
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : effectiveStatus === 'pending'
+                                ? 'text-amber-700 dark:text-amber-300'
+                                : effectiveStatus === 'saving'
+                                  ? 'text-sky-700 dark:text-sky-300'
+                                  : 'text-emerald-700 dark:text-emerald-300';
+                          return (
+                            <span
+                              data-testid={`creation-save-status-${item.id}`}
+                              className={`inline-flex items-center gap-1 font-medium ${pillStyle}`}
+                            >
+                              {effectiveStatus === 'failed' ? (
+                                <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                              ) : effectiveStatus === 'pending' ? (
+                                <Clock className="h-3 w-3" aria-hidden="true" />
+                              ) : effectiveStatus === 'saving' ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              {statusText}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

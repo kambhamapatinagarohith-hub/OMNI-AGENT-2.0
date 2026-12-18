@@ -18,6 +18,7 @@ import type {
   ImageAspectRatio,
   ImageQualityTier,
 } from '../types/chat';
+import type { GuestConversionReason } from '../lib/guestAccess';
 import { AuthenticatedImage } from './AuthenticatedImage';
 
 export type ExecutionMode = 'chat' | 'autonomous';
@@ -37,6 +38,7 @@ interface ComposerProps {
   onChangeExecutionMode: (mode: ExecutionMode) => void;
   isGuest?: boolean;
   guestRemainingMessages?: number | null;
+  onRequestGuestConversion?: (reason: GuestConversionReason) => void;
   composerMediaMode?: ComposerMediaMode;
   onChangeComposerMediaMode?: (mode: ComposerMediaMode) => void;
   imageAspectRatio?: ImageAspectRatio;
@@ -64,6 +66,7 @@ export function Composer({
   onChangeExecutionMode,
   isGuest = false,
   guestRemainingMessages = null,
+  onRequestGuestConversion,
   composerMediaMode = 'text',
   onChangeComposerMediaMode,
   imageAspectRatio = '1:1',
@@ -82,18 +85,30 @@ export function Composer({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const canSend =
+    !isGuest &&
     !isLoading &&
     !isUploadingImage &&
     (Boolean(value.trim()) || (composerMediaMode === 'text' && pendingImages.length > 0));
 
   const handleFormSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (isGuest) {
+      onRequestGuestConversion?.('ai_chat');
+      return;
+    }
     if (canSend) {
       onSubmit();
     }
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isGuest) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        onRequestGuestConversion?.('ai_chat');
+      }
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (canSend) {
@@ -133,24 +148,37 @@ export function Composer({
               type="button"
               disabled={isLoading}
               aria-pressed={executionMode === 'chat'}
-              onClick={() => onChangeExecutionMode('chat')}
+              onClick={() => {
+                if (isGuest) {
+                  onRequestGuestConversion?.('ai_chat');
+                  return;
+                }
+                onChangeExecutionMode('chat');
+              }}
               className={`inline-flex h-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] ${
-                executionMode === 'chat'
+                executionMode === 'chat' && !isGuest
                   ? 'omni-btn-primary text-white'
                   : 'text-[#52607a] hover:bg-[#eef2ff] hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#15244d] dark:hover:text-white'
               }`}
             >
               <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>Chat</span>
+              {isGuest && <Lock className="h-3 w-3 opacity-65 shrink-0" aria-hidden="true" />}
             </button>
             <button
               type="button"
               disabled={isLoading}
               aria-pressed={executionMode === 'autonomous'}
               data-testid="composer-automation-mode-btn"
-              onClick={() => onChangeExecutionMode('autonomous')}
+              onClick={() => {
+                if (isGuest) {
+                  onRequestGuestConversion?.('autonomous');
+                  return;
+                }
+                onChangeExecutionMode('autonomous');
+              }}
               className={`inline-flex h-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all duration-150 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] ${
-                executionMode === 'autonomous'
+                executionMode === 'autonomous' && !isGuest
                   ? 'omni-btn-primary text-white'
                   : 'text-[#52607a] hover:bg-[#eef2ff] hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#15244d] dark:hover:text-white'
               }`}
@@ -168,17 +196,22 @@ export function Composer({
                 disabled={isLoading}
                 data-testid="composer-image-studio-btn"
                 aria-pressed={isImageStudioActive}
-                onClick={() =>
-                  onChangeComposerMediaMode(isImageStudioActive ? 'text' : 'image')
-                }
+                onClick={() => {
+                  if (isGuest) {
+                    onRequestGuestConversion?.('image_studio');
+                    return;
+                  }
+                  onChangeComposerMediaMode(isImageStudioActive ? 'text' : 'image');
+                }}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
-                  isImageStudioActive
+                  isImageStudioActive && !isGuest
                     ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#122654] dark:text-sky-200'
                     : 'border-[#cfd8ec] bg-white/95 text-[#334155] hover:border-[#6366f1]/60 hover:bg-[#eef2ff] dark:border-[#233768] dark:bg-[#0c1631] dark:text-slate-200 dark:hover:bg-[#15244d]'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{isImageStudioActive ? 'Image Studio On' : 'Create / Edit Image'}</span>
+                <span>{isImageStudioActive && !isGuest ? 'Image Studio On' : 'Create / Edit Image'}</span>
+                {isGuest && <Lock className="h-3 w-3 opacity-65 shrink-0" aria-hidden="true" />}
               </button>
             </div>
           )}
@@ -315,9 +348,15 @@ export function Composer({
                 <button
                   type="button"
                   disabled={isLoading}
-                  onClick={() => onOpenDocumentPicker('device')}
-                  aria-label="Attach documents"
-                  title="Attach documents (PDF, DOCX, XLSX, TXT, Code)"
+                  onClick={() => {
+                    if (isGuest) {
+                      onRequestGuestConversion?.('file_operations');
+                      return;
+                    }
+                    onOpenDocumentPicker('device');
+                  }}
+                  aria-label={isGuest ? 'Attach documents (account required)' : 'Attach documents'}
+                  title={isGuest ? 'Register for free to attach documents' : 'Attach documents (PDF, DOCX, XLSX, TXT, Code)'}
                   className={`inline-flex items-center justify-center rounded-xl border border-transparent text-[#52607a] transition-colors hover:border-[#cfd8ec] hover:bg-[#eef2ff] hover:text-[#1e295b] disabled:opacity-50 dark:text-slate-300 dark:hover:border-[#24396b] dark:hover:bg-[#15244d] dark:hover:text-white ${
                     isCompactLandscape ? 'h-8 w-8' : 'h-9 w-9'
                   }`}
@@ -339,10 +378,16 @@ export function Composer({
                   <button
                     type="button"
                     disabled={isLoading || isUploadingImage}
-                    onClick={() => imageInputRef.current?.click()}
+                    onClick={() => {
+                      if (isGuest) {
+                        onRequestGuestConversion?.('image_studio');
+                        return;
+                      }
+                      imageInputRef.current?.click();
+                    }}
                     data-testid="composer-upload-image-btn"
-                    aria-label="Upload image for vision or editing"
-                    title="Upload PNG, JPEG, or WEBP image"
+                    aria-label={isGuest ? 'Upload image (account required)' : 'Upload image for vision or editing'}
+                    title={isGuest ? 'Register for free to upload and edit images' : 'Upload PNG, JPEG, or WEBP image'}
                     className={`inline-flex items-center justify-center rounded-xl border border-transparent text-[#52607a] transition-colors hover:border-[#cfd8ec] hover:bg-[#eef2ff] hover:text-[#1e295b] disabled:opacity-50 dark:text-slate-300 dark:hover:border-[#24396b] dark:hover:bg-[#15244d] dark:hover:text-white ${
                       isCompactLandscape ? 'h-8 w-8' : 'h-9 w-9'
                     }`}
@@ -357,36 +402,58 @@ export function Composer({
           <textarea
             ref={textareaRef}
             rows={isCompactLandscape ? 1 : 2}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
+            value={isGuest ? '' : value}
+            readOnly={isGuest}
+            onClick={() => {
+              if (isGuest) {
+                onRequestGuestConversion?.('ai_chat');
+              }
+            }}
+            onChange={(e) => {
+              if (isGuest) {
+                onRequestGuestConversion?.('ai_chat');
+                return;
+              }
+              onChange(e.target.value);
+            }}
             onKeyDown={handleKeyDown}
             disabled={isLoading}
             aria-label={
-              executionMode === 'autonomous'
-                ? 'Enter automation objective'
-                : isImageStudioActive
-                  ? 'Describe image to generate or edit'
-                  : 'Message OmniAgent'
+              isGuest
+                ? 'AI Chat locked in guest overview mode'
+                : executionMode === 'autonomous'
+                  ? 'Enter automation objective'
+                  : isImageStudioActive
+                    ? 'Describe image to generate or edit'
+                    : 'Message OmniAgent'
             }
             placeholder={
-              executionMode === 'autonomous'
-                ? 'Describe your goal to run an automated workflow...'
-                : isImageStudioActive
-                  ? editingSourceImage
-                    ? 'Describe edits for this image...'
-                    : 'Describe the image you want to create...'
-                  : 'Ask OmniAgent anything...'
+              isGuest
+                ? 'Register for free or log in to unlock AI Chat, Document Studio, Image Studio & Automation...'
+                : executionMode === 'autonomous'
+                  ? 'Describe your goal to run an automated workflow...'
+                  : isImageStudioActive
+                    ? editingSourceImage
+                      ? 'Describe edits for this image...'
+                      : 'Describe the image you want to create...'
+                    : 'Ask OmniAgent anything...'
             }
             className={`flex-1 resize-none bg-transparent px-2 text-[#141b3a] placeholder:text-[#7c89a3] focus:outline-none disabled:opacity-60 dark:text-slate-100 dark:placeholder:text-slate-400 ${
               isCompactLandscape
                 ? 'max-h-24 min-h-[34px] py-1 text-sm leading-snug'
                 : 'max-h-40 min-h-[42px] py-1.5 text-[14px] sm:text-[15px] leading-relaxed'
-            }`}
+            } ${isGuest ? 'cursor-pointer' : ''}`}
           />
           <button
             type="button"
             disabled={isLoading}
-            onClick={onStartVoice}
+            onClick={() => {
+              if (isGuest) {
+                onRequestGuestConversion?.('ai_chat');
+                return;
+              }
+              onStartVoice();
+            }}
             aria-label={isGuest ? 'Voice chat (account required)' : 'Start voice conversation'}
             title={isGuest ? 'Register for free to unlock Voice Live' : 'Start voice conversation'}
             className={`inline-flex items-center gap-1.5 rounded-xl border border-[#cfd8ec] bg-[#f2f5fc] px-2.5 text-xs font-medium text-[#1e295b] transition-all duration-150 hover:border-[#6366f1]/55 hover:bg-[#e7edfb] hover:text-[#141b3a] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 dark:border-[#24396b] dark:bg-[#111f42] dark:text-slate-100 dark:hover:border-indigo-400/60 dark:hover:bg-[#182c5c] dark:hover:text-indigo-100 ${
@@ -413,20 +480,24 @@ export function Composer({
           ) : (
             <button
               type="submit"
-              disabled={!canSend}
+              disabled={!isGuest && !canSend}
               data-testid="composer-submit-btn"
               aria-label={
-                executionMode === 'autonomous'
-                  ? 'Run automation'
-                  : isImageStudioActive
-                    ? 'Generate visual'
-                    : 'Send message'
+                isGuest
+                  ? 'Unlock AI Chat'
+                  : executionMode === 'autonomous'
+                    ? 'Run automation'
+                    : isImageStudioActive
+                      ? 'Generate visual'
+                      : 'Send message'
               }
               className={`omni-btn-primary inline-flex shrink-0 items-center justify-center rounded-xl active:scale-[0.96] disabled:cursor-not-allowed disabled:bg-none disabled:bg-[#e4e9f5] disabled:text-[#6b7894] disabled:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:disabled:bg-none dark:disabled:bg-[#192852] dark:disabled:text-slate-300 ${
                 isCompactLandscape ? 'h-8 w-8' : 'h-10 w-10'
               }`}
             >
-              {isLoading ? (
+              {isGuest ? (
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              ) : isLoading ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : isImageStudioActive ? (
                 <ImageIcon className="h-4 w-4" aria-hidden="true" />
@@ -438,13 +509,15 @@ export function Composer({
         </form>
         {!isCompactLandscape && (
           <p className="mt-2 text-center text-[11px] font-medium text-[#52607a] dark:text-slate-400">
-            {isGuest && typeof guestRemainingMessages === 'number'
-              ? `Guest Preview · ${guestRemainingMessages} ${guestRemainingMessages === 1 ? 'message' : 'messages'} remaining · Enter to send`
-              : executionMode === 'autonomous'
-                ? 'Automation Mode · Plans, executes, and verifies your objective automatically'
-                : isImageStudioActive
-                  ? 'Image Studio · Describe a scene to generate or attach/pick an image to edit'
-                  : 'Enter to send · Shift+Enter for new line'}
+            {isGuest
+              ? 'Guest Overview Mode · Register for free or log in to unlock AI Chat and all studios'
+              : typeof guestRemainingMessages === 'number' && isGuest
+                ? `Guest Overview Mode`
+                : executionMode === 'autonomous'
+                  ? 'Automation Mode · Plans, executes, and verifies your objective automatically'
+                  : isImageStudioActive
+                    ? 'Image Studio · Describe a scene to generate or attach/pick an image to edit'
+                    : 'Enter to send · Shift+Enter for new line'}
           </p>
         )}
       </div>

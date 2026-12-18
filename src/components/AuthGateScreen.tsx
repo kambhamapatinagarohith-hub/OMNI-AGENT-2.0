@@ -1356,7 +1356,7 @@ export function AuthGateScreen({
                           </span>
                         </button>
                         <p className="text-center text-[10.5px] text-slate-500 dark:text-slate-400">
-                          Try intelligent AI chat immediately with zero personal information.
+                          Explore OMNI&apos;s public welcome overview with zero personal information.
                         </p>
                       </div>
                     )}

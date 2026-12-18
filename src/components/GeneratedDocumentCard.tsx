@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Code2,
   Download,
   Eye,
@@ -19,6 +21,7 @@ import {
   type GeneratedDocumentRecord,
   type UniversalDocumentFormat,
 } from '../lib/documentEngineShared';
+import { formatSaveStatusLabel } from '../lib/creationsShared';
 import { downloadUniversalDocumentFile } from '../lib/autonomousClient';
 
 interface GeneratedDocumentCardProps {
@@ -188,15 +191,38 @@ export function GeneratedDocumentCard({
               <span>{formatMeta.label}</span>
               <span aria-hidden="true">·</span>
               <span>{formatDocumentSize(doc.sizeBytes)}</span>
-              {doc.verified && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1 font-sans font-medium text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                    Verified
-                  </span>
-                </>
-              )}
+              {(() => {
+                const status = doc.saveStatus ?? (doc.verified ? 'saved' : 'pending');
+                const label = formatSaveStatusLabel(status);
+                const statusClasses =
+                  status === 'failed'
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : status === 'pending'
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : status === 'saving'
+                        ? 'text-sky-700 dark:text-sky-300'
+                        : 'text-emerald-700 dark:text-emerald-300';
+                return (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      data-testid={`doc-save-status-${doc.id}`}
+                      className={`inline-flex items-center gap-1 font-sans font-medium ${statusClasses}`}
+                    >
+                      {status === 'failed' ? (
+                        <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                      ) : status === 'pending' ? (
+                        <Clock className="h-3 w-3" aria-hidden="true" />
+                      ) : status === 'saving' ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      {label}
+                    </span>
+                  </>
+                );
+              })()}
             </div>
             {doc.summary && (
               <p className="mt-1 line-clamp-2 text-xs text-[#475569] dark:text-slate-300">

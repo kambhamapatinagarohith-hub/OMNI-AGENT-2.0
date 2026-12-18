@@ -2,7 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI, Type } from '@google/genai';
-import { buildImageFileName, sanitizeCreationTitleInput } from './creationsShared.ts';
+import {
+  buildImageFileName,
+  normalizeSourceStudio,
+  sanitizeCreationTitleInput,
+  type AssetSaveStatus,
+  type AssetSourceStudio,
+} from './creationsShared.ts';
 import type {
   DocumentCategory,
   DocumentPreviewPayload,
@@ -45,6 +51,12 @@ export interface StoredDocumentEntry extends GeneratedDocumentRecord {
   tenantId: string;
   relativeFilePath: string;
   relativeSpecPath: string;
+  saveStatus?: AssetSaveStatus;
+  sourceStudio?: AssetSourceStudio;
+  versionId?: string;
+  storageReference?: string;
+  isDeleted?: boolean;
+  idempotencyKey?: string;
   deletionStatus?: 'active' | 'cleanup_pending' | 'deleted';
   cleanupError?: string;
 }
@@ -1132,15 +1144,17 @@ export class ConfinedDocumentStore {
     }
   }
 
-  private persistIndex(): void {
+  private persistIndex(throwOnError = false): void {
     try {
       fs.mkdirSync(this.docsRootDir, { recursive: true });
       const list = [...this.entries.values()].slice(-3000);
-      const tmp = `${this.indexFilePath}.${process.pid}.tmp`;
+      const tmp = `${this.indexFilePath}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(list, null, 2), 'utf8');
       fs.renameSync(tmp, this.indexFilePath);
-    } catch {
-      // non-fatal best-effort persistence
+    } catch (err) {
+      if (throwOnError) {
+        throw err instanceof Error ? err : new Error('Failed to persist document records index.');
+      }
     }
   }
 
@@ -1155,6 +1169,20 @@ export class ConfinedDocumentStore {
 
   private safeOwnerFolder(ownerId: string): string {
     return ownerId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'owner';
+  }
+
+  verifyEntryFileExists(entry: StoredDocumentEntry): boolean {
+    if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) {
+      return false;
+    }
+    try {
+      const absFilePath = this.resolveSafePath(entry.relativeFilePath);
+      if (!fs.existsSync(absFilePath)) return false;
+      const st = fs.statSync(absFilePath);
+      return st.isFile() && st.size > 0;
+    } catch {
+      return false;
+    }
   }
 
   private matchesOwner(
@@ -1181,7 +1209,30 @@ export class ConfinedDocumentStore {
     groupId?: string;
     sourcePrompt?: string;
     conversationId?: string;
+    sourceStudio?: AssetSourceStudio;
+    idempotencyKey?: string;
+    versionId?: string;
   }): GeneratedDocumentRecord {
+    if (!Buffer.isBuffer(params.buffer) || params.buffer.length === 0) {
+      throw new Error('Cannot save an empty document buffer.');
+    }
+
+    const cleanIdempotency = params.idempotencyKey?.trim().slice(0, 120);
+    if (cleanIdempotency) {
+      for (const existing of this.entries.values()) {
+        if (
+          existing.ownerId === params.owner.ownerId &&
+          existing.idempotencyKey === cleanIdempotency &&
+          existing.format === params.format &&
+          !existing.isDeleted &&
+          (!existing.deletionStatus || existing.deletionStatus === 'active') &&
+          this.verifyEntryFileExists(existing)
+        ) {
+          return this.toPublicRecord(existing);
+        }
+      }
+    }
+
     const id = `doc_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
     const ext = DOCUMENT_FORMAT_META[params.format].extension;
     const ownerFolder = this.safeOwnerFolder(params.owner.ownerId);
@@ -1194,7 +1245,16 @@ export class ConfinedDocumentStore {
     fs.writeFileSync(absFilePath, params.buffer);
     fs.writeFileSync(absSpecPath, JSON.stringify(params.spec, null, 2), 'utf8');
 
+    const stat = fs.existsSync(absFilePath) ? fs.statSync(absFilePath) : null;
+    if (!stat || !stat.isFile() || stat.size !== params.buffer.length || stat.size === 0) {
+      throw new Error('Document file verification on persistent storage failed.');
+    }
+
     const nowIso = new Date().toISOString();
+    const versionNum = params.spec.version ?? 1;
+    const versionId = params.versionId?.trim() || `v${versionNum}`;
+    const sourceStudio = normalizeSourceStudio(params.sourceStudio, 'document_studio');
+    const storageReference = `vault://documents/${id}`;
     const fileName = buildDocumentFileName(params.spec.title, params.format, params.spec.variantLabel);
     const record: GeneratedDocumentRecord = {
       id,
@@ -1210,11 +1270,17 @@ export class ConfinedDocumentStore {
       downloadUrl: `/api/documents/${encodeURIComponent(id)}/download`,
       previewUrl: `/api/documents/${encodeURIComponent(id)}/preview`,
       ...(params.groupId ? { groupId: params.groupId } : {}),
-      version: params.spec.version ?? 1,
+      version: versionNum,
+      versionId,
       ...(params.spec.variantLabel ? { variantLabel: params.spec.variantLabel } : {}),
       ...(params.sourcePrompt ? { sourcePrompt: params.sourcePrompt.slice(0, 1200) } : {}),
       summary: params.spec.summary,
       ...(params.conversationId ? { conversationId: params.conversationId.slice(0, 80) } : {}),
+      sourceStudio,
+      saveStatus: 'saved',
+      storageReference,
+      isDeleted: false,
+      ...(cleanIdempotency ? { idempotencyKey: cleanIdempotency } : {}),
       ...(params.spec.embeddedVisuals && params.spec.embeddedVisuals.length > 0
         ? { hasEmbeddedVisuals: true }
         : {}),
@@ -1234,8 +1300,91 @@ export class ConfinedDocumentStore {
     };
 
     this.entries.set(id, stored);
-    this.persistIndex();
-    return record;
+    try {
+      this.persistIndex(true);
+    } catch (err) {
+      this.entries.delete(id);
+      try {
+        if (fs.existsSync(absFilePath)) fs.unlinkSync(absFilePath);
+        if (fs.existsSync(absSpecPath)) fs.unlinkSync(absSpecPath);
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+    return this.toPublicRecord(stored);
+  }
+
+  reconcileDocumentRecord(params: {
+    docId?: string;
+    idempotencyKey?: string;
+    requesterId: string;
+    requesterEmail: string;
+    isGuest: boolean;
+    sourceStudio?: AssetSourceStudio;
+    conversationId?: string;
+  }):
+    | { ok: true; record: GeneratedDocumentRecord; deduplicated: boolean; fileVerified: boolean }
+    | { ok: false; status: 403 | 404; error: string } {
+    let target: StoredDocumentEntry | undefined;
+    if (params.docId?.trim()) {
+      target = this.entries.get(params.docId.trim());
+    }
+    if (!target && params.idempotencyKey?.trim()) {
+      const cleanKey = params.idempotencyKey.trim();
+      for (const entry of this.entries.values()) {
+        if (entry.idempotencyKey === cleanKey && this.matchesOwner(entry, params)) {
+          target = entry;
+          break;
+        }
+      }
+    }
+    if (!target) {
+      return { ok: false, status: 404, error: 'Document record not found.' };
+    }
+    if (!this.matchesOwner(target, params)) {
+      return { ok: false, status: 403, error: 'You do not have permission to access this document.' };
+    }
+    if (target.isDeleted || (target.deletionStatus && target.deletionStatus !== 'active')) {
+      return { ok: false, status: 404, error: 'Document has been deleted.' };
+    }
+
+    const fileVerified = this.verifyEntryFileExists(target);
+    let dirty = false;
+    const nextEntry: StoredDocumentEntry = { ...target };
+
+    if (!nextEntry.storageReference) {
+      nextEntry.storageReference = `vault://documents/${target.id}`;
+      dirty = true;
+    }
+    if (!nextEntry.versionId) {
+      nextEntry.versionId = `v${target.version ?? 1}`;
+      dirty = true;
+    }
+    if (params.conversationId && !nextEntry.conversationId) {
+      nextEntry.conversationId = params.conversationId.slice(0, 80);
+      dirty = true;
+    }
+    if (params.sourceStudio && !nextEntry.sourceStudio) {
+      nextEntry.sourceStudio = params.sourceStudio;
+      dirty = true;
+    }
+    const desiredSaveStatus: AssetSaveStatus = fileVerified ? 'saved' : 'failed';
+    if (nextEntry.saveStatus !== desiredSaveStatus) {
+      nextEntry.saveStatus = desiredSaveStatus;
+      dirty = true;
+    }
+    if (dirty) {
+      this.entries.set(target.id, nextEntry);
+      this.persistIndex();
+    }
+
+    return {
+      ok: true,
+      record: this.toPublicRecord(nextEntry),
+      deduplicated: true,
+      fileVerified,
+    };
   }
 
   getOwnedDocument(params: {
@@ -1258,7 +1407,7 @@ export class ConfinedDocumentStore {
         error: 'You do not have permission to access this document.',
       };
     }
-    if (entry.deletionStatus && entry.deletionStatus !== 'active') {
+    if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) {
       return { ok: false, status: 404, error: 'Document has been deleted.' };
     }
 
@@ -1286,6 +1435,8 @@ export class ConfinedDocumentStore {
   }
 
   toPublicRecord(entry: StoredDocumentEntry): GeneratedDocumentRecord {
+    const fileOk = this.verifyEntryFileExists(entry);
+    const versionNum = entry.version ?? 1;
     return {
       id: entry.id,
       title: entry.title,
@@ -1295,16 +1446,24 @@ export class ConfinedDocumentStore {
       mimeType: entry.mimeType,
       category: entry.category,
       sizeBytes: entry.sizeBytes,
-      verified: entry.verified,
-      verificationSummary: entry.verificationSummary,
+      verified: fileOk ? entry.verified : false,
+      verificationSummary: fileOk
+        ? entry.verificationSummary
+        : 'Document file missing from persistent storage.',
       downloadUrl: entry.downloadUrl,
       previewUrl: entry.previewUrl,
       ...(entry.groupId ? { groupId: entry.groupId } : {}),
-      ...(entry.version ? { version: entry.version } : {}),
+      version: versionNum,
+      versionId: entry.versionId ?? `v${versionNum}`,
       ...(entry.variantLabel ? { variantLabel: entry.variantLabel } : {}),
       ...(entry.sourcePrompt ? { sourcePrompt: entry.sourcePrompt } : {}),
       ...(entry.summary ? { summary: entry.summary } : {}),
       ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
+      sourceStudio: entry.sourceStudio ?? 'document_studio',
+      saveStatus: fileOk ? (entry.saveStatus ?? 'saved') : 'failed',
+      storageReference: entry.storageReference ?? `vault://documents/${entry.id}`,
+      isDeleted: Boolean(entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')),
+      ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
       ...(entry.hasEmbeddedVisuals ? { hasEmbeddedVisuals: true } : {}),
       createdAt: entry.createdAt,
       ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
@@ -1319,7 +1478,7 @@ export class ConfinedDocumentStore {
   }): GeneratedDocumentRecord[] {
     const matched: StoredDocumentEntry[] = [];
     for (const entry of this.entries.values()) {
-      if (entry.deletionStatus && entry.deletionStatus !== 'active') continue;
+      if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) continue;
       if (this.matchesOwner(entry, params)) {
         matched.push(entry);
       }
@@ -1446,6 +1605,7 @@ export class ConfinedDocumentStore {
 
     const blocked: StoredDocumentEntry = {
       ...entry,
+      isDeleted: true,
       deletionStatus: 'deleted',
       updatedAt: new Date().toISOString(),
     };
@@ -1467,6 +1627,7 @@ export class ConfinedDocumentStore {
       cleanupError = err instanceof Error ? err.message : 'Document storage unlink failed.';
       this.entries.set(cleanId, {
         ...blocked,
+        isDeleted: true,
         deletionStatus: 'cleanup_pending',
         cleanupError,
       });
@@ -1785,6 +1946,8 @@ export async function generateUniversalDocumentsFromPrompt(params: {
   contextExcerpt?: string;
   embeddedVisuals?: EmbeddedDocumentVisual[];
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
   owner: DocumentOwnerContext;
 }): Promise<{
   spec: StructuredDocumentSpec;
@@ -1837,6 +2000,8 @@ export async function generateUniversalDocumentsFromPrompt(params: {
       groupId,
       sourcePrompt: params.prompt,
       conversationId: params.conversationId,
+      sourceStudio: params.sourceStudio,
+      idempotencyKey: params.idempotencyKey ? `${params.idempotencyKey}:${format}` : undefined,
     });
     documents.push(saved);
   }
@@ -1875,6 +2040,8 @@ export async function performDocumentAction(params: {
   targetFormat?: UniversalDocumentFormat;
   attachVisuals?: EmbeddedDocumentVisual[];
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
 }): Promise<
   | { ok: true; payload: DocumentPreviewPayload; modelUsed?: string }
   | { ok: false; status: number; error: string }
@@ -1889,6 +2056,7 @@ export async function performDocumentAction(params: {
     return existing;
   }
 
+  const effectiveSourceStudio = params.sourceStudio ?? existing.entry.sourceStudio ?? 'document_studio';
   const mergedVisuals = [
     ...(existing.spec.embeddedVisuals ?? []),
     ...(params.attachVisuals ?? []),
@@ -1921,6 +2089,8 @@ export async function performDocumentAction(params: {
       groupId: existing.entry.groupId,
       sourcePrompt: existing.entry.sourcePrompt,
       conversationId: params.conversationId ?? existing.entry.conversationId,
+      sourceStudio: effectiveSourceStudio,
+      idempotencyKey: params.idempotencyKey,
     });
     return {
       ok: true,
@@ -1961,6 +2131,8 @@ export async function performDocumentAction(params: {
       groupId: existing.entry.groupId,
       sourcePrompt: existing.entry.sourcePrompt,
       conversationId: params.conversationId ?? existing.entry.conversationId,
+      sourceStudio: effectiveSourceStudio,
+      idempotencyKey: params.idempotencyKey,
     });
     return {
       ok: true,
@@ -2009,6 +2181,8 @@ export async function performDocumentAction(params: {
     groupId: existing.entry.groupId,
     sourcePrompt: existing.entry.sourcePrompt,
     conversationId: params.conversationId ?? existing.entry.conversationId,
+    sourceStudio: effectiveSourceStudio,
+    idempotencyKey: params.idempotencyKey,
   });
 
   return {

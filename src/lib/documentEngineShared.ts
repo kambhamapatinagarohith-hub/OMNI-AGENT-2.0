@@ -234,10 +234,16 @@ export interface GeneratedDocumentRecord {
   previewUrl: string;
   groupId?: string;
   version?: number;
+  versionId?: string;
   variantLabel?: string;
   sourcePrompt?: string;
   summary?: string;
   conversationId?: string;
+  sourceStudio?: 'ai_chat' | 'document_studio' | 'image_studio';
+  saveStatus?: 'saving' | 'saved' | 'pending' | 'failed';
+  storageReference?: string;
+  isDeleted?: boolean;
+  idempotencyKey?: string;
   hasEmbeddedVisuals?: boolean;
   createdAt: string;
   updatedAt?: string;

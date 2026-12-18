@@ -3,15 +3,19 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUpRight,
+  Bot,
   Check,
   Cloud,
   Copy,
   Download,
   ExternalLink,
+  FileText,
   FolderKanban,
   HardDrive,
   ImagePlus,
   Layers,
+  Lock,
+  MessageSquare,
   Paperclip,
   Pencil,
   RotateCcw,
@@ -47,6 +51,7 @@ import {
   type DeleteMessageMode,
 } from '../lib/messageActions';
 import type { QuickPrompt } from '../lib/prompts';
+import type { GuestConversionReason } from '../lib/guestAccess';
 import type { ProjectItem } from '../lib/sessions';
 import type { ChatImageAttachment, ChatMessage } from '../types/chat';
 import {
@@ -56,6 +61,7 @@ import {
 import { AutonomousTaskCard } from './AutonomousTaskCard';
 import { renderCategoryIcon } from './DocumentLibraryModal';
 import { GeneratedDocumentCard } from './GeneratedDocumentCard';
+import { GuestLockedPanel } from './GuestConversionModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { estimateReadTime } from '../lib/readTime';
 import {
@@ -102,6 +108,9 @@ interface MessageListProps {
   onDeleteMessage?: (messageId: string, mode: DeleteMessageMode) => Promise<void> | void;
   onRegenerateMessage?: (assistantMessageId: string) => Promise<void> | void;
   onNotify?: (tone: SemanticStatusTone, message: string) => void;
+  onRequestGuestConversion?: (reason: GuestConversionReason) => void;
+  onRequestRegister?: () => void;
+  onRequestLogin?: () => void;
   onSubmitFeedback?: (payload: {
     messageId: string;
     rating: 'positive' | 'negative';
@@ -173,6 +182,9 @@ export function MessageList({
   onDeleteMessage,
   onRegenerateMessage,
   onNotify,
+  onRequestGuestConversion,
+  onRequestRegister,
+  onRequestLogin,
   onSubmitFeedback,
 }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -552,6 +564,7 @@ export function MessageList({
   }, [messages.length, isLoading, streamSignature, lastMsg?.role]);
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (isGuest) return;
     if (e.dataTransfer?.types?.includes('Files')) {
       e.preventDefault();
       setIsDraggingFiles(true);
@@ -565,6 +578,14 @@ export function MessageList({
   };
 
   const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+    if (isGuest) {
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+        e.preventDefault();
+        setIsDraggingFiles(false);
+        onRequestGuestConversion?.('file_operations');
+      }
+      return;
+    }
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       e.preventDefault();
       setIsDraggingFiles(false);
@@ -583,7 +604,7 @@ export function MessageList({
     }
   };
 
-  const showDocumentBar = Boolean(activeProject) || attachedDocuments.length > 0;
+  const showDocumentBar = !isGuest && (Boolean(activeProject) || attachedDocuments.length > 0);
 
   return (
     <div
@@ -695,118 +716,172 @@ export function MessageList({
         </div>
       )}
 
-      {messages.length === 0 ? (
+      {isGuest || messages.length === 0 ? (
         <div
           data-testid="omni-welcome-screen"
           className={`flex flex-1 overflow-y-auto ${
-            isCompactLandscape ? 'px-4 py-4 sm:px-6 sm:py-5' : 'px-4 py-8 sm:px-8 sm:py-12'
+            isCompactLandscape || isGuest ? 'px-4 py-4 sm:px-6 sm:py-5' : 'px-4 py-8 sm:px-8 sm:py-10'
           }`}
         >
           <div className="m-auto w-full max-w-2xl text-center">
             <p className="font-cinema text-[11px] font-bold tracking-[0.26em] text-[#2563eb] uppercase dark:text-sky-300">
               OMNI AGENT 2.0
             </p>
-            <h1 className="omni-welcome-heading font-display mt-2.5 text-[clamp(1.75rem,2.4vw+1rem,2.75rem)] font-bold leading-[1.15] tracking-[-0.03em] text-balance">
+            <h1 className="omni-welcome-heading font-display mt-2 text-[clamp(1.65rem,2.2vw+0.9rem,2.5rem)] font-bold leading-[1.14] tracking-[-0.03em] text-balance">
               Intelligence Without Boundaries.
             </h1>
-            <p className="mx-auto mt-3 max-w-xl text-[14.5px] sm:text-[15.5px] leading-relaxed text-[#475569] dark:text-slate-300">
+            <p className="mx-auto mt-2 max-w-xl text-[14px] sm:text-[15px] leading-relaxed text-[#475569] dark:text-slate-300">
               One intelligent workspace for conversations, creativity and autonomous productivity.
             </p>
-            <p className="mt-6 text-xs font-semibold tracking-wide text-[#1e295b] uppercase dark:text-slate-200">
-              What would you like to accomplish today?
-            </p>
 
-            {/* Clean prompt starter links — subtle, zero clutter/badges */}
-            <div className="mx-auto mt-3.5 grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-2 text-left">
-              {(quickPrompts.length > 0
-                ? quickPrompts.slice(0, 4).map((qp) => ({
-                    label: qp.label,
-                    prompt: qp.prompt,
-                  }))
-                : isGuest
-                  ? [
-                      {
-                        label: 'Explain a technical architecture clearly',
-                        prompt: 'Compare event-driven microservices vs modular monoliths with trade-offs and a clear table.',
-                      },
-                      {
-                        label: 'Write production TypeScript code',
-                        prompt: 'Write a resilient TypeScript rate limiter with unit-testable sliding window logic.',
-                      },
-                      {
-                        label: 'Draft an executive launch brief',
-                        prompt: 'Draft a concise launch brief for an AI productivity platform with timeline and milestones.',
-                      },
-                      {
-                        label: 'Explore visual & document analysis',
-                        prompt: 'What insights can you extract from uploaded screenshots, diagrams, or spreadsheets?',
-                      },
-                    ]
-                  : [
-                      {
-                        label: 'Analyze & synthesize strategy',
-                        prompt: 'Create a structured quarterly engineering roadmap with clear deliverables and risks.',
-                      },
-                      {
-                        label: 'Debug & write clean code',
-                        prompt: 'Write a clean async retry helper in TypeScript with exponential backoff and jitter.',
-                      },
-                      {
-                        label: 'Create a visual concept',
-                        prompt: 'Generate a minimalist architectural visualization of a modern cobalt-blue AI workstation.',
-                      },
-                      {
-                        label: 'Analyze attached files',
-                        prompt: 'Summarize key action items, risks, and figures from my attached workspace documents.',
-                      },
-                    ]
-              ).map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => onSelectQuickPrompt(item.prompt)}
-                  className="group/wp flex items-center justify-between gap-2.5 rounded-xl border border-[#dce4f3] bg-white/85 px-3.5 py-2.5 text-[13px] font-medium text-[#1e295b] transition-all hover:border-[#2563eb]/50 hover:bg-[#f4f7ff] dark:border-[#1e315d] dark:bg-[#0b1633]/85 dark:text-slate-200 dark:hover:border-sky-400/50 dark:hover:bg-[#11214a]"
-                >
-                  <span className="truncate">{item.label}</span>
-                  <ArrowUpRight
-                    className="h-3.5 w-3.5 shrink-0 text-[#64748b] transition-transform group-hover/wp:translate-x-0.5 group-hover/wp:-translate-y-0.5 group-hover/wp:text-[#2563eb] dark:text-slate-400 dark:group-hover/wp:text-sky-300"
-                    aria-hidden="true"
-                  />
-                </button>
-              ))}
-            </div>
+            {isGuest ? (
+              <div className="mt-4 space-y-3.5 text-left" data-testid="guest-public-overview">
+                <p className="text-center text-[11px] font-semibold tracking-wide text-[#1e295b] uppercase dark:text-slate-200">
+                  Public Product Overview · Select any studio to unlock access
+                </p>
 
-            {/* Direct multimodal triggers */}
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => onOpenDocumentPicker('device')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
-              >
-                <Paperclip className="h-3.5 w-3.5 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
-                <span>Attach Documents</span>
-              </button>
-              {onTriggerWelcomeUploadImage && (
-                <button
-                  type="button"
-                  onClick={onTriggerWelcomeUploadImage}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
-                >
-                  <ImagePlus className="h-3.5 w-3.5 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
-                  <span>Analyze Image</span>
-                </button>
-              )}
-              {onTriggerWelcomeImageStudio && (
-                <button
-                  type="button"
-                  onClick={onTriggerWelcomeImageStudio}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#4f46e5] dark:text-indigo-300" aria-hidden="true" />
-                  <span>Create Image</span>
-                </button>
-              )}
-            </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        title: 'AI Chat Studio',
+                        desc: 'Multi-turn engineering, analytical reasoning, and connected studio orchestration.',
+                        reason: 'ai_chat' as const,
+                        icon: MessageSquare,
+                      },
+                      {
+                        title: 'Document Studio',
+                        desc: 'Create & convert formatted DOCX, PDF, XLSX, PPTX, Markdown & business files.',
+                        reason: 'document_studio' as const,
+                        icon: FileText,
+                      },
+                      {
+                        title: 'Image Studio',
+                        desc: 'Generate, edit, and upscale HD & UHD visuals directly from natural prompts.',
+                        reason: 'image_studio' as const,
+                        icon: Sparkles,
+                      },
+                      {
+                        title: 'Automation & Specialists',
+                        desc: 'Autonomous workflows, Multi-Agent Router, ERP Specialist, OmniMath & ITSM.',
+                        reason: 'autonomous' as const,
+                        icon: Bot,
+                      },
+                    ] as const
+                  ).map((cap) => {
+                    const CapIcon = cap.icon;
+                    return (
+                      <button
+                        key={cap.title}
+                        type="button"
+                        data-testid={`guest-overview-card-${cap.reason}`}
+                        onClick={() => onRequestGuestConversion?.(cap.reason)}
+                        className="group/cap flex items-start gap-2.5 rounded-xl border border-[#dce4f3] bg-white/90 p-3 text-left transition-all hover:border-[#2563eb]/60 hover:bg-[#f4f7ff] dark:border-[#1e315d] dark:bg-[#0b1633]/90 dark:hover:border-sky-400/50 dark:hover:bg-[#11214a]"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 text-[#1d4ed8] dark:border-sky-400/30 dark:bg-[#102650] dark:text-sky-300">
+                          <CapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2 text-xs font-bold text-[#141b3a] dark:text-white">
+                            <span>{cap.title}</span>
+                            <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover/cap:text-[#2563eb] dark:group-hover/cap:text-sky-300" aria-hidden="true" />
+                          </span>
+                          <span className="mt-0.5 block text-[11px] leading-snug text-[#52607a] dark:text-slate-300">
+                            {cap.desc}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <GuestLockedPanel
+                  compact
+                  featureName="Guest Preview Overview"
+                  onSelectRegister={() => onRequestRegister?.()}
+                  onSelectLogin={() => onRequestLogin?.()}
+                />
+              </div>
+            ) : (
+              <>
+                <p className="mt-6 text-xs font-semibold tracking-wide text-[#1e295b] uppercase dark:text-slate-200">
+                  What would you like to accomplish today?
+                </p>
+
+                {/* Clean prompt starter links — subtle, zero clutter/badges */}
+                <div className="mx-auto mt-3.5 grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-2 text-left">
+                  {(quickPrompts.length > 0
+                    ? quickPrompts.slice(0, 4).map((qp) => ({
+                        label: qp.label,
+                        prompt: qp.prompt,
+                      }))
+                    : [
+                        {
+                          label: 'Analyze & synthesize strategy',
+                          prompt: 'Create a structured quarterly engineering roadmap with clear deliverables and risks.',
+                        },
+                        {
+                          label: 'Debug & write clean code',
+                          prompt: 'Write a clean async retry helper in TypeScript with exponential backoff and jitter.',
+                        },
+                        {
+                          label: 'Create a visual concept',
+                          prompt: 'Generate a minimalist architectural visualization of a modern cobalt-blue AI workstation.',
+                        },
+                        {
+                          label: 'Analyze attached files',
+                          prompt: 'Summarize key action items, risks, and figures from my attached workspace documents.',
+                        },
+                      ]
+                  ).map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => onSelectQuickPrompt(item.prompt)}
+                      className="group/wp flex items-center justify-between gap-2.5 rounded-xl border border-[#dce4f3] bg-white/85 px-3.5 py-2.5 text-[13px] font-medium text-[#1e295b] transition-all hover:border-[#2563eb]/50 hover:bg-[#f4f7ff] dark:border-[#1e315d] dark:bg-[#0b1633]/85 dark:text-slate-200 dark:hover:border-sky-400/50 dark:hover:bg-[#11214a]"
+                    >
+                      <span className="truncate">{item.label}</span>
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5 shrink-0 text-[#64748b] transition-transform group-hover/wp:translate-x-0.5 group-hover/wp:-translate-y-0.5 group-hover/wp:text-[#2563eb] dark:text-slate-400 dark:group-hover/wp:text-sky-300"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ))}
+                </div>
+
+                {/* Direct multimodal triggers */}
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => onOpenDocumentPicker('device')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
+                  >
+                    <Paperclip className="h-3.5 w-3.5 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                    <span>Attach Documents</span>
+                  </button>
+                  {onTriggerWelcomeUploadImage && (
+                    <button
+                      type="button"
+                      onClick={onTriggerWelcomeUploadImage}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                      <span>Analyze Image</span>
+                    </button>
+                  )}
+                  {onTriggerWelcomeImageStudio && (
+                    <button
+                      type="button"
+                      onClick={onTriggerWelcomeImageStudio}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#dce4f3] bg-white px-3 py-1.5 font-medium text-[#334155] transition-colors hover:border-[#2563eb]/50 hover:text-[#1e3a8a] dark:border-[#1f3260] dark:bg-[#0c1836] dark:text-slate-200 dark:hover:border-sky-400/50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#4f46e5] dark:text-indigo-300" aria-hidden="true" />
+                      <span>Create Image</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : (

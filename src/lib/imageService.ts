@@ -26,7 +26,13 @@ export const VALID_IMAGE_ASPECT_RATIOS: ReadonlySet<ImageAspectRatio> = new Set(
   '9:16',
 ]);
 
-import { buildImageFileName, sanitizeCreationTitleInput } from './creationsShared.ts';
+import {
+  buildImageFileName,
+  normalizeSourceStudio,
+  sanitizeCreationTitleInput,
+  type AssetSaveStatus,
+  type AssetSourceStudio,
+} from './creationsShared.ts';
 
 export interface StoredMediaEntry {
   id: string;
@@ -44,6 +50,13 @@ export interface StoredMediaEntry {
   aspectRatio?: ImageAspectRatio;
   quality?: ImageQualityTier;
   source: 'generated' | 'uploaded' | 'edited';
+  sourceStudio?: AssetSourceStudio;
+  saveStatus?: AssetSaveStatus;
+  version?: number;
+  versionId?: string;
+  storageReference?: string;
+  isDeleted?: boolean;
+  idempotencyKey?: string;
   revisedFromId?: string;
   conversationId?: string;
   deletionStatus?: 'active' | 'cleanup_pending' | 'deleted';
@@ -354,15 +367,17 @@ export class ConfinedMediaStore {
     }
   }
 
-  private persistIndex(): void {
+  private persistIndex(throwOnError = false): void {
     try {
       fs.mkdirSync(this.mediaRootDir, { recursive: true });
       const list = [...this.entries.values()].slice(-2000);
-      const tmp = `${this.indexFilePath}.${process.pid}.tmp`;
+      const tmp = `${this.indexFilePath}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(list, null, 2), 'utf8');
       fs.renameSync(tmp, this.indexFilePath);
-    } catch {
-      // non-fatal best-effort persistence
+    } catch (err) {
+      if (throwOnError) {
+        throw err instanceof Error ? err : new Error('Failed to persist media records index.');
+      }
     }
   }
 
@@ -377,6 +392,20 @@ export class ConfinedMediaStore {
 
   private safeOwnerFolder(ownerId: string): string {
     return ownerId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'owner';
+  }
+
+  verifyEntryFileExists(entry: StoredMediaEntry): boolean {
+    if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) {
+      return false;
+    }
+    try {
+      const absPath = this.resolveSafeMediaPath(entry.relativePath);
+      if (!fs.existsSync(absPath)) return false;
+      const st = fs.statSync(absPath);
+      return st.isFile() && st.size > 0;
+    } catch {
+      return false;
+    }
   }
 
   private matchesOwner(
@@ -394,6 +423,8 @@ export class ConfinedMediaStore {
   }
 
   toPublicAttachment(entry: StoredMediaEntry): ChatImageAttachment {
+    const fileOk = this.verifyEntryFileExists(entry);
+    const versionNum = entry.version ?? 1;
     return {
       id: entry.id,
       url: `/api/media/${encodeURIComponent(entry.id)}`,
@@ -404,6 +435,13 @@ export class ConfinedMediaStore {
       ...(entry.aspectRatio ? { aspectRatio: entry.aspectRatio } : {}),
       ...(entry.quality ? { quality: entry.quality } : {}),
       source: entry.source,
+      sourceStudio: entry.sourceStudio ?? 'image_studio',
+      saveStatus: fileOk ? (entry.saveStatus ?? 'saved') : 'failed',
+      version: versionNum,
+      versionId: entry.versionId ?? `v${versionNum}`,
+      storageReference: entry.storageReference ?? `vault://media/${entry.id}`,
+      isDeleted: Boolean(entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')),
+      ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
       ...(entry.revisedFromId ? { revisedFromId: entry.revisedFromId } : {}),
       ...(entry.conversationId ? { conversationId: entry.conversationId } : {}),
       createdAt: entry.createdAt,
@@ -424,9 +462,32 @@ export class ConfinedMediaStore {
     aspectRatio?: ImageAspectRatio;
     quality?: ImageQualityTier;
     source: 'generated' | 'uploaded' | 'edited';
+    sourceStudio?: AssetSourceStudio;
+    idempotencyKey?: string;
+    version?: number;
+    versionId?: string;
     revisedFromId?: string;
     conversationId?: string;
   }): { entry: StoredMediaEntry; attachment: ChatImageAttachment } {
+    if (!Buffer.isBuffer(params.buffer) || params.buffer.length === 0) {
+      throw new Error('Cannot save an empty image buffer.');
+    }
+
+    const cleanIdempotency = params.idempotencyKey?.trim().slice(0, 120);
+    if (cleanIdempotency) {
+      for (const existing of this.entries.values()) {
+        if (
+          existing.ownerId === params.ownerId &&
+          existing.idempotencyKey === cleanIdempotency &&
+          !existing.isDeleted &&
+          (!existing.deletionStatus || existing.deletionStatus === 'active') &&
+          this.verifyEntryFileExists(existing)
+        ) {
+          return { entry: existing, attachment: this.toPublicAttachment(existing) };
+        }
+      }
+    }
+
     const id = `med_${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}`;
     const ext = extensionForImageMime(params.mimeType);
     const ownerFolder = this.safeOwnerFolder(params.ownerId);
@@ -434,6 +495,22 @@ export class ConfinedMediaStore {
     const absPath = this.resolveSafeMediaPath(relativePath);
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
     fs.writeFileSync(absPath, params.buffer);
+
+    const stat = fs.existsSync(absPath) ? fs.statSync(absPath) : null;
+    if (!stat || !stat.isFile() || stat.size !== params.buffer.length || stat.size === 0) {
+      throw new Error('Image file verification on persistent storage failed.');
+    }
+
+    const parentEntry = params.revisedFromId ? this.entries.get(params.revisedFromId) : undefined;
+    const versionNum =
+      typeof params.version === 'number' && params.version >= 1
+        ? params.version
+        : parentEntry
+          ? (parentEntry.version ?? 1) + 1
+          : 1;
+    const versionId = params.versionId?.trim() || `v${versionNum}`;
+    const sourceStudio = normalizeSourceStudio(params.sourceStudio, 'image_studio');
+    const storageReference = `vault://media/${id}`;
 
     const createdAt = new Date().toISOString();
     const inferredTitle =
@@ -461,6 +538,13 @@ export class ConfinedMediaStore {
       ...(params.aspectRatio ? { aspectRatio: params.aspectRatio } : {}),
       ...(params.quality ? { quality: params.quality } : {}),
       source: params.source,
+      sourceStudio,
+      saveStatus: 'saved',
+      version: versionNum,
+      versionId,
+      storageReference,
+      isDeleted: false,
+      ...(cleanIdempotency ? { idempotencyKey: cleanIdempotency } : {}),
       ...(params.revisedFromId ? { revisedFromId: params.revisedFromId } : {}),
       ...(params.conversationId ? { conversationId: params.conversationId.slice(0, 80) } : {}),
       deletionStatus: 'active',
@@ -469,9 +553,92 @@ export class ConfinedMediaStore {
     };
 
     this.entries.set(id, entry);
-    this.persistIndex();
+    try {
+      this.persistIndex(true);
+    } catch (err) {
+      this.entries.delete(id);
+      try {
+        if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
 
     return { entry, attachment: this.toPublicAttachment(entry) };
+  }
+
+  reconcileMediaRecord(params: {
+    mediaId?: string;
+    idempotencyKey?: string;
+    requesterId: string;
+    requesterEmail: string;
+    isGuest: boolean;
+    sourceStudio?: AssetSourceStudio;
+    conversationId?: string;
+  }):
+    | { ok: true; entry: StoredMediaEntry; attachment: ChatImageAttachment; deduplicated: boolean; fileVerified: boolean }
+    | { ok: false; status: 403 | 404; error: string } {
+    let target: StoredMediaEntry | undefined;
+    if (params.mediaId?.trim()) {
+      target = this.entries.get(params.mediaId.trim());
+    }
+    if (!target && params.idempotencyKey?.trim()) {
+      const cleanKey = params.idempotencyKey.trim();
+      for (const entry of this.entries.values()) {
+        if (entry.idempotencyKey === cleanKey && this.matchesOwner(entry, params)) {
+          target = entry;
+          break;
+        }
+      }
+    }
+    if (!target) {
+      return { ok: false, status: 404, error: 'Media record not found.' };
+    }
+    if (!this.matchesOwner(target, params)) {
+      return { ok: false, status: 403, error: 'You do not have permission to access this media asset.' };
+    }
+    if (target.isDeleted || (target.deletionStatus && target.deletionStatus !== 'active')) {
+      return { ok: false, status: 404, error: 'Media asset has been deleted.' };
+    }
+
+    const fileVerified = this.verifyEntryFileExists(target);
+    let dirty = false;
+    const nextEntry: StoredMediaEntry = { ...target };
+
+    if (!nextEntry.storageReference) {
+      nextEntry.storageReference = `vault://media/${target.id}`;
+      dirty = true;
+    }
+    if (!nextEntry.versionId) {
+      nextEntry.versionId = `v${target.version ?? 1}`;
+      dirty = true;
+    }
+    if (params.conversationId && !nextEntry.conversationId) {
+      nextEntry.conversationId = params.conversationId.slice(0, 80);
+      dirty = true;
+    }
+    if (params.sourceStudio && !nextEntry.sourceStudio) {
+      nextEntry.sourceStudio = params.sourceStudio;
+      dirty = true;
+    }
+    const desiredSaveStatus: AssetSaveStatus = fileVerified ? 'saved' : 'failed';
+    if (nextEntry.saveStatus !== desiredSaveStatus) {
+      nextEntry.saveStatus = desiredSaveStatus;
+      dirty = true;
+    }
+    if (dirty) {
+      this.entries.set(target.id, nextEntry);
+      this.persistIndex();
+    }
+
+    return {
+      ok: true,
+      entry: nextEntry,
+      attachment: this.toPublicAttachment(nextEntry),
+      deduplicated: true,
+      fileVerified,
+    };
   }
 
   getOwnedMedia(params: {
@@ -494,7 +661,7 @@ export class ConfinedMediaStore {
         error: 'You do not have permission to access this media asset.',
       };
     }
-    if (entry.deletionStatus && entry.deletionStatus !== 'active') {
+    if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) {
       return { ok: false, status: 404, error: 'Media asset has been deleted.' };
     }
     try {
@@ -516,7 +683,7 @@ export class ConfinedMediaStore {
   }): StoredMediaEntry[] {
     const matched: StoredMediaEntry[] = [];
     for (const entry of this.entries.values()) {
-      if (entry.deletionStatus && entry.deletionStatus !== 'active') continue;
+      if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) continue;
       if (this.matchesOwner(entry, params)) {
         matched.push(entry);
       }
@@ -619,6 +786,7 @@ export class ConfinedMediaStore {
     // Immediately invalidate access even if filesystem cleanup encounters a lock
     const blocked: StoredMediaEntry = {
       ...entry,
+      isDeleted: true,
       deletionStatus: 'deleted',
       updatedAt: new Date().toISOString(),
     };
@@ -640,6 +808,7 @@ export class ConfinedMediaStore {
       cleanupError = err instanceof Error ? err.message : 'Storage unlink failed.';
       this.entries.set(cleanId, {
         ...blocked,
+        isDeleted: true,
         deletionStatus: 'cleanup_pending',
         cleanupError,
       });

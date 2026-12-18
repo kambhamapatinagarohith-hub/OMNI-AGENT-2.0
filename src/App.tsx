@@ -50,7 +50,10 @@ import { DocumentPreviewModal } from './components/DocumentPreviewModal';
 import { DocumentStudioModal } from './components/DocumentStudioModal';
 import { DocumentStudioWorkspace } from './components/DocumentStudioWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { GuestConversionModal } from './components/GuestConversionModal';
+import {
+  GuestConversionModal,
+  GuestLockedPanel,
+} from './components/GuestConversionModal';
 import { ImageStudioWorkspace } from './components/ImageStudioWorkspace';
 import { MessageList } from './components/MessageList';
 import { MyCreationsWorkspace } from './components/MyCreationsWorkspace';
@@ -86,7 +89,6 @@ import {
   exchangeFirebaseIdTokenForSession,
   fetchAuthStatus,
   fetchDashboardSnapshot,
-  fetchGuestConversations,
   fetchPersistedConversationById,
   fetchPersistedConversations,
   fetchSystemDiagnostics,
@@ -126,7 +128,6 @@ import {
   toggleScheduledAutomation,
   triggerScheduledAutomationNow,
   uploadMediaImageApi,
-  upsertGuestConversationApi,
   upsertPersistedConversation,
   upsertWorkspaceMemory,
   type AuthStatusState,
@@ -139,9 +140,11 @@ import {
   type PersistedConversationRecord,
 } from './lib/acprs';
 import type { GeneratedDocumentRecord } from './lib/documentEngineShared';
-import type {
-  GuestConversionReason,
-  GuestUsageSummary,
+import {
+  canAccessCapability,
+  type GuestConversionReason,
+  type GuestUsageSummary,
+  type OmniCapability,
 } from './lib/guestAccess';
 import type {
   ChatImageAttachment,
@@ -982,9 +985,9 @@ export default function App() {
     setNotes(loadNotesFromBrowserStorage(userScope));
   }, [userScope, isGuestUser]);
 
-  // Hydrate persisted Image Studio / My Creations images when signed in
+  // Hydrate persisted Image Studio / My Creations images when signed in (registered users only)
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope || !hasInMemoryAuthToken()) return;
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope || !hasInMemoryAuthToken()) return;
     let cancelled = false;
     void listImagesApi()
       .then((imgs) => {
@@ -996,7 +999,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [userScope]);
+  }, [userScope, isGuestUser]);
 
   useEffect(() => {
     if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) return;
@@ -1004,52 +1007,7 @@ export default function App() {
   }, [notes, userScope, isGuestUser]);
 
   const syncServerConversations = useCallback(async () => {
-    if (!hasInMemoryAuthToken()) return;
-    if (isGuestUser) {
-      try {
-        const res = await fetchGuestConversations();
-        if (res.guestUsage) {
-          setGuestUsage(res.guestUsage);
-        }
-        if (res.conversations.length > 0) {
-          const guestSessions: PersistedConversationRecord[] = res.conversations.map((conv) => ({
-            id: conv.id,
-            ownerId: authStatus.user?.id ?? conv.guestId,
-            ownerEmail: authStatus.user?.email ?? `guest_${conv.guestId}@guest.omni.local`,
-            title: conv.title,
-            conversationType: 'standard',
-            executionState: 'idle',
-            agentActivities: [],
-            artifacts: [],
-            messages: conv.messages.map((m) => ({
-              id: m.id,
-              role: m.role,
-              text: m.text,
-              createdAt: m.createdAt,
-              modelId: m.modelId,
-              roleLabel: m.roleLabel,
-              domainLabel: m.domainLabel,
-              specialistId: m.specialistId,
-              specialistName: m.specialistName,
-              latencyMs: m.latencyMs,
-              images: m.images,
-            })),
-            pinned: Boolean(conv.pinned),
-            projectId: null,
-            createdAt: conv.createdAt,
-            updatedAt: conv.updatedAt,
-          }));
-          setSessions((prev) => mergeClientAndServerConversations(prev, guestSessions));
-          setActiveSessionId((prevActive) => {
-            const hasActive = guestSessions.some((g) => g.id === prevActive);
-            return hasActive ? prevActive : guestSessions[0].id;
-          });
-        }
-      } catch {
-        // Non-blocking best-effort guest session sync
-      }
-      return;
-    }
+    if (!hasInMemoryAuthToken() || isGuestUser) return;
     try {
       const { conversations } = await fetchPersistedConversations(150);
       if (conversations.length > 0) {
@@ -1082,24 +1040,24 @@ export default function App() {
     }
   }, [isGuestUser]);
 
-  // Hydrate server-persisted ACPRS / Guest conversations on sign-in
+  // Hydrate server-persisted ACPRS conversations on registered sign-in
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope) {
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) {
       syncedConvFingerprintsRef.current.clear();
       return;
     }
     syncedConvFingerprintsRef.current.clear();
     void syncServerConversations();
-  }, [userScope, syncServerConversations]);
+  }, [userScope, isGuestUser, syncServerConversations]);
 
   useEffect(() => {
     if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) return;
     saveSessionsToStorage(sessions, userScope);
   }, [sessions, userScope, isGuestUser]);
 
-  // Debounced ACPRS / isolated guest server persistence for active non-empty session
+  // Debounced ACPRS server persistence for active non-empty session (registered users only)
   useEffect(() => {
-    if (!userScope || loadedScopeRef.current !== userScope || isLoading) return;
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope || isLoading) return;
     if (!hasInMemoryAuthToken()) return;
     const current = sessions.find((s) => s.id === activeSessionId);
     if (!current || current.messages.length === 0) return;
@@ -1108,16 +1066,7 @@ export default function App() {
     if (syncedConvFingerprintsRef.current.get(current.id) === fp) return;
 
     const timer = setTimeout(() => {
-      if (!hasInMemoryAuthToken()) return;
-      if (isGuestUser) {
-        void upsertGuestConversationApi(current)
-          .then((res) => {
-            if (res.guestUsage) setGuestUsage(res.guestUsage);
-            syncedConvFingerprintsRef.current.set(current.id, fp);
-          })
-          .catch(() => {});
-        return;
-      }
+      if (!hasInMemoryAuthToken() || isGuestUserRef.current) return;
       void upsertPersistedConversation(current)
         .then(() => {
           syncedConvFingerprintsRef.current.set(current.id, fp);
@@ -1129,22 +1078,16 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [sessions, activeSessionId, userScope, isGuestUser, isLoading]);
 
-  // Flush any unconfirmed active conversation when reconnecting or hiding tab
+  // Flush any unconfirmed active conversation when reconnecting or hiding tab (registered users only)
   useEffect(() => {
-    if (typeof window === 'undefined' || !userScope) return;
+    if (typeof window === 'undefined' || !userScope || isGuestUser) return;
     const flushUnsynced = () => {
-      if (loadedScopeRef.current !== userScope || !hasInMemoryAuthToken()) return;
+      if (loadedScopeRef.current !== userScope || isGuestUserRef.current || !hasInMemoryAuthToken()) return;
       const current = sessions.find((s) => s.id === activeSessionId);
       if (!current || current.messages.length === 0) return;
       const lastMsg = current.messages[current.messages.length - 1];
       const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
       if (syncedConvFingerprintsRef.current.get(current.id) === fp) return;
-      if (isGuestUser) {
-        void upsertGuestConversationApi(current)
-          .then(() => syncedConvFingerprintsRef.current.set(current.id, fp))
-          .catch(() => {});
-        return;
-      }
       void upsertPersistedConversation(current)
         .then(() => {
           syncedConvFingerprintsRef.current.set(current.id, fp);
@@ -1235,6 +1178,59 @@ export default function App() {
   const openGuestConversion = useCallback((reason: GuestConversionReason) => {
     setGuestConversionModal({ isOpen: true, reason });
   }, []);
+
+  const handleSelectWorkspaceView = useCallback(
+    (nextView: 'chat' | 'documents' | 'images' | 'creations') => {
+      if (nextView === 'chat') {
+        setWorkspaceView('chat');
+        return;
+      }
+      const capMap: Record<
+        'documents' | 'images' | 'creations',
+        { capability: OmniCapability; reason: GuestConversionReason }
+      > = {
+        documents: { capability: 'document_studio', reason: 'document_studio' },
+        images: { capability: 'image_studio', reason: 'image_studio' },
+        creations: { capability: 'my_creations', reason: 'my_creations' },
+      };
+      const target = capMap[nextView];
+      if (!canAccessCapability(authStatus.user, target.capability)) {
+        setWorkspaceView('chat');
+        openGuestConversion(target.reason);
+        return;
+      }
+      setWorkspaceView(nextView);
+    },
+    [authStatus.user, openGuestConversion]
+  );
+
+  // Enforce public-overview-only isolation for guests (including direct URL / deep-link checks)
+  useEffect(() => {
+    if (!isGuestUser) return;
+    setWorkspaceView('chat');
+    setExecutionMode('chat');
+    setComposerMediaMode('text');
+    setIsDashboardOpen(false);
+    setIsSettingsOpen(false);
+    setIsVoiceModalOpen(false);
+    setHeaderPanel(null);
+    setDocModalState((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const deepView = (params.get('view') || params.get('studio') || window.location.hash.replace(/^#/, '')).toLowerCase();
+      if (deepView === 'documents' || deepView === 'document_studio') {
+        openGuestConversion('document_studio');
+      } else if (deepView === 'images' || deepView === 'image_studio') {
+        openGuestConversion('image_studio');
+      } else if (deepView === 'creations' || deepView === 'my_creations') {
+        openGuestConversion('my_creations');
+      } else if (deepView === 'automation' || deepView === 'autonomous') {
+        openGuestConversion('autonomous');
+      } else if (deepView === 'chat' || deepView === 'ai_chat') {
+        openGuestConversion('ai_chat');
+      }
+    }
+  }, [isGuestUser, openGuestConversion]);
 
   const openGuestUpgradeAuthScreen = useCallback(
     (reason: GuestConversionReason, initialMode: 'register' | 'login' = 'register') => {
@@ -1995,7 +1991,7 @@ export default function App() {
         }
       } else if (err instanceof GuestLimitError || err instanceof GuestRestrictedError) {
         if (err.guestUsage) setGuestUsage(err.guestUsage);
-        openGuestConversion('limit_reached');
+        openGuestConversion(err instanceof GuestRestrictedError ? err.conversionReason : 'limit_reached');
         updateAssistantMessage((msg) => ({
           ...msg,
           statusMessage: undefined,
@@ -2124,6 +2120,10 @@ export default function App() {
   };
 
   const handleUploadImages = async (files: FileList) => {
+    if (!canAccessCapability(authStatus.user, 'file_operations')) {
+      openGuestConversion('file_operations');
+      return;
+    }
     if (isUploadingImage) return;
     const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
     const incoming = Array.from(files).slice(0, 4);
@@ -2179,12 +2179,32 @@ export default function App() {
   };
 
   const handleEditImageAction = (image: ChatImageAttachment) => {
+    if (!canAccessCapability(authStatus.user, 'image_studio')) {
+      openGuestConversion('image_studio');
+      return;
+    }
     setEditingSourceImage(image);
     setComposerMediaMode('image');
     setWorkspaceView('images');
   };
 
   const sendMessage = async (rawText: string) => {
+    const requiredCap: OmniCapability =
+      executionMode === 'autonomous'
+        ? 'automation'
+        : composerMediaMode === 'image'
+          ? 'image_studio'
+          : 'ai_chat';
+    if (!canAccessCapability(authStatus.user, requiredCap)) {
+      openGuestConversion(
+        executionMode === 'autonomous'
+          ? 'autonomous'
+          : composerMediaMode === 'image'
+            ? 'image_studio'
+            : 'ai_chat'
+      );
+      return;
+    }
     const trimmed = rawText.trim();
     const hasAttachedImages = composerMediaMode === 'text' && pendingImages.length > 0;
     if (!trimmed && !hasAttachedImages) return;
@@ -2547,6 +2567,11 @@ export default function App() {
 
   const handleNewChat = (projectId: string | null = null) => {
     if (isLoading) return;
+    if (isGuestUser) {
+      setWorkspaceView('chat');
+      setInput('');
+      return;
+    }
     const reusableEmpty = sessions.find(
       (s) => s.messages.length === 0 && !s.pinned && s.projectId === projectId
     );
@@ -2594,6 +2619,10 @@ export default function App() {
 
   const handleSelectSession = (sessionId: string) => {
     if (isLoading) return;
+    if (isGuestUser) {
+      openGuestConversion('save_conversations');
+      return;
+    }
     setActiveSessionId(sessionId);
     setInput('');
     setWorkspaceView('chat');
@@ -2612,6 +2641,10 @@ export default function App() {
   const handleOpenAutomationConversation = useCallback(
     (sessionId: string) => {
       if (isLoading) return;
+      if (isGuestUser) {
+        openGuestConversion('autonomous');
+        return;
+      }
       const existing = sessions.find((s) => s.id === sessionId);
       if (existing) {
         setActiveSessionId(sessionId);
@@ -2637,23 +2670,14 @@ export default function App() {
           showNotice('error', friendly.message);
         });
     },
-    [handleHydrateAutomationConversation, isLoading, sessions, showNotice]
+    [handleHydrateAutomationConversation, isGuestUser, isLoading, openGuestConversion, sessions, showNotice]
   );
 
   const syncSessionMutation = (updatedSession: ChatSession | undefined) => {
-    if (!updatedSession || updatedSession.messages.length === 0 || !hasInMemoryAuthToken()) return;
+    if (!updatedSession || updatedSession.messages.length === 0 || !hasInMemoryAuthToken() || isGuestUser) return;
     const lastMsg = updatedSession.messages[updatedSession.messages.length - 1];
     const fp = `${updatedSession.updatedAt}|${updatedSession.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${updatedSession.title}|${updatedSession.pinned}|${updatedSession.projectId ?? ''}`;
     syncedConvFingerprintsRef.current.delete(updatedSession.id);
-    if (isGuestUser) {
-      void upsertGuestConversationApi(updatedSession)
-        .then((res) => {
-          if (res.guestUsage) setGuestUsage(res.guestUsage);
-          syncedConvFingerprintsRef.current.set(updatedSession.id, fp);
-        })
-        .catch(() => {});
-      return;
-    }
     void upsertPersistedConversation(updatedSession)
       .then(() => {
         syncedConvFingerprintsRef.current.set(updatedSession.id, fp);
@@ -3067,10 +3091,12 @@ export default function App() {
           projects={projects}
           stagedProjectDocs={stagedProjectDocs}
           isBusy={isLoading}
+          isGuest={isGuestUser}
           isOpenMobile={isMobileSidebarOpen}
           useDrawerSidebar={screenFrame.useDrawerSidebar}
           workspaceView={workspaceView}
-          onChangeWorkspaceView={(nextView) => setWorkspaceView(nextView)}
+          onChangeWorkspaceView={handleSelectWorkspaceView}
+          onRequestGuestConversion={openGuestConversion}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
           onNewChat={handleNewChat}
           onSelectSession={handleSelectSession}
@@ -3083,6 +3109,10 @@ export default function App() {
           }
           onClearStagedProjectDocs={() => setStagedProjectDocs([])}
           onOpenProjectDocPicker={(mode, tab) => {
+            if (isGuestUser) {
+              openGuestConversion('file_operations');
+              return;
+            }
             setDocModalState({ isOpen: true, target: mode, tab });
           }}
           onCreateProject={handleCreateProject}
@@ -3145,7 +3175,13 @@ export default function App() {
             <button
               type="button"
               disabled={isLoading}
-              onClick={() => handleNewChat()}
+              onClick={() => {
+                if (isGuestUser) {
+                  setWorkspaceView('chat');
+                  return;
+                }
+                handleNewChat();
+              }}
               aria-label="OMNI AGENT home"
               className="group flex min-w-0 shrink-0 items-center gap-2 rounded-lg px-0.5 py-1 transition-colors hover:bg-[#eef2ff]/80 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] sm:px-1.5 dark:hover:bg-[#15244d]"
             >
@@ -3173,13 +3209,17 @@ export default function App() {
               <button
                 type="button"
                 disabled={isLoading}
-                onClick={() =>
+                onClick={() => {
+                  if (isGuestUser) {
+                    openGuestConversion('file_operations');
+                    return;
+                  }
                   setDocModalState({
                     isOpen: true,
                     target: activeProject ? activeProject.id : 'workspace',
                     tab: 'device',
-                  })
-                }
+                  });
+                }}
                 aria-label={
                   activeProject
                     ? `Manage documents in ${activeProject.name}`
@@ -3315,13 +3355,17 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                if (isGuestUser) {
+                  openGuestConversion('save_conversations');
+                  return;
+                }
                 setHeaderPanel((prev) => {
                   if (prev === 'search') return null;
                   setSearchQuery('');
                   return 'search';
-                })
-              }
+                });
+              }}
               aria-label="Search chats"
               aria-expanded={headerPanel === 'search'}
               title="Search chats"
@@ -3754,7 +3798,8 @@ export default function App() {
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
-                const active = workspaceView === tab.id;
+                const active = workspaceView === tab.id && (!isGuestUser || tab.id === 'chat');
+                const lockedForGuest = isGuestUser && tab.id !== 'chat';
                 return (
                   <button
                     key={tab.id}
@@ -3762,7 +3807,7 @@ export default function App() {
                     role="tab"
                     data-testid={tab.testId}
                     aria-selected={active}
-                    onClick={() => setWorkspaceView(tab.id)}
+                    onClick={() => handleSelectWorkspaceView(tab.id)}
                     className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
                       active
                         ? 'omni-btn-primary text-white shadow-2xs'
@@ -3772,19 +3817,11 @@ export default function App() {
                     <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span className="sm:hidden">{tab.mobileLabel}</span>
                     <span className="hidden sm:inline">{tab.label}</span>
+                    {lockedForGuest && <Lock className="h-3 w-3 shrink-0 opacity-65" aria-hidden="true" />}
                   </button>
                 );
               })}
             </div>
-            <span className="hidden font-mono text-[11px] text-[#52607a] md:inline dark:text-slate-400">
-              {workspaceView === 'documents'
-                ? '13 formats · PDF · Office · Web · OpenDoc'
-                : workspaceView === 'images'
-                  ? 'HD / UHD · PNG · JPEG · WebP · SVG'
-                  : workspaceView === 'creations'
-                    ? 'All Documents & Images · Rename · Edit · Delete'
-                    : 'Ask, create documents, generate visuals, or edit'}
-            </span>
           </nav>
 
           <input
@@ -3801,7 +3838,23 @@ export default function App() {
             className="hidden"
           />
 
-          {workspaceView === 'documents' ? (
+          {isGuestUser && workspaceView !== 'chat' ? (
+            <div className="flex flex-1 items-center justify-center p-6">
+              <div className="w-full max-w-lg">
+                <GuestLockedPanel
+                  featureName={
+                    workspaceView === 'documents'
+                      ? 'Document Studio'
+                      : workspaceView === 'images'
+                        ? 'Image Studio'
+                        : 'My Creations'
+                  }
+                  onSelectRegister={() => openGuestUpgradeAuthScreen('studios', 'register')}
+                  onSelectLogin={() => openGuestUpgradeAuthScreen('studios', 'login')}
+                />
+              </div>
+            </div>
+          ) : workspaceView === 'documents' ? (
             <ErrorBoundary variant="section" sectionName="Document Studio">
               <DocumentStudioWorkspace
                 refreshSignal={studioDocsRefreshSignal}
@@ -3918,11 +3971,23 @@ export default function App() {
                       },
                     ])
                   }
-                  onTriggerWelcomeUploadImage={() => welcomeImageInputRef.current?.click()}
-                  onTriggerWelcomeImageStudio={() => {
-                    setWorkspaceView('images');
+                  onTriggerWelcomeUploadImage={() => {
+                    if (isGuestUser) {
+                      openGuestConversion('image_studio');
+                      return;
+                    }
+                    welcomeImageInputRef.current?.click();
                   }}
-              onSelectQuickPrompt={(prompt) => void sendMessage(prompt)}
+                  onTriggerWelcomeImageStudio={() => {
+                    handleSelectWorkspaceView('images');
+                  }}
+              onSelectQuickPrompt={(prompt) => {
+                if (isGuestUser) {
+                  openGuestConversion('ai_chat');
+                  return;
+                }
+                void sendMessage(prompt);
+              }}
               onRetryLastError={() => void handleRetryLastError()}
               onEditMessage={(messageId, newText) =>
                 void handleEditMessage(messageId, newText)
@@ -3934,7 +3999,14 @@ export default function App() {
                 void handleRegenerateMessage(assistantMessageId)
               }
               onNotify={(tone, message) => showNotice(tone, message)}
+              onRequestGuestConversion={openGuestConversion}
+              onRequestRegister={() => openGuestUpgradeAuthScreen('general', 'register')}
+              onRequestLogin={() => openGuestUpgradeAuthScreen('general', 'login')}
               onOpenDocumentPicker={(tab) => {
+                if (isGuestUser) {
+                  openGuestConversion('file_operations');
+                  return;
+                }
                 setDocModalState({
                   isOpen: true,
                   target: activeProject ? activeProject.id : 'workspace',
@@ -3942,6 +4014,10 @@ export default function App() {
                 });
               }}
               onAttachDroppedDocuments={(docs) => {
+                if (isGuestUser) {
+                  openGuestConversion('file_operations');
+                  return;
+                }
                 handleAttachDocsForTarget(
                   activeProject ? activeProject.id : 'workspace',
                   docs
@@ -4069,7 +4145,7 @@ export default function App() {
               onCancel={executionMode === 'chat' ? handleCancelActiveChat : undefined}
               onStartVoice={() => {
                 if (isGuestUser) {
-                  openGuestConversion('general');
+                  openGuestConversion('ai_chat');
                   return;
                 }
                 setIsVoiceModalOpen(true);
@@ -4078,16 +4154,23 @@ export default function App() {
               isCompactLandscape={screenFrame.isCompactLandscape}
               executionMode={executionMode}
               onChangeExecutionMode={(nextMode) => {
-                if (nextMode === 'autonomous' && isGuestUser) {
-                  openGuestConversion('autonomous');
+                if (isGuestUser) {
+                  openGuestConversion(nextMode === 'autonomous' ? 'autonomous' : 'ai_chat');
                   return;
                 }
                 setExecutionMode(nextMode);
               }}
               isGuest={isGuestUser}
               guestRemainingMessages={guestUsage?.remainingMessages ?? null}
+              onRequestGuestConversion={openGuestConversion}
               composerMediaMode={composerMediaMode}
-              onChangeComposerMediaMode={setComposerMediaMode}
+              onChangeComposerMediaMode={(nextMediaMode) => {
+                if (isGuestUser) {
+                  openGuestConversion('image_studio');
+                  return;
+                }
+                setComposerMediaMode(nextMediaMode);
+              }}
               imageAspectRatio={imageAspectRatio}
               onChangeImageAspectRatio={setImageAspectRatio}
               imageQuality={imageQuality}
@@ -4100,13 +4183,17 @@ export default function App() {
               }
               editingSourceImage={editingSourceImage}
               onClearEditingSourceImage={() => setEditingSourceImage(null)}
-              onOpenDocumentPicker={(tab) =>
+              onOpenDocumentPicker={(tab) => {
+                if (isGuestUser) {
+                  openGuestConversion('file_operations');
+                  return;
+                }
                 setDocModalState({
                   isOpen: true,
                   target: activeProject ? activeProject.id : 'workspace',
                   tab,
-                })
-              }
+                });
+              }}
             />
           </ErrorBoundary>
             </>

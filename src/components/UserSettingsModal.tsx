@@ -21,11 +21,6 @@ import {
   type ThemePreferenceMode,
   type UserThemePreference,
 } from '../lib/themeEngine';
-import {
-  DEFAULT_PERSONALITY_PREFERENCE,
-  type CommunicationTone,
-  type UserPersonalityPreference,
-} from '../lib/opmie';
 
 interface UserSettingsModalProps {
   open: boolean;
@@ -39,21 +34,7 @@ interface UserSettingsModalProps {
   saveState: 'idle' | 'saving' | 'saved' | 'local' | 'error';
   saveError: string | null;
   onUpdatePreference: (next: UserThemePreference) => void;
-  personalityPreference?: UserPersonalityPreference;
-  onUpdatePersonality?: (next: UserPersonalityPreference) => void;
 }
-
-const TONE_OPTIONS: Array<{
-  id: CommunicationTone;
-  label: string;
-  hint: string;
-}> = [
-  { id: 'auto', label: 'Adaptive (Auto)', hint: 'Matches each prompt context' },
-  { id: 'professional', label: 'Professional', hint: 'Clear executive tone' },
-  { id: 'analytical', label: 'Analytical', hint: 'Structured & precise' },
-  { id: 'casual', label: 'Casual', hint: 'Friendly & approachable' },
-  { id: 'empathetic', label: 'Empathetic', hint: 'Supportive & calm' },
-];
 
 const MODE_OPTIONS: Array<{
   mode: Exclude<ThemePreferenceMode, 'system'>;
@@ -93,10 +74,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   saveState,
   saveError,
   onUpdatePreference,
-  personalityPreference,
-  onUpdatePersonality,
 }) => {
-  const activePersonality = personalityPreference ?? DEFAULT_PERSONALITY_PREFERENCE;
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
 
@@ -200,7 +178,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         const denied = err.code === err.PERMISSION_DENIED;
         setGeoNotice(
           denied
-            ? 'Location permission was declined. OmniAgent will not ask again automatically — using your city or timezone fallback instead.'
+            ? 'Location permission was declined. OMNI 2.0 will not ask again automatically — using your city or timezone fallback instead.'
             : 'Could not read your device location right now. Using your city or timezone fallback.'
         );
         onUpdatePreference({
@@ -264,7 +242,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4 dark:bg-black/75"
+      className="omni-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -273,12 +251,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="user-settings-title"
-        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-[#1e3a6d] dark:bg-[#071126] dark:text-slate-100"
+        className="omni-modal-panel flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl text-slate-900 dark:text-slate-100"
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-[#f4f9ff] px-5 py-4 dark:border-[#1e3a6d] dark:bg-[#091834]">
+        <div className="omni-modal-header flex items-start justify-between gap-3 px-5 py-4">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#4886d2]/30 bg-white text-[#1d4ed8] shadow-xs dark:border-sky-400/30 dark:bg-[#0c2046] dark:text-sky-300">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-white text-[#1d4ed8] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_2px_8px_-4px_rgba(37,99,235,0.3)] dark:border-sky-400/28 dark:bg-[#0d2148] dark:text-sky-300">
               <Settings className="h-5 w-5" />
             </div>
             <div className="min-w-0">
@@ -290,7 +268,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               </h2>
               <p className="truncate text-xs text-slate-600 dark:text-slate-300">
                 {userName ? `${userName} · ` : ''}
-                {userEmail || 'Personalize your OmniAgent workspace'}
+                {userEmail || 'Personalize your OMNI 2.0 workspace'}
               </p>
             </div>
           </div>
@@ -307,7 +285,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
           {/* Active Theme Summary */}
-          <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-slate-50/90 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-[#1e3a6d] dark:bg-[#0b1b38]">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/75 bg-slate-50/75 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-sky-400/14 dark:bg-[#0b1b38]/75">
             <div className="flex items-center gap-3 min-w-0">
               <div
                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
@@ -370,8 +348,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                     onClick={() => handleSelectMode(option.mode)}
                     className={`group flex w-full items-start gap-3.5 rounded-xl border p-3.5 text-left transition-all focus:outline-none focus:ring-2 focus:ring-blue-500 ${
                       selected
-                        ? 'border-blue-600 bg-blue-50/75 shadow-xs dark:border-sky-400 dark:bg-[#0f264f]'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-[#1e3a6d] dark:bg-[#091834] dark:hover:border-[#2e579e] dark:hover:bg-[#0d2044]'
+                        ? 'border-blue-500/75 bg-blue-50/70 shadow-[0_6px_20px_-12px_rgba(37,99,235,0.4)] dark:border-sky-400/75 dark:bg-[#0f264f]/90'
+                        : 'border-slate-200/80 bg-white/80 hover:border-slate-300 hover:bg-white dark:border-sky-400/14 dark:bg-[#091834]/70 dark:hover:border-sky-400/30 dark:hover:bg-[#0d2044]/90'
                     }`}
                   >
                     <div
@@ -533,7 +511,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
                 {!geoNotice && preference.locationPermissionState === 'denied' && (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Browser location permission is blocked. OmniAgent will not prompt again automatically — select a fallback city above or re-enable permission in browser settings anytime.
+                    Browser location permission is blocked. OMNI 2.0 will not prompt again automatically — select a fallback city above or re-enable permission in browser settings anytime.
                   </p>
                 )}
               </div>
@@ -578,109 +556,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               </div>
             </section>
           )}
-
-          {/* OPMIE Communication Style (saved privately to account) */}
-          {onUpdatePersonality && (
-            <section
-              aria-labelledby="communication-style-heading"
-              data-testid="opmie-settings-section"
-              className="space-y-3 border-t border-slate-200 pt-4 dark:border-[#1e3a6d]"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h3
-                  id="communication-style-heading"
-                  className="text-sm font-bold tracking-tight text-slate-900 dark:text-white"
-                >
-                  Communication Style
-                </h3>
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Adaptive personality (OPMIE)
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Response tone">
-                {TONE_OPTIONS.map((option) => {
-                  const selected = activePersonality.tone === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      data-testid={`tone-option-${option.id}`}
-                      onClick={() =>
-                        onUpdatePersonality({
-                          ...activePersonality,
-                          tone: option.id,
-                          updatedAt: new Date().toISOString(),
-                        })
-                      }
-                      className={`rounded-lg border px-3 py-2 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                        selected
-                          ? 'border-blue-600 bg-blue-50/75 text-blue-950 dark:border-sky-400 dark:bg-[#0f264f] dark:text-white'
-                          : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 dark:border-[#1e3a6d] dark:bg-[#091834] dark:text-slate-200 dark:hover:border-[#2e579e]'
-                      }`}
-                    >
-                      <div className="text-xs font-semibold">{option.label}</div>
-                      <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                        {option.hint}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs dark:border-[#1e3a6d] dark:bg-[#091834]">
-                  <div>
-                    <div className="font-semibold text-slate-800 dark:text-slate-100">Light humor</div>
-                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Auto-disabled in critical/audit chats
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    data-testid="opmie-allow-humor"
-                    checked={activePersonality.allowHumor}
-                    onChange={(e) =>
-                      onUpdatePersonality({
-                        ...activePersonality,
-                        allowHumor: e.target.checked,
-                        updatedAt: new Date().toISOString(),
-                      })
-                    }
-                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-[#2e579e] dark:bg-[#071126]"
-                  />
-                </label>
-
-                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs dark:border-[#1e3a6d] dark:bg-[#091834]">
-                  <div>
-                    <div className="font-semibold text-slate-800 dark:text-slate-100">Subtle emojis</div>
-                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Auto-disabled in formal contexts
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    data-testid="opmie-allow-emoji"
-                    checked={activePersonality.allowEmoji}
-                    onChange={(e) =>
-                      onUpdatePersonality({
-                        ...activePersonality,
-                        allowEmoji: e.target.checked,
-                        updatedAt: new Date().toISOString(),
-                      })
-                    }
-                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-[#2e579e] dark:bg-[#071126]"
-                  />
-                </label>
-              </div>
-            </section>
-          )}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-[#1e3a6d] dark:bg-[#091834]">
+        <div className="omni-modal-footer flex items-center justify-between gap-3 px-5 py-3">
           <div className="min-w-0 text-xs">
             {saveState === 'saving' && (
               <span className="text-slate-500 dark:text-slate-400">Saving preference…</span>
@@ -708,7 +587,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+            className="omni-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             Done
           </button>

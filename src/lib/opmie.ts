@@ -127,16 +127,20 @@ export function analyzeConversationalTone(
   }
 
   const userExplicitlyAskedForJoke = /\b(tell me a joke|make me laugh|be funny|with humor|lighthearted)\b/i.test(text);
+  const playfulSignal = /\b(lol|haha|hehe|fun fact|cheer me up|brainstorm fun)\b/i.test(text);
   const suppressedForSeriousContext = isSerious && (pref.allowHumor || pref.allowEmoji || pref.tone === 'casual');
 
   const allowHumorNow =
     !isSerious &&
     !isEmpathetic &&
-    (userExplicitlyAskedForJoke || (pref.allowHumor && (isCasual || resolvedTone === 'casual')));
+    (userExplicitlyAskedForJoke ||
+      (isCasual && pref.tone === 'auto' && playfulSignal) ||
+      (pref.allowHumor && (isCasual || resolvedTone === 'casual')));
 
   const allowEmojiNow =
     !isSerious &&
-    (pref.allowEmoji || (isCasual && /[\u{1F300}-\u{1FAFF}]/u.test(text)));
+    !isAnalytical &&
+    (pref.allowEmoji || (isCasual && (playfulSignal || /[\u{1F300}-\u{1FAFF}]/u.test(text))));
 
   return {
     resolvedTone,

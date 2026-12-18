@@ -90,8 +90,8 @@ export function DocumentPreviewModal({
           ) : (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-600 dark:border-[#1e3a6d] dark:bg-[#0c1b36] dark:text-slate-300">
               {document.base64Data
-                ? 'Attached as a binary/visual document — OmniAgent can read this file directly when you send a prompt.'
-                : 'Document metadata and link attached for OmniAgent reference.'}
+                ? 'Attached as a binary/visual document — OMNI 2.0 can read this file directly when you send a prompt.'
+                : 'Document metadata and link attached for OMNI 2.0 reference.'}
             </div>
           )}
         </div>

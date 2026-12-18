@@ -119,7 +119,7 @@ describe('Phase 1 — RFC 6238 TOTP MFA & Single-Use Recovery Codes', () => {
     const uri = buildOtpAuthUri({
       email: 'alice@example.com',
       secret,
-      issuer: 'OMNI AGENT 2.0',
+      issuer: 'OMNI 2.0',
     });
     assert.ok(uri.startsWith('otpauth://totp/'));
     assert.ok(uri.includes(`secret=${secret}`));

@@ -39,8 +39,8 @@ function CodeBlock({ language, code }: CodeBlockProps) {
   const tokens = tokenizeCode(code, language);
 
   return (
-    <div className="my-4 overflow-hidden rounded-xl border border-[#243263]/85 bg-[#0e1530] text-slate-100 shadow-[0_10px_28px_-18px_rgba(20,27,58,0.65)] dark:border-[#25386e] dark:bg-[#080f24]">
-      <div className="flex items-center justify-between border-b border-[#223061] bg-[#151f44]/95 px-4 py-2 text-xs text-slate-300 dark:border-[#1f3266] dark:bg-[#0d1736]">
+    <div className="my-5 overflow-hidden rounded-2xl border border-[#243263]/85 bg-[#0e1530] text-slate-100 shadow-[0_12px_30px_-18px_rgba(20,27,58,0.68)] dark:border-[#25386e] dark:bg-[#080f24]">
+      <div className="flex items-center justify-between border-b border-[#223061] bg-[#151f44]/95 px-4 py-2.5 text-xs text-slate-300 sm:px-5 dark:border-[#1f3266] dark:bg-[#0d1736]">
         <span className="font-mono font-medium uppercase tracking-wider text-[11px] text-[#c7d2fe]">
           {normalizedLang}
         </span>
@@ -63,7 +63,7 @@ function CodeBlock({ language, code }: CodeBlockProps) {
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-4 text-[13.5px] leading-[1.68] font-mono text-[#eef2ff]">
+      <pre className="overflow-x-auto p-4 font-mono text-[13px] leading-[1.7] text-[#eef2ff] sm:p-5 sm:text-[13.75px]">
         <code>
           {tokens.map((token, idx) =>
             token.type === 'plain' ? (
@@ -180,7 +180,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
           },
           table({ children }) {
             return (
-              <div className="my-4 overflow-x-auto rounded-xl border border-[#dce3f2] bg-white shadow-[0_2px_10px_-6px_rgba(20,27,58,0.08)] dark:border-[#223564] dark:bg-[#0b1530]">
+              <div className="my-5 overflow-x-auto rounded-2xl border border-[#dce3f2] bg-white shadow-[0_2px_12px_-6px_rgba(20,27,58,0.09)] dark:border-[#223564] dark:bg-[#0b1530]">
                 <table>{children}</table>
               </div>
             );
@@ -189,7 +189,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
             const kind = detectCalloutKind(children);
             if (!kind) {
               return (
-                <blockquote className="my-4 rounded-xl border border-[#dbe3f4] bg-[#f2f5fc]/90 px-4 py-3 text-[#2f3b57] dark:border-[#223564] dark:bg-[#0b1634] dark:text-slate-200">
+                <blockquote className="my-5 rounded-2xl border border-[#dbe3f4] bg-[#f2f5fc]/90 px-4 py-3.5 text-[#2f3b57] sm:px-5 sm:py-4 dark:border-[#223564] dark:bg-[#0b1634] dark:text-slate-200">
                   {children}
                 </blockquote>
               );
@@ -198,13 +198,13 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
             return (
               <div
                 role="note"
-                className={`my-4 flex items-start gap-3 rounded-xl border px-4 py-3 text-[0.9375rem] leading-relaxed ${container}`}
+                className={`my-5 flex items-start gap-3.5 rounded-2xl border px-4 py-3.5 text-[0.95rem] leading-relaxed sm:px-5 sm:py-4 sm:text-[0.985rem] ${container}`}
               >
                 <span
-                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${iconTile}`}
+                  className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconTile}`}
                   aria-hidden="true"
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
                   {children}
@@ -240,7 +240,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
                 src={src}
                 alt={alt || 'Embedded image'}
                 loading="lazy"
-                className="my-3 max-h-80 rounded-xl border border-[#dce3f2] object-contain dark:border-[#223564]"
+                className="my-4 max-h-[420px] w-full max-w-full rounded-2xl border border-[#dce3f2] object-contain sm:max-h-[500px] dark:border-[#223564]"
               />
             );
           },

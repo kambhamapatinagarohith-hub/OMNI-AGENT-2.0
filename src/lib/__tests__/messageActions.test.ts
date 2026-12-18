@@ -8,7 +8,11 @@ import {
   deleteMessageEntry,
   getRegeneratePrefixForAssistant,
   getTurnDeletionScope,
+  hasExceededTouchMoveThreshold,
   reconcileSessionTitle,
+  shouldOpenTouchSheetOnTap,
+  TOUCH_LONG_PRESS_MS,
+  TOUCH_MOVE_CANCEL_PX,
   validateEditedPrompt,
 } from '../messageActions';
 import { deriveChatTitle, upsertSessionMessages, type ChatSession } from '../sessions';
@@ -264,3 +268,76 @@ test('computeEditorRows clamps line counts cleanly', () => {
   assert.equal(computeEditorRows('line1\nline2\nline3\nline4'), 4);
   assert.equal(computeEditorRows('x\n'.repeat(40)), 12);
 });
+
+test('hasExceededTouchMoveThreshold cancels gestures during scrolling', () => {
+  assert.equal(TOUCH_LONG_PRESS_MS >= 300, true);
+  assert.equal(TOUCH_MOVE_CANCEL_PX > 0, true);
+  assert.equal(hasExceededTouchMoveThreshold(100, 100, 104, 104), false);
+  assert.equal(hasExceededTouchMoveThreshold(100, 100, 100, 110), false);
+  assert.equal(hasExceededTouchMoveThreshold(100, 100, 100, 111), true);
+  assert.equal(hasExceededTouchMoveThreshold(50, 80, 62, 80), true);
+});
+
+test('shouldOpenTouchSheetOnTap allows clean touch/pen taps and guards mouse, scroll, and selection', () => {
+  assert.equal(
+    shouldOpenTouchSheetOnTap({
+      pointerType: 'touch',
+      moved: false,
+      longPressTriggered: false,
+      hasActiveSelection: false,
+      isBusy: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldOpenTouchSheetOnTap({
+      pointerType: 'pen',
+      moved: false,
+      longPressTriggered: false,
+      hasActiveSelection: false,
+      isBusy: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldOpenTouchSheetOnTap({
+      pointerType: 'mouse',
+      moved: false,
+      longPressTriggered: false,
+      hasActiveSelection: false,
+      isBusy: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldOpenTouchSheetOnTap({
+      pointerType: 'touch',
+      moved: true,
+      longPressTriggered: false,
+      hasActiveSelection: false,
+      isBusy: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldOpenTouchSheetOnTap({
+      pointerType: 'touch',
+      moved: false,
+      longPressTriggered: true,
+      hasActiveSelection: false,
+      isBusy: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldOpenTouchSheetOnTap({
+      pointerType: 'touch',
+      moved: false,
+      longPressTriggered: false,
+      hasActiveSelection: true,
+      isBusy: false,
+    }),
+    false
+  );
+});
+

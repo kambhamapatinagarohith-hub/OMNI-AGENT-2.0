@@ -573,11 +573,12 @@ export function AutomationDashboardModal({
         {/* Unified Minimal Automation Header */}
         <header className="omni-surface-header flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <OmniAgentLogo className="h-6 w-6 shrink-0" />
-              <h2 className="truncate font-display text-[13px] font-extrabold uppercase tracking-[0.1em] text-[#141b3a] sm:text-sm dark:text-slate-100">
-                OMNI AGENT
-              </h2>
+            <div
+              aria-label="OMNI 2.0"
+              title="OMNI 2.0"
+              className="omni-logo-badge omni-logo-sheen inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-1"
+            >
+              <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_8px_rgba(37,99,235,0.4)]" />
             </div>
             <span
               aria-hidden="true"

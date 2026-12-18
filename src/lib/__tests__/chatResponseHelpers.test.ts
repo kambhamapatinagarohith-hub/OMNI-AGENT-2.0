@@ -105,7 +105,7 @@ test('formatShareableExchange creates a clean shareable transcript', () => {
     response: 'It is a template-driven integration tool.',
     specialistName: 'Workday Integrations Agent',
   });
-  assert.ok(out.includes('OMNI AGENT 2.0 · Workday Integrations Agent'));
+  assert.ok(out.includes('OMNI 2.0 · Workday Integrations Agent'));
   assert.ok(out.includes('Prompt:\nWhat is Workday EIB?'));
   assert.ok(out.includes('Response:\nIt is a template-driven integration tool.'));
 });
@@ -132,7 +132,7 @@ test('buildAssistantHeaderSummary formats clean unboxed metadata and specialist 
     readTimeLabel: '2 min read',
     isStreaming: true,
   });
-  assert.equal(fallbackSummary.primaryName, 'Omni Agent');
+  assert.equal(fallbackSummary.primaryName, 'OMNI 2.0');
   assert.equal(fallbackSummary.modelLabel, null);
   assert.equal(fallbackSummary.rightMetaText, '2 min read');
   assert.equal(fallbackSummary.streamingLabel, 'Generating');

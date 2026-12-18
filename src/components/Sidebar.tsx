@@ -152,10 +152,10 @@ export function Sidebar({
     return (
       <li
         key={session.id}
-        className={`group rounded-xl border p-2 transition-all duration-150 ${
+        className={`group rounded-xl px-2.5 py-2 transition-all duration-150 ${
           isActive
-            ? 'border-[#c3d0f8] bg-gradient-to-r from-[#eef2ff] to-[#eff6ff] shadow-[0_2px_10px_-6px_rgba(79,70,229,0.3)] dark:border-indigo-400/50 dark:from-[#15224c] dark:to-[#122552]'
-            : 'border-[#dce3f2] bg-white/85 hover:border-[#bfcbe8] hover:bg-white dark:border-[#1d2d57] dark:bg-[#0c1631]/85 dark:hover:border-[#2e4682] dark:hover:bg-[#101e42]'
+            ? 'bg-gradient-to-r from-[#e6ecff]/90 to-[#eaf2ff]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(30,41,91,0.06)] dark:from-[#162756]/90 dark:to-[#11224b]/80 dark:shadow-[inset_0_1px_0_rgba(148,163,255,0.14)]'
+            : 'hover:bg-[#e5ebf7]/70 dark:hover:bg-[#111f42]/70'
         }`}
       >
         <div className="flex items-start justify-between gap-1.5">
@@ -247,7 +247,7 @@ export function Sidebar({
             </div>
           </button>
 
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div className={`flex items-center gap-0.5 shrink-0 transition-opacity duration-150 ${isActive || session.pinned ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100'}`}>
             <button
               type="button"
               onClick={() => onTogglePinSession(session.id)}
@@ -311,7 +311,7 @@ export function Sidebar({
   const sidebarContent = (
     <div className="omni-surface-sidebar flex h-full flex-col text-[#141b3a] dark:text-slate-100">
       {/* Sidebar Header */}
-      <div className="flex items-center justify-between border-b border-[#d9e1f2] px-3.5 py-3 dark:border-[#1d2d57]">
+      <div className="flex items-center justify-between border-b border-slate-200/70 px-3.5 py-3 dark:border-sky-400/12">
         <button
           type="button"
           onClick={() => {
@@ -322,12 +322,15 @@ export function Sidebar({
             }
             onCloseMobile();
           }}
-          title="Return to OMNI AGENT home"
-          className="group flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-1.5 text-left transition-all duration-150 ease-out hover:bg-[#e5ecfb] hover:text-[#2563eb] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:hover:bg-[#14224a] dark:hover:text-indigo-200"
+          title="Return to home"
+          aria-label="OMNI home"
+          className="group flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-all duration-150 ease-out hover:bg-[#e5ecfb]/70 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:hover:bg-[#14224a]/70"
         >
-          <OmniAgentLogo className="h-7 w-7 shrink-0 transition-transform duration-150 ease-out group-hover:scale-105" />
-          <span className="font-display text-[15px] font-extrabold uppercase tracking-[0.14em] text-[#141b3a] transition-colors duration-150 group-hover:text-[#1e295b] whitespace-nowrap shrink-0 dark:text-white dark:group-hover:text-indigo-200">
-            OMNI AGENT
+          <span className="omni-logo-badge omni-logo-sheen inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-1">
+            <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_8px_rgba(37,99,235,0.42)] transition-transform duration-150 ease-out group-hover:scale-105" />
+          </span>
+          <span className="font-display text-[15px] font-extrabold uppercase tracking-[0.22em] text-[#141b3a] transition-colors duration-150 group-hover:text-[#1d4ed8] whitespace-nowrap shrink-0 dark:text-white dark:group-hover:text-sky-200">
+            OMNI
           </span>
         </button>
         <button
@@ -343,7 +346,7 @@ export function Sidebar({
       </div>
 
       {/* Primary Action: New Chats + Workspace Switcher */}
-      <div className="space-y-2 border-b border-[#d9e1f2]/90 px-3 py-3 dark:border-[#1d2d57]/85">
+      <div className="space-y-2 border-b border-slate-200/70 px-3 py-3 dark:border-sky-400/12">
         <button
           type="button"
           disabled={isBusy}
@@ -366,7 +369,7 @@ export function Sidebar({
 
         {onChangeWorkspaceView && (
           <div className="space-y-1.5" aria-label="Studios">
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-200/45 p-1 dark:bg-[#0d1938]/80">
               <button
                 type="button"
                 data-testid="sidebar-docs-studio-btn"
@@ -379,10 +382,10 @@ export function Sidebar({
                   onChangeWorkspaceView('documents');
                   onCloseMobile();
                 }}
-                className={`flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-semibold transition-all ${
                   workspaceView === 'documents' && !isGuest
-                    ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#132859] dark:text-sky-200'
-                    : 'border-[#d4ddf2] bg-white/80 text-[#2b364f] hover:bg-white dark:border-[#223564] dark:bg-[#0c1631] dark:text-slate-300 dark:hover:bg-[#13214a]'
+                    ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.1)] dark:bg-[#172b5f] dark:text-sky-200'
+                    : 'text-[#3f4c66] hover:bg-white/60 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#13224a]/80 dark:hover:text-white'
                 }`}
               >
                 <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -401,10 +404,10 @@ export function Sidebar({
                   onChangeWorkspaceView('images');
                   onCloseMobile();
                 }}
-                className={`flex items-center justify-center gap-1 rounded-lg border px-1.5 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-semibold transition-all ${
                   workspaceView === 'images' && !isGuest
-                    ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#132859] dark:text-sky-200'
-                    : 'border-[#d4ddf2] bg-white/80 text-[#2b364f] hover:bg-white dark:border-[#223564] dark:bg-[#0c1631] dark:text-slate-300 dark:hover:bg-[#13214a]'
+                    ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.1)] dark:bg-[#172b5f] dark:text-sky-200'
+                    : 'text-[#3f4c66] hover:bg-white/60 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#13224a]/80 dark:hover:text-white'
                 }`}
               >
                 <ImageIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -424,10 +427,10 @@ export function Sidebar({
                 onChangeWorkspaceView('creations');
                 onCloseMobile();
               }}
-              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
                 workspaceView === 'creations' && !isGuest
-                  ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#132859] dark:text-sky-200'
-                  : 'border-[#d4ddf2] bg-white/80 text-[#2b364f] hover:bg-white dark:border-[#223564] dark:bg-[#0c1631] dark:text-slate-300 dark:hover:bg-[#13214a]'
+                  ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-[#172b5f] dark:text-sky-200'
+                  : 'text-[#3f4c66] hover:bg-[#e5ebf7]/75 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#122046]/80 dark:hover:text-white'
               }`}
             >
               <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -467,27 +470,27 @@ export function Sidebar({
           <>
             {/* Pinned */}
             <section aria-labelledby="sidebar-pinned-heading">
-              <div className="mb-2 flex items-center justify-between px-1">
+              <div className="mb-1.5 flex items-center justify-between px-2">
                 <div className="flex items-center gap-1.5">
                   <h2
                     id="sidebar-pinned-heading"
-                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400"
                   >
                     Pinned
                   </h2>
                   {pinnedChats.length > 0 && (
-                    <span className="text-xs text-slate-400 font-mono tabular-nums">
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums">
                       · {pinnedChats.length}
                     </span>
                   )}
                 </div>
               </div>
               {pinnedChats.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-200 bg-white/60 px-3 py-2.5 text-[11px] text-slate-500 dark:border-[#1e3a6d] dark:bg-[#091834]/60 dark:text-slate-400">
+                <p className="px-2 py-1.5 text-[11px] text-slate-500/85 dark:text-slate-400/80">
                   Pin important chats to keep them handy.
                 </p>
               ) : (
-                <ul className="space-y-1.5" aria-label="Pinned chats list">
+                <ul className="space-y-0.5" aria-label="Pinned chats list">
                   {pinnedChats.map(renderChatRow)}
                 </ul>
               )}
@@ -495,16 +498,16 @@ export function Sidebar({
 
             {/* Projects */}
             <section aria-labelledby="sidebar-projects-heading">
-              <div className="mb-2 flex items-center justify-between px-1">
+              <div className="mb-1.5 flex items-center justify-between px-2">
                 <div className="flex items-center gap-1.5">
                   <h2
                     id="sidebar-projects-heading"
-                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400"
                   >
                     Projects
                   </h2>
                   {projects.length > 0 && (
-                    <span className="text-xs text-slate-400 font-mono tabular-nums">
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums">
                       · {projects.length}
                     </span>
                   )}
@@ -621,11 +624,11 @@ export function Sidebar({
               )}
 
               {projects.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-[#cfd8ec] bg-white/60 px-3 py-2.5 text-[11px] text-[#52607a] dark:border-[#1d2d57] dark:bg-[#0c1631]/60 dark:text-slate-400">
+                <p className="px-2 py-1.5 text-[11px] text-slate-500/85 dark:text-slate-400/80">
                   Group related chats into projects.
                 </p>
               ) : (
-                <ul className="space-y-1.5" aria-label="Projects list">
+                <ul className="space-y-1" aria-label="Projects list">
                   {projects.map((project) => {
                     const projectSessions = sessions.filter(
                       (s) => s.projectId === project.id && (s.messages.length > 0 || s.pinned)
@@ -636,7 +639,7 @@ export function Sidebar({
                     return (
                       <li
                         key={project.id}
-                        className="rounded-xl border border-[#dce3f2] bg-white/90 dark:border-[#1d2d57] dark:bg-[#0c1631]"
+                        className="rounded-xl bg-white/55 transition-colors hover:bg-white/85 dark:bg-[#0c1631]/65 dark:hover:bg-[#101f44]/80"
                       >
                         <div className="flex items-center justify-between gap-1 px-2 py-2">
                           <button
@@ -735,16 +738,16 @@ export function Sidebar({
 
             {/* Recent chats */}
             <section aria-labelledby="sidebar-recent-chats-heading">
-              <div className="mb-2 flex items-center justify-between px-1">
+              <div className="mb-1.5 flex items-center justify-between px-2">
                 <div className="flex items-center gap-1.5">
                   <h2
                     id="sidebar-recent-chats-heading"
-                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400"
                   >
                     Recent chats
                   </h2>
                   {recentChats.length > 0 && (
-                    <span className="text-xs text-slate-400 font-mono tabular-nums">
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums">
                       · {recentChats.length}
                     </span>
                   )}
@@ -752,11 +755,11 @@ export function Sidebar({
               </div>
 
               {recentChats.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-200 bg-white/60 px-3 py-2.5 text-[11px] text-slate-500 dark:border-[#1e3a6d] dark:bg-[#091834]/60 dark:text-slate-400">
+                <p className="px-2 py-1.5 text-[11px] text-slate-500/85 dark:text-slate-400/80">
                   Your recent conversations will appear here.
                 </p>
               ) : (
-                <ul className="space-y-1.5" aria-label="Recent chats list">
+                <ul className="space-y-0.5" aria-label="Recent chats list">
                   {recentChats.map(renderChatRow)}
                 </ul>
               )}
@@ -766,7 +769,7 @@ export function Sidebar({
       </div>
 
       {/* Official Developer Attribution & Quick Settings Footer */}
-      <div className="shrink-0 space-y-1.5 border-t border-[#d9e1f2] bg-white/75 px-3.5 py-2.5 backdrop-blur-xs dark:border-[#1d2d57] dark:bg-[#09122a]">
+      <div className="shrink-0 space-y-1.5 border-t border-slate-200/70 bg-white/60 px-3.5 py-2.5 backdrop-blur-md dark:border-sky-400/12 dark:bg-[#071026]/80">
         {(onOpenSettings || onOpenAbout) && (
           <div className="flex items-center gap-2">
             {onOpenSettings && (
@@ -816,7 +819,7 @@ export function Sidebar({
       {/* Desktop persistent sidebar */}
       <aside
         aria-label="Workspace sidebar"
-        className={`h-full w-[280px] shrink-0 border-r border-[#d9e1f2] dark:border-[#1d2d57] ${
+        className={`h-full w-[280px] shrink-0 border-r border-slate-200/75 dark:border-sky-400/12 ${
           useDrawerSidebar === undefined
             ? 'hidden lg:block'
             : drawerMode

@@ -32,7 +32,7 @@ export const PROMPT_VERSION_LEDGER: PromptVersionRecord[] = [
     version: 'omniagent-prompt-v2.0.0',
     releasedAt: '2026-11-15',
     status: 'superseded',
-    summary: 'Initial OmniAgent 2.0 enterprise ERP/CRM/HCM prompt covering Workday, SAP, Oracle, Dynamics 365, and Salesforce.',
+    summary: 'Initial OMNI 2.0 enterprise ERP/CRM/HCM prompt covering Workday, SAP, Oracle, Dynamics 365, and Salesforce.',
     rollbackTarget: null,
   },
 ];

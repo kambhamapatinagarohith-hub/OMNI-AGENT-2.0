@@ -149,7 +149,7 @@ export function buildStructuredPdfBuffer(spec: StructuredPdfRenderInput): Buffer
     );
   };
 
-  const titleLines = wrapTextToCols(spec.title || 'OMNI AGENT 2.0 Document', 54);
+  const titleLines = wrapTextToCols(spec.title || 'OMNI 2.0 Document', 54);
   for (const line of titleLines) {
     ensureSpace(24);
     drawTextLine({ text: line, x: marginX, y: cursorY, font: 'F2', size: 17, rgb: [0.07, 0.11, 0.25] });
@@ -351,7 +351,7 @@ export function buildStructuredPdfBuffer(spec: StructuredPdfRenderInput): Buffer
   }
 
   const totalPages = pages.length;
-  const brand = (spec.footerBrand || 'OMNI AGENT 2.0').trim();
+  const brand = (spec.footerBrand || 'OMNI 2.0').trim();
   pages.forEach((ops, idx) => {
     const footerY = 30;
     const footerText = `${brand}  ·  Page ${idx + 1} of ${totalPages}`;

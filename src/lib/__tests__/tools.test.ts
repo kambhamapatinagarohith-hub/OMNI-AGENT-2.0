@@ -128,7 +128,7 @@ test('role resolver and system instruction builder include workflow, enterprise 
   assert.equal(interview.id, 'interview_coach');
 
   const instruction = buildSystemInstruction('planner');
-  assert.match(instruction, /Rohith OmniAgent 2\.0/);
+  assert.match(instruction, /OMNI 2\.0/);
   assert.match(instruction, /Understand → Plan → Execute → Verify/);
   assert.match(instruction, /Strategic Planner/);
   assert.match(instruction, /Workday HCM/);

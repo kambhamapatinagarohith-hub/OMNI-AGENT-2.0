@@ -91,16 +91,16 @@ export async function sendVerificationCodeEmail(params: {
   }
   return sendViaResend({
     to: params.to,
-    subject: 'OMNI AGENT 2.0 — Verify your email address',
+    subject: 'OMNI 2.0 — Verify your email address',
     text: [
       `Hello ${params.displayName},`,
       '',
-      'Welcome to OMNI AGENT 2.0.',
+      'Welcome to OMNI 2.0.',
       `Your single-use email verification code is: ${params.code}`,
       '',
       `This code expires in ${params.ttlMinutes} minutes. If you did not create this account, you can safely ignore this message.`,
       '',
-      'OMNI AGENT 2.0 — Simple Outside. Powerful Inside.',
+      'OMNI 2.0 — Simple Outside. Powerful Inside.',
       'An Independent AI Innovation by K. Naga Rohith',
     ].join('\n'),
   });
@@ -122,16 +122,16 @@ export async function sendPasswordResetCodeEmail(params: {
   }
   return sendViaResend({
     to: params.to,
-    subject: 'OMNI AGENT 2.0 — Password recovery code',
+    subject: 'OMNI 2.0 — Password recovery code',
     text: [
       `Hello ${params.displayName},`,
       '',
-      'A password reset was requested for your OMNI AGENT 2.0 account.',
+      'A password reset was requested for your OMNI 2.0 account.',
       `Your single-use password recovery code is: ${params.code}`,
       '',
       `This code expires in ${params.ttlMinutes} minutes. If you did not request a reset, ignore this email and your password will remain unchanged.`,
       '',
-      'OMNI AGENT 2.0 — Simple Outside. Powerful Inside.',
+      'OMNI 2.0 — Simple Outside. Powerful Inside.',
     ].join('\n'),
   });
 }

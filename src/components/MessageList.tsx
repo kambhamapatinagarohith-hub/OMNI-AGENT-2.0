@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -16,6 +24,7 @@ import {
   Layers,
   Lock,
   MessageSquare,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   RotateCcw,
@@ -26,6 +35,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   Trash2,
+  Type,
   Upload,
   Volume2,
   X,
@@ -47,6 +57,9 @@ import {
 import {
   computeEditorRows,
   getTurnDeletionScope,
+  hasExceededTouchMoveThreshold,
+  shouldOpenTouchSheetOnTap,
+  TOUCH_LONG_PRESS_MS,
   validateEditedPrompt,
   type DeleteMessageMode,
 } from '../lib/messageActions';
@@ -216,13 +229,128 @@ export function MessageList({
   const [feedbackComment, setFeedbackComment] = useState('');
   const [submittingFeedbackId, setSubmittingFeedbackId] = useState<string | null>(null);
   const [transparencyOpenId, setTransparencyOpenId] = useState<string | null>(null);
+  const [touchSheetMsgId, setTouchSheetMsgId] = useState<string | null>(null);
+  const [pressingMsgId, setPressingMsgId] = useState<string | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ msgId: string; x: number; y: number; moved: boolean } | null>(null);
+  const longPressFiredRef = useRef(false);
+  const userBubbleRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [visibleLimit, setVisibleLimit] = useState(40);
   const conversationRootId = messages[0]?.id ?? '';
+
+  const triggerHaptic = (durationMs: number) => {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(durationMs);
+      }
+    } catch {
+      // Haptics unavailable in this browser context
+    }
+  };
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleUserBubblePointerDown = (e: PointerEvent<HTMLDivElement>, msgId: string) => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    clearLongPressTimer();
+    longPressFiredRef.current = false;
+    touchStartRef.current = { msgId, x: e.clientX, y: e.clientY, moved: false };
+    setPressingMsgId(msgId);
+    if (typeof window !== 'undefined') {
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        if (!touchStartRef.current || touchStartRef.current.moved) return;
+        longPressFiredRef.current = true;
+        setPressingMsgId(null);
+        triggerHaptic(12);
+        setTouchSheetMsgId(msgId);
+      }, TOUCH_LONG_PRESS_MS);
+    }
+  };
+
+  const handleUserBubblePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start) return;
+    if (hasExceededTouchMoveThreshold(start.x, start.y, e.clientX, e.clientY)) {
+      start.moved = true;
+      clearLongPressTimer();
+      setPressingMsgId(null);
+    }
+  };
+
+  const handleUserBubblePointerUp = (e: PointerEvent<HTMLDivElement>, msgId: string) => {
+    const start = touchStartRef.current;
+    clearLongPressTimer();
+    setPressingMsgId(null);
+    touchStartRef.current = null;
+    const hasActiveSelection = Boolean(
+      typeof window !== 'undefined' && window.getSelection?.()?.toString().trim()
+    );
+    const shouldOpen = shouldOpenTouchSheetOnTap({
+      pointerType: e.pointerType,
+      moved: !start || start.moved,
+      longPressTriggered: longPressFiredRef.current,
+      hasActiveSelection,
+      isBusy: isLoading,
+    });
+    longPressFiredRef.current = false;
+    if (shouldOpen) {
+      triggerHaptic(6);
+      setTouchSheetMsgId(msgId);
+    }
+  };
+
+  const handleUserBubblePointerCancel = () => {
+    clearLongPressTimer();
+    setPressingMsgId(null);
+    touchStartRef.current = null;
+    longPressFiredRef.current = false;
+  };
+
+  const handleSelectBubbleText = (msgId: string) => {
+    const el = userBubbleRefs.current.get(msgId);
+    if (!el || typeof window === 'undefined' || typeof document === 'undefined') return;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      onNotify?.('info', 'Text selected — tap Copy from your phone menu.');
+    } catch {
+      // Programmatic selection unavailable
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!touchSheetMsgId || typeof window === 'undefined') return;
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setTouchSheetMsgId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [touchSheetMsgId]);
 
   useEffect(() => {
     setVisibleLimit(40);
     isNearBottomRef.current = true;
     setShowJumpToLatest(false);
+    setTouchSheetMsgId(null);
   }, [conversationRootId]);
 
   const hiddenCount =
@@ -247,7 +375,10 @@ export function MessageList({
     if (confirmDeleteId && !messages.some((m) => m.id === confirmDeleteId)) {
       setConfirmDeleteId(null);
     }
-  }, [messages, editingMsgId, confirmDeleteId]);
+    if (touchSheetMsgId && !messages.some((m) => m.id === touchSheetMsgId)) {
+      setTouchSheetMsgId(null);
+    }
+  }, [messages, editingMsgId, confirmDeleteId, touchSheetMsgId]);
 
   useEffect(() => {
     if (!editingMsgId) return;
@@ -436,7 +567,7 @@ export function MessageList({
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: 'OMNI AGENT 2.0 Response',
+          title: 'OMNI 2.0 Response',
           text: formatted,
         });
         setSharedMsgId(msgId);
@@ -630,10 +761,10 @@ export function MessageList({
       {showDocumentBar && (
         <div
           className={`border-b border-[#d9e1f2] bg-[#f1f4fb]/90 backdrop-blur-xs dark:border-[#1d2d57] dark:bg-[#09122a]/90 ${
-            isCompactLandscape ? 'px-3 py-1.5 sm:px-6' : 'px-4 py-2.5 sm:px-8'
+            isCompactLandscape ? 'px-3.5 py-1.5 sm:px-6' : 'px-3.5 py-2.5 sm:px-6 lg:px-10'
           }`}
         >
-          <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
+          <div className="mx-auto flex max-w-4xl flex-col gap-1.5 xl:max-w-[60rem]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5 text-xs">
                 <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
@@ -668,7 +799,7 @@ export function MessageList({
 
             {attachedDocuments.length === 0 ? (
               <p className="text-[11px] text-[#52607a] dark:text-slate-400">
-                Add any documents from your device or cloud saved formats so OmniAgent can read and reference them here.
+                Add any documents from your device or cloud saved formats so OMNI 2.0 can read and reference them here.
               </p>
             ) : (
               <div
@@ -725,7 +856,7 @@ export function MessageList({
         >
           <div className="m-auto w-full max-w-2xl text-center">
             <p className="font-cinema text-[11px] font-bold tracking-[0.26em] text-[#2563eb] uppercase dark:text-sky-300">
-              OMNI AGENT 2.0
+              OMNI 2.0
             </p>
             <h1 className="omni-welcome-heading font-display mt-2 text-[clamp(1.65rem,2.2vw+0.9rem,2.5rem)] font-bold leading-[1.14] tracking-[-0.03em] text-balance">
               Intelligence Without Boundaries.
@@ -890,10 +1021,10 @@ export function MessageList({
           onScroll={handleScrollMessages}
           data-testid="chat-scroll-container"
           className={`flex-1 overflow-y-auto ${
-            isCompactLandscape ? 'px-4 py-3 sm:px-6' : 'px-4 py-6 sm:px-8'
+            isCompactLandscape ? 'px-3.5 py-3 sm:px-6' : 'px-3.5 py-5 sm:px-6 sm:py-7 lg:px-10'
           }`}
         >
-          <div className="mx-auto max-w-3xl space-y-6" role="log" aria-live="polite" aria-label="Chat messages">
+          <div className="mx-auto max-w-4xl space-y-6 sm:space-y-7 xl:max-w-[60rem]" role="log" aria-live="polite" aria-label="Chat messages">
             {hiddenCount > 0 && (
               <div
                 data-testid="earlier-messages-bar"
@@ -985,7 +1116,7 @@ export function MessageList({
                             <button
                               type="button"
                               onClick={cancelEditingMessage}
-                              className="rounded-lg border border-[#d5def0] bg-white px-3 py-1.5 text-xs font-medium text-[#2b364f] transition-colors hover:border-[#b7c5e4] hover:bg-[#f4f6fc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:border-[#243766] dark:bg-[#09132c] dark:text-slate-200 dark:hover:bg-[#132248]"
+                              className="min-h-[42px] rounded-xl border border-[#d5def0] bg-white px-4 py-2 text-xs font-medium text-[#2b364f] transition-colors hover:border-[#b7c5e4] hover:bg-[#f4f6fc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:min-h-0 sm:rounded-lg sm:px-3 sm:py-1.5 dark:border-[#243766] dark:bg-[#09132c] dark:text-slate-200 dark:hover:bg-[#132248]"
                             >
                               Cancel
                             </button>
@@ -994,7 +1125,7 @@ export function MessageList({
                               disabled={!editValidation?.valid}
                               onClick={() => commitEditMessage(msg.id)}
                               title="Update prompt and automatically generate a fresh answer"
-                              className="omni-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-none disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:disabled:bg-[#112042] dark:disabled:text-slate-500"
+                              className="omni-btn-primary inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-none disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:min-h-0 sm:rounded-lg sm:px-3.5 sm:py-1.5 dark:disabled:bg-[#112042] dark:disabled:text-slate-500"
                             >
                               <Send className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Update</span>
@@ -1008,9 +1139,9 @@ export function MessageList({
 
                 return (
                   <div key={msg.id} className="omni-msg-enter group flex justify-end items-start gap-2.5">
-                    <div className="flex max-w-[88%] flex-col items-end sm:max-w-[78%]">
+                    <div className="flex max-w-[92%] flex-col items-end sm:max-w-[82%]">
                       {msg.images && msg.images.length > 0 && (
-                        <div className="mb-2 flex flex-wrap justify-end gap-2">
+                        <div className="mb-2.5 flex flex-wrap justify-end gap-2.5">
                           {msg.images.map((img) => (
                             <AuthenticatedImage
                               key={img.id}
@@ -1019,13 +1150,32 @@ export function MessageList({
                                 setLightboxImage({ image: previewImg, objectUrl })
                               }
                               onEditImage={onEditGeneratedImage}
-                              className="max-w-[260px]"
+                              className="max-w-[280px] sm:max-w-[320px]"
                             />
                           ))}
                         </div>
                       )}
                       {msg.text.trim() && (
-                        <div className="omni-user-bubble rounded-2xl rounded-br-md px-4 py-3 text-[15px] leading-relaxed text-white sm:px-5">
+                        <div
+                          ref={(node) => {
+                            if (node) userBubbleRefs.current.set(msg.id, node);
+                            else userBubbleRefs.current.delete(msg.id);
+                          }}
+                          data-testid={`user-bubble-${msg.id}`}
+                          onPointerDown={(e) => handleUserBubblePointerDown(e, msg.id)}
+                          onPointerMove={handleUserBubblePointerMove}
+                          onPointerUp={(e) => handleUserBubblePointerUp(e, msg.id)}
+                          onPointerCancel={handleUserBubblePointerCancel}
+                          onPointerLeave={handleUserBubblePointerCancel}
+                          onContextMenu={(e) => {
+                            if (touchStartRef.current?.msgId === msg.id) {
+                              e.preventDefault();
+                            }
+                          }}
+                          className={`omni-user-bubble touch-manipulation select-text rounded-2xl rounded-br-md px-4 py-3 text-[15px] leading-relaxed text-white sm:px-5 sm:py-3.5 sm:text-[15.5px] ${
+                            pressingMsgId === msg.id ? 'omni-user-bubble-pressed' : ''
+                          }`}
+                        >
                           <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                         </div>
                       )}
@@ -1034,7 +1184,7 @@ export function MessageList({
                         <div
                           role="group"
                           aria-label="Confirm prompt deletion"
-                          className={`omni-notice-enter mt-1.5 inline-flex flex-wrap items-center justify-end gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] ${STATUS_TONE_STYLES.error.card}`}
+                          className={`omni-notice-enter mt-2 inline-flex flex-wrap items-center justify-end gap-2 rounded-2xl border px-3.5 py-2.5 text-xs sm:mt-1.5 sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-1.5 sm:text-[11px] ${STATUS_TONE_STYLES.error.card}`}
                         >
                           <span className={`font-semibold ${STATUS_TONE_STYLES.error.heading}`}>
                             {deletionScope.laterUserTurnCount > 0
@@ -1057,7 +1207,7 @@ export function MessageList({
                                 ? 'Remove this entry and automatically re-answer remaining questions cleanly'
                                 : 'Remove this entry'
                             }
-                            className={`rounded-md px-2.5 py-0.5 font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-1 ${STATUS_TONE_STYLES.error.primaryButton}`}
+                            className={`min-h-[38px] rounded-xl px-3.5 py-1.5 font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-1 sm:min-h-0 sm:rounded-md sm:px-2.5 sm:py-0.5 ${STATUS_TONE_STYLES.error.primaryButton}`}
                           >
                             {deletionScope.laterUserTurnCount > 0 ? 'Delete & refresh' : 'Delete'}
                           </button>
@@ -1069,7 +1219,7 @@ export function MessageList({
                                 void onDeleteMessage(msg.id, 'from_here');
                               }}
                               title="Remove this prompt and all subsequent messages"
-                              className={`rounded-md border px-2 py-0.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${STATUS_TONE_STYLES.error.secondaryButton}`}
+                              className={`min-h-[38px] rounded-xl border px-3 py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 sm:min-h-0 sm:rounded-md sm:px-2 sm:py-0.5 ${STATUS_TONE_STYLES.error.secondaryButton}`}
                             >
                               From here
                             </button>
@@ -1077,67 +1227,94 @@ export function MessageList({
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="rounded-md px-1.5 py-0.5 font-medium text-[#52607a] transition-colors hover:bg-white/80 hover:text-[#141b3a] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-rose-200/80 dark:hover:bg-rose-900/40 dark:hover:text-white"
+                            className="min-h-[38px] rounded-xl px-3 py-1.5 font-medium text-[#52607a] transition-colors hover:bg-white/80 hover:text-[#141b3a] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] sm:min-h-0 sm:rounded-md sm:px-1.5 sm:py-0.5 dark:text-rose-200/80 dark:hover:bg-rose-900/40 dark:hover:text-white"
                           >
                             Cancel
                           </button>
                         </div>
                       ) : (
-                        <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-[#5c6a84] dark:text-slate-400">
+                        <div className="mt-2 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[11px] text-[#5c6a84] sm:mt-1.5 sm:gap-1.5 dark:text-slate-400">
                           <div
-                            className={`inline-flex items-center gap-0.5 transition-opacity duration-150 ${
-                              copiedMsgId === msg.id
+                            className={`inline-flex items-center gap-1 transition-opacity duration-150 sm:gap-0.5 ${
+                              copiedMsgId === msg.id || touchSheetMsgId === msg.id
                                 ? 'opacity-100'
                                 : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
                             }`}
                           >
                             <button
                               type="button"
-                              onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                              onClick={() => {
+                                triggerHaptic(6);
+                                void handleCopyMessage(msg.id, msg.text);
+                              }}
                               aria-label={
                                 copiedMsgId === msg.id
                                   ? 'Prompt copied'
                                   : `Copy prompt: ${ariaSnippet}`
                               }
                               title={copiedMsgId === msg.id ? 'Copied' : 'Copy prompt'}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#e8eefc] hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#dce3f2] bg-white/90 px-3 text-xs font-medium text-[#334155] transition-colors active:scale-[0.97] hover:bg-[#e8eefc] hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] sm:h-7 sm:min-h-0 sm:w-7 sm:rounded-lg sm:border-transparent sm:bg-transparent sm:px-0 sm:text-[#5c6a84] dark:border-[#213362] dark:bg-[#0c1633]/90 dark:text-slate-200 dark:hover:bg-[#16254f] dark:hover:text-indigo-200 sm:dark:border-transparent sm:dark:bg-transparent sm:dark:text-slate-400"
                             >
                               {copiedMsgId === msg.id ? (
-                                <Check className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-300" aria-hidden="true" />
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-300" aria-hidden="true" />
+                                  <span className="text-[#047857] sm:hidden dark:text-emerald-300">Copied</span>
+                                </>
                               ) : (
-                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                <>
+                                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span className="sm:hidden">Copy</span>
+                                </>
                               )}
                             </button>
                             {onEditMessage && (
                               <button
                                 type="button"
                                 disabled={isLoading}
-                                onClick={() => startEditingMessage(msg)}
+                                onClick={() => {
+                                  triggerHaptic(6);
+                                  startEditingMessage(msg);
+                                }}
                                 aria-label={`Edit prompt: ${ariaSnippet}`}
                                 title="Edit prompt"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#e8eefc] hover:text-[#1e295b] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[#dce3f2] bg-white/90 px-3 text-xs font-medium text-[#334155] transition-colors active:scale-[0.97] hover:bg-[#e8eefc] hover:text-[#1e295b] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] sm:h-7 sm:min-h-0 sm:w-7 sm:rounded-lg sm:border-transparent sm:bg-transparent sm:px-0 sm:text-[#5c6a84] dark:border-[#213362] dark:bg-[#0c1633]/90 dark:text-slate-200 dark:hover:bg-[#16254f] dark:hover:text-indigo-200 sm:dark:border-transparent sm:dark:bg-transparent sm:dark:text-slate-400"
                               >
                                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span className="sm:hidden">Edit</span>
                               </button>
                             )}
+                            <button
+                              type="button"
+                              data-testid={`user-msg-more-btn-${msg.id}`}
+                              onClick={() => {
+                                triggerHaptic(6);
+                                setTouchSheetMsgId(msg.id);
+                              }}
+                              aria-label={`More actions for prompt: ${ariaSnippet}`}
+                              title="More actions"
+                              className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[#dce3f2] bg-white/90 text-[#334155] transition-colors active:scale-[0.97] hover:bg-[#e8eefc] hover:text-[#1e295b] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] sm:h-7 sm:w-7 sm:rounded-lg sm:border-transparent sm:bg-transparent sm:text-[#5c6a84] dark:border-[#213362] dark:bg-[#0c1633]/90 dark:text-slate-200 dark:hover:bg-[#16254f] dark:hover:text-indigo-200 sm:dark:border-transparent sm:dark:bg-transparent sm:dark:text-slate-400"
+                            >
+                              <MoreHorizontal className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                            </button>
                             {onDeleteMessage && (
                               <button
                                 type="button"
                                 disabled={isLoading}
                                 onClick={() => {
+                                  triggerHaptic(8);
                                   setEditingMsgId(null);
                                   setConfirmDeleteId(msg.id);
                                 }}
                                 aria-label={`Delete prompt: ${ariaSnippet}`}
                                 title="Delete entry"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#be123c] dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                                className="hidden h-7 w-7 items-center justify-center rounded-lg text-[#5c6a84] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#be123c] sm:inline-flex dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
                             )}
                           </div>
 
-                          <span className="font-mono tabular-nums">
+                          <span className="font-mono text-[10.5px] tabular-nums sm:text-[11px]">
                             You · {formatMessageTime(msg.createdAt)}
                             {msg.editedAt ? ' · Edited' : ''}
                           </span>
@@ -1172,14 +1349,14 @@ export function MessageList({
                   key={msg.id}
                   className={
                     hasCardBody
-                      ? 'omni-msg-enter omni-ai-card rounded-2xl px-4 py-4 sm:px-6 sm:py-5'
+                      ? 'omni-msg-enter omni-ai-card rounded-2xl px-4 py-4 sm:rounded-3xl sm:px-7 sm:py-6 lg:px-8 lg:py-7'
                       : 'omni-msg-enter'
                   }
                 >
                   {!msg.isError && (readTime?.label || formattedTime || (isStreamingThisMessage && hasCardBody)) && (
                     <div
                       data-testid="assistant-message-header"
-                      className="omni-readtime-header mb-3 flex items-center gap-3 select-none"
+                      className="omni-readtime-header mb-3.5 flex items-center gap-3 select-none sm:mb-4"
                     >
                       {isStreamingThisMessage && !readTime?.label ? (
                         <span className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-[#4338ca] dark:text-indigo-300">
@@ -1229,7 +1406,7 @@ export function MessageList({
                     <div
                       role="alert"
                       data-testid="error-message-card"
-                      className={`omni-notice-enter rounded-2xl border px-4 py-4 sm:px-5 sm:py-4 text-sm break-words overflow-hidden ${errorTone.card}`}
+                      className={`omni-notice-enter rounded-2xl border px-4 py-4 text-sm break-words overflow-hidden sm:px-6 sm:py-5 ${errorTone.card}`}
                     >
                       <div className="flex items-start gap-3.5">
                         <div
@@ -1289,7 +1466,11 @@ export function MessageList({
                   ) : msg.text || (msg.images && msg.images.length > 0) || (msg.generatedDocuments && msg.generatedDocuments.length > 0) ? (
                     <>
                       {msg.images && msg.images.length > 0 && (
-                        <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div
+                          className={`mb-4 grid gap-3.5 sm:mb-5 sm:gap-4 ${
+                            msg.images.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                          }`}
+                        >
                           {msg.images.map((img) => (
                             <AuthenticatedImage
                               key={img.id}
@@ -1307,7 +1488,7 @@ export function MessageList({
                       )}
                       {msg.text && <MarkdownRenderer content={msg.text} />}
                       {msg.generatedDocuments && msg.generatedDocuments.length > 0 && (
-                        <div className="mt-4 space-y-2.5" aria-label="Generated documents">
+                        <div className="mt-5 space-y-3" aria-label="Generated documents">
                           {msg.generatedDocuments.map((doc) => (
                             <GeneratedDocumentCard
                               key={doc.id}
@@ -1321,8 +1502,8 @@ export function MessageList({
                         </div>
                       )}
                       {msg.groundingSources && msg.groundingSources.length > 0 && (
-                        <div className="mt-4 rounded-xl border border-[#dce3f2] bg-[#f3f6fd]/85 px-3.5 py-3 dark:border-[#213362] dark:bg-[#09132c]">
-                          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#3730a3] dark:text-indigo-300">
+                        <div className="mt-5 rounded-2xl border border-[#dce3f2] bg-[#f3f6fd]/85 px-4 py-3.5 dark:border-[#213362] dark:bg-[#09132c]">
+                          <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#3730a3] dark:text-indigo-300">
                             Verified Web Sources
                           </div>
                           <div className="flex flex-wrap gap-2">
@@ -1351,7 +1532,7 @@ export function MessageList({
                         const isShared = sharedMsgId === msg.id;
                         return (
                           <div
-                            className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e7ecf6] pt-2.5 dark:border-[#1c2c57]"
+                            className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#e7ecf6] pt-3.5 dark:border-[#1c2c57]"
                             role="toolbar"
                             aria-label="Response actions"
                           >
@@ -1868,7 +2049,7 @@ export function MessageList({
                           ? msg.statusMessage
                           : msg.toolCalls && msg.toolCalls.length > 0
                             ? 'Applying tool results and composing reply…'
-                            : 'OMNI AGENT is thinking…'}
+                            : 'OMNI 2.0 is thinking…'}
                       </span>
                     </div>
                   ) : null}
@@ -1992,6 +2173,162 @@ export function MessageList({
           </div>
         </div>
       )}
+
+      {/* Mobile Touch Action Sheet for User Prompts */}
+      {(() => {
+        if (!touchSheetMsgId) return null;
+        const targetMsg = messages.find((m) => m.id === touchSheetMsgId);
+        if (!targetMsg || targetMsg.role !== 'user') return null;
+        const isCopiedSheet = copiedMsgId === targetMsg.id;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Prompt touch actions"
+            data-testid="user-msg-touch-sheet"
+            onClick={() => setTouchSheetMsgId(null)}
+            className="omni-backdrop-enter fixed inset-0 z-50 flex items-end justify-center bg-[#060d1f]/55 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="omni-sheet-enter w-full overflow-hidden rounded-t-3xl border border-[#d6e0f5] bg-white pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-[#141b3a] shadow-2xl sm:max-w-sm sm:rounded-3xl sm:pb-4 dark:border-[#24396b] dark:bg-[#0c1633] dark:text-slate-100"
+            >
+              <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+                <span className="h-1 w-10 rounded-full bg-[#cbd5e1] dark:bg-[#2a407a]" />
+              </div>
+              <div className="border-b border-[#e5ebf7] px-5 py-3.5 dark:border-[#1f3263]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#4338ca] dark:text-indigo-300">
+                    Your prompt · {formatMessageTime(targetMsg.createdAt)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTouchSheetMsgId(null)}
+                    aria-label="Close actions menu"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-[#52607a] hover:bg-[#eef2ff] hover:text-[#141b3a] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-white"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="mt-1.5 line-clamp-2 text-[13.5px] leading-snug text-[#334155] dark:text-slate-300">
+                  {targetMsg.text || 'Attached image prompt'}
+                </p>
+              </div>
+
+              <div className="flex flex-col p-2">
+                {targetMsg.text.trim() && (
+                  <button
+                    type="button"
+                    data-testid="touch-sheet-copy-btn"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      void handleCopyMessage(targetMsg.id, targetMsg.text);
+                      setTouchSheetMsgId(null);
+                    }}
+                    className="flex min-h-[50px] w-full items-center gap-3.5 rounded-2xl px-4 text-left text-[14.5px] font-medium text-[#141b3a] transition-colors active:bg-[#e5edff] hover:bg-[#f1f5ff] dark:text-slate-100 dark:active:bg-[#1b2e60] dark:hover:bg-[#14234a]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef2ff] text-[#2563eb] dark:bg-[#15244d] dark:text-sky-300">
+                      {isCopiedSheet ? (
+                        <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                      ) : (
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </span>
+                    <span className="whitespace-nowrap">{isCopiedSheet ? 'Copied to clipboard' : 'Copy prompt'}</span>
+                  </button>
+                )}
+
+                {onEditMessage && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    data-testid="touch-sheet-edit-btn"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setTouchSheetMsgId(null);
+                      startEditingMessage(targetMsg);
+                    }}
+                    className="flex min-h-[50px] w-full items-center gap-3.5 rounded-2xl px-4 text-left text-[14.5px] font-medium text-[#141b3a] transition-colors active:bg-[#e5edff] hover:bg-[#f1f5ff] disabled:cursor-not-allowed disabled:opacity-45 dark:text-slate-100 dark:active:bg-[#1b2e60] dark:hover:bg-[#14234a]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef2ff] text-[#3730a3] dark:bg-[#15244d] dark:text-indigo-300">
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="whitespace-nowrap">Edit &amp; update answer</span>
+                  </button>
+                )}
+
+                {targetMsg.text.trim() && (
+                  <button
+                    type="button"
+                    data-testid="touch-sheet-share-btn"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setTouchSheetMsgId(null);
+                      void handleShareMessage(targetMsg.id, {
+                        response: targetMsg.text,
+                      });
+                    }}
+                    className="flex min-h-[50px] w-full items-center gap-3.5 rounded-2xl px-4 text-left text-[14.5px] font-medium text-[#141b3a] transition-colors active:bg-[#e5edff] hover:bg-[#f1f5ff] dark:text-slate-100 dark:active:bg-[#1b2e60] dark:hover:bg-[#14234a]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef2ff] text-[#1d4ed8] dark:bg-[#15244d] dark:text-sky-300">
+                      <Share2 className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="whitespace-nowrap">Share prompt</span>
+                  </button>
+                )}
+
+                {targetMsg.text.trim() && (
+                  <button
+                    type="button"
+                    data-testid="touch-sheet-select-btn"
+                    onClick={() => {
+                      triggerHaptic(6);
+                      setTouchSheetMsgId(null);
+                      handleSelectBubbleText(targetMsg.id);
+                    }}
+                    className="flex min-h-[50px] w-full items-center gap-3.5 rounded-2xl px-4 text-left text-[14.5px] font-medium text-[#141b3a] transition-colors active:bg-[#e5edff] hover:bg-[#f1f5ff] dark:text-slate-100 dark:active:bg-[#1b2e60] dark:hover:bg-[#14234a]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#eef2ff] text-[#4338ca] dark:bg-[#15244d] dark:text-indigo-300">
+                      <Type className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="whitespace-nowrap">Select text</span>
+                  </button>
+                )}
+
+                {onDeleteMessage && (
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    data-testid="touch-sheet-delete-btn"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setTouchSheetMsgId(null);
+                      setEditingMsgId(null);
+                      setConfirmDeleteId(targetMsg.id);
+                    }}
+                    className="flex min-h-[50px] w-full items-center gap-3.5 rounded-2xl px-4 text-left text-[14.5px] font-medium text-[#be123c] transition-colors active:bg-rose-100 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-45 dark:text-rose-300 dark:active:bg-rose-950/70 dark:hover:bg-rose-950/50"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-[#be123c] dark:bg-rose-950/60 dark:text-rose-300">
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="whitespace-nowrap">Delete prompt</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="px-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setTouchSheetMsgId(null)}
+                  className="min-h-[46px] w-full rounded-2xl border border-[#dce3f2] bg-[#f4f7fc] text-[14px] font-semibold text-[#334155] transition-colors active:bg-[#e5ecfa] hover:bg-[#e8eefc] dark:border-[#24396b] dark:bg-[#09132c] dark:text-slate-200 dark:active:bg-[#15244d] dark:hover:bg-[#132248]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

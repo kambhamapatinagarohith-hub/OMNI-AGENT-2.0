@@ -22,7 +22,7 @@ export function GuestLockedPanel({
   return (
     <div
       data-testid="guest-locked-panel"
-      className={`relative w-full overflow-hidden rounded-2xl border border-blue-200/90 bg-white text-left shadow-[0_20px_50px_rgba(2,8,23,0.14)] dark:border-sky-400/30 dark:bg-[#061126] dark:shadow-[0_24px_70px_rgba(0,0,0,0.65)] ${
+      className={`omni-modal-panel relative w-full overflow-hidden rounded-2xl text-left ${
         compact ? 'p-5' : 'p-6 sm:p-7'
       }`}
     >
@@ -36,7 +36,7 @@ export function GuestLockedPanel({
         </div>
         <div className="min-w-0">
           <p className="font-cinema text-[10.5px] font-semibold tracking-[0.2em] text-[#1d4ed8] uppercase dark:text-sky-300">
-            {featureName ? `${featureName} · Account Required` : 'OMNI AGENT 2.0 Workspace'}
+            {featureName ? `${featureName} · Account Required` : 'OMNI 2.0 Workspace'}
           </p>
           <h2 className="font-display mt-0.5 text-base font-bold text-slate-900 sm:text-lg dark:text-white">
             {GUEST_ACCESS_RESTRICTED_COPY.heading}
@@ -101,9 +101,9 @@ export function GuestConversionModal({
       aria-modal="true"
       aria-labelledby="guest-conversion-title"
       data-testid="guest-conversion-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+      className="omni-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
     >
-      <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-blue-200/80 bg-white shadow-[0_24px_60px_rgba(2,8,23,0.28)] dark:border-sky-400/30 dark:bg-[#061126] dark:shadow-[0_24px_70px_rgba(0,0,0,0.65)]">
+      <div className="omni-modal-panel relative w-full max-w-md overflow-hidden rounded-2xl">
         {/* Top subtle atmospheric accent line */}
         <div
           aria-hidden="true"
@@ -118,7 +118,7 @@ export function GuestConversionModal({
               </div>
               <div>
                 <p className="font-cinema text-[10.5px] font-semibold tracking-[0.2em] text-[#1d4ed8] uppercase dark:text-sky-300">
-                  OMNI AGENT 2.0 Workspace
+                  OMNI 2.0 Workspace
                 </p>
                 <h2
                   id="guest-conversion-title"

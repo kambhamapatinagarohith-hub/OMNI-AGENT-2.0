@@ -121,7 +121,7 @@ export interface WordDocumentSpec {
 }
 
 export function generateDocxBuffer(spec: WordDocumentSpec): Buffer {
-  const title = (spec.title || 'OmniAgent Report').trim();
+  const title = (spec.title || 'OMNI 2.0 Report').trim();
   const paragraphsXml: string[] = [];
 
   const addParagraph = (text: string, opts?: { bold?: boolean; sizeHalfPt?: number }) => {
@@ -210,7 +210,7 @@ function renderWordRunsXml(runs: RichWordInlineRun[], sizeHalfPt = 21, defaultCo
 }
 
 export function generateRichDocxBuffer(spec: RichWordDocumentSpec): Buffer {
-  const title = (spec.title || 'OMNI AGENT 2.0 Document').trim();
+  const title = (spec.title || 'OMNI 2.0 Document').trim();
   const bodyNodes: string[] = [];
 
   // Title paragraph
@@ -509,7 +509,7 @@ export function generatePptxBuffer(spec: PowerPointDeckSpec): Buffer {
   const slides: PowerPointSlideSpec[] =
     spec.slides.length > 0
       ? spec.slides
-      : [{ title: spec.deckTitle || 'OmniAgent Presentation', bullets: ['Executive Summary'] }];
+      : [{ title: spec.deckTitle || 'OMNI 2.0 Presentation', bullets: ['Executive Summary'] }];
 
   const totalSlides = slides.length;
   const slideXmlEntries: Array<{ path: string; relPath: string; xml: string; relXml: string }> =
@@ -562,7 +562,7 @@ export function generatePptxBuffer(spec: PowerPointDeckSpec): Buffer {
         <p:txBody>
           <a:bodyPr/>
           <a:lstStyle/>
-          <a:p><a:r><a:rPr lang="en-US" sz="1100"><a:solidFill><a:srgbClr val="64748B"/></a:solidFill></a:rPr><a:t>${escapeXml(`OMNI AGENT 2.0  ·  Slide ${slideNum} of ${totalSlides}`)}</a:t></a:r></a:p>
+          <a:p><a:r><a:rPr lang="en-US" sz="1100"><a:solidFill><a:srgbClr val="64748B"/></a:solidFill></a:rPr><a:t>${escapeXml(`OMNI 2.0  ·  Slide ${slideNum} of ${totalSlides}`)}</a:t></a:r></a:p>
         </p:txBody>
       </p:sp>
     </p:spTree>

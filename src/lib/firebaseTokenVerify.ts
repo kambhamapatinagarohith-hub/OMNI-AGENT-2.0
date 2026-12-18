@@ -221,13 +221,13 @@ export async function verifyFirebaseIdToken(
   const rawName =
     typeof payload.name === 'string' && payload.name.trim().length >= 2
       ? payload.name.trim().replace(/\s+/g, ' ').slice(0, 80)
-      : rawEmail.split('@')[0].slice(0, 80) || 'OmniAgent User';
+      : rawEmail.split('@')[0].slice(0, 80) || 'OMNI 2.0 User';
 
   return {
     uid: sub,
     email: rawEmail,
     emailVerified: true,
-    displayName: rawName.length >= 2 ? rawName : 'OmniAgent User',
+    displayName: rawName.length >= 2 ? rawName : 'OMNI 2.0 User',
     authProvider,
     issuedAtSec: iat,
     expiresAtSec: exp,

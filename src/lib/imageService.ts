@@ -940,7 +940,7 @@ function buildFreeSvgCreatePrompt(params: {
     params.quality === 'uhd' ? 'UHD 4K' : params.quality === 'hd' ? 'HD' : 'Standard';
 
   return [
-    `You are an elite visual designer generating studio-grade ${tierBadge} SVG artwork for OMNI AGENT 2.0.`,
+    `You are an elite visual designer generating studio-grade ${tierBadge} SVG artwork for OMNI 2.0.`,
     `Task: Create a complete, visually striking SVG illustration for the user's description.`,
     `Aspect ratio: ${params.aspectRatio} | Resolution target: ${tierBadge} (exact canvas size: width="${params.width}" height="${params.height}" viewBox="0 0 ${params.width} ${params.height}").`,
     `Style & craft: ${detailDirective}`,
@@ -963,7 +963,7 @@ function buildFreeSvgEditPrompt(params: {
 }): string {
   if (params.sourceSvgMarkup) {
     return [
-      `You are an elite visual designer editing an existing SVG artwork for OMNI AGENT 2.0.`,
+      `You are an elite visual designer editing an existing SVG artwork for OMNI 2.0.`,
       `Canvas target: viewBox="0 0 ${params.width} ${params.height}" width="${params.width}" height="${params.height}" (${params.aspectRatio}, quality: ${params.quality}).`,
       `Apply the user's requested changes thoughtfully while preserving coherent layout, gradients, and crisp vector styling.`,
       `Return ONLY the complete updated raw <svg>...</svg> markup (no markdown fences, no <script>, no external URLs).`,
@@ -974,7 +974,7 @@ function buildFreeSvgEditPrompt(params: {
   }
 
   return [
-    `You are an elite multimodal visual editor for OMNI AGENT 2.0.`,
+    `You are an elite multimodal visual editor for OMNI 2.0.`,
     `You have been given an attached reference raster image alongside an edit instruction.`,
     `Canvas target: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${params.width} ${params.height}" width="${params.width}" height="${params.height}"> (${params.aspectRatio}).`,
     `How to edit:`,

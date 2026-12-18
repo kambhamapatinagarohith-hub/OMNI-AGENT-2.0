@@ -449,9 +449,9 @@ export function chunkSpeechText(plainText: string, maxChunkLength = 240): string
  * Formats a user prompt + assistant reply cleanly for Web Share or clipboard sharing.
  */
 export function formatShareableExchange(input: ShareExchangeInput): string {
-  const parts: string[] = ['OMNI AGENT 2.0'];
+  const parts: string[] = ['OMNI 2.0'];
   if (input.specialistName) {
-    parts[0] = `OMNI AGENT 2.0 · ${input.specialistName}`;
+    parts[0] = `OMNI 2.0 · ${input.specialistName}`;
   }
   const trimmedPrompt = input.prompt?.trim();
   if (trimmedPrompt) {
@@ -499,7 +499,7 @@ export function buildAssistantHeaderSummary(
   input: AssistantHeaderMetadataInput
 ): AssistantHeaderMetadata {
   const specialist = (input.specialistName ?? '').trim();
-  const primaryName = specialist || 'Omni Agent';
+  const primaryName = specialist || 'OMNI 2.0';
   const modelLabel = formatAiModelDisplayName(input.modelId);
 
   const rightParts: string[] = [];

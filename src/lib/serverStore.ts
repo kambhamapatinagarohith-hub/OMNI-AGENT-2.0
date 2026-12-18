@@ -4487,9 +4487,9 @@ export class ServerWorkspaceStore {
     }
 
     const rawName = (params.displayName || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-    const fallbackName = cleanEmail.split('@')[0]?.slice(0, 80) || 'OmniAgent User';
+    const fallbackName = cleanEmail.split('@')[0]?.slice(0, 80) || 'OMNI 2.0 User';
     const cleanName =
-      rawName.length >= 2 ? rawName : fallbackName.length >= 2 ? fallbackName : 'OmniAgent User';
+      rawName.length >= 2 ? rawName : fallbackName.length >= 2 ? fallbackName : 'OMNI 2.0 User';
     const nowIso = new Date().toISOString();
 
     const matchedIdx = byUidIdx >= 0 ? byUidIdx : byEmailIdx;
@@ -4855,7 +4855,7 @@ export class ServerWorkspaceStore {
       }
       if (!next.displayName || next.displayName.trim().length < 2) {
         const localPart = this.normalizeEmail(next.email || '').split('@')[0] || 'User';
-        next.displayName = localPart.length >= 2 ? localPart.slice(0, 80) : 'OmniAgent User';
+        next.displayName = localPart.length >= 2 ? localPart.slice(0, 80) : 'OMNI 2.0 User';
         changed = true;
       }
       if (!next.createdAt) {
@@ -8615,7 +8615,7 @@ export class ServerWorkspaceStore {
   } {
     const clean = this.normalizeEmail(email);
     const secret = generateTotpSecret(20);
-    const issuer = 'OMNI AGENT 2.0';
+    const issuer = 'OMNI 2.0';
     const adminRec = this.findSuperAdminIdentity(clean);
     if (adminRec) {
       const list = this.state.superAdminIdentities ?? [];

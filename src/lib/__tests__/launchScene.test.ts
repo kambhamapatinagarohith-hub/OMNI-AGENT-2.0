@@ -16,8 +16,8 @@ import {
 } from '../launchScene';
 import { OFFICIAL_BRANDING } from '../branding';
 
-test('OFFICIAL_BRANDING contains all mandatory OMNI AGENT 2.0 cinematic launch copy', () => {
-  assert.equal(OFFICIAL_BRANDING.productName, 'OMNI AGENT 2.0');
+test('OFFICIAL_BRANDING contains all mandatory OMNI 2.0 cinematic launch copy', () => {
+  assert.equal(OFFICIAL_BRANDING.productName, 'OMNI 2.0');
   assert.equal(OFFICIAL_BRANDING.heroTagline, 'THE NEXT EVOLUTION OF INTELLIGENCE.');
   assert.equal(OFFICIAL_BRANDING.primaryTagline, 'Simple Outside. Powerful Inside.');
   assert.equal(

@@ -210,7 +210,7 @@ function sanitizeDisplayName(raw: string | null | undefined, email: string): str
   if (base.length >= 2) return base;
   const fromEmail = email.split('@')[0]?.replace(/[^a-zA-Z0-9 ._-]/g, ' ').trim().slice(0, MAX_DISPLAY_NAME_LEN) || '';
   if (fromEmail.length >= 2) return fromEmail;
-  return 'OmniAgent User';
+  return 'OMNI 2.0 User';
 }
 
 function buildDeterministicUserId(uid: string): string {
@@ -273,7 +273,7 @@ function parseProfileDoc(uid: string, data: Record<string, unknown>): PersistedF
     uid: String(data.uid ?? uid),
     userId: String(data.userId ?? buildDeterministicUserId(uid)),
     email: String(data.email ?? '').toLowerCase(),
-    displayName: String(data.displayName ?? 'OmniAgent User'),
+    displayName: String(data.displayName ?? 'OMNI 2.0 User'),
     role: (data.role as EnterpriseRole) || 'operator',
     status: (data.status as 'active' | 'pending_verification' | 'suspended') || 'active',
     emailVerified: data.emailVerified === true,

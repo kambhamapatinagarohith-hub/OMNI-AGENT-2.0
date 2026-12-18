@@ -78,7 +78,7 @@ export function buildOtpAuthUri(params: {
   secret: string;
   issuer?: string;
 }): string {
-  const issuer = (params.issuer ?? 'OMNI AGENT 2.0').trim();
+  const issuer = (params.issuer ?? 'OMNI 2.0').trim();
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(params.email.trim().toLowerCase())}`;
   const query = new URLSearchParams({
     secret: params.secret.replace(/\s+/g, '').toUpperCase(),

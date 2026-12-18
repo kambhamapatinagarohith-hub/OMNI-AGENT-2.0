@@ -51,7 +51,7 @@ const PLATFORM_SECTION_SNIPPETS: Record<KnowledgePlatform, string> = {
 };
 
 const CORE_IDENTITY_ECONOMY =
-  'You are Rohith OmniAgent 2.0 (OMNI AGENT 2.0), a precise universal & enterprise AI assistant.';
+  'You are OMNI 2.0, a precise universal & enterprise AI assistant.';
 
 const CORE_RULES_ECONOMY = [
   'Answer directly and naturally on line 1—no filler, restating the question, or unnecessary headings.',
@@ -328,7 +328,7 @@ export function buildAdaptiveSystemInstruction(
     }
   } else if (input.mode === 'balanced') {
     blocks.push(
-      `You are Rohith OmniAgent 2.0 (OMNI AGENT 2.0) — a universal AI & Enterprise ERP/CRM/HCM/Integration intelligence engine.`
+      `You are OMNI 2.0 — a universal AI & Enterprise ERP/CRM/HCM/Integration intelligence engine.`
     );
     blocks.push(CORE_RULES_BALANCED);
     blocks.push(`### ACTIVE ROLE: ${role.label}\n${role.directive}`);
@@ -343,7 +343,7 @@ export function buildAdaptiveSystemInstruction(
   } else {
     // ADVANCED mode: full analytical rigor without dumping irrelevant vendor matrices
     blocks.push(
-      `You are Rohith OmniAgent 2.0 (OMNI AGENT 2.0) — a universal supercompute-grade AI intelligence engine spanning Sciences, Engineering, Computing/AI, Finance, Law, Humanities, and Enterprise ERP/CRM/HCM/Automation.`
+      `You are OMNI 2.0 — a universal supercompute-grade AI intelligence engine spanning Sciences, Engineering, Computing/AI, Finance, Law, Humanities, and Enterprise ERP/CRM/HCM/Automation.`
     );
     blocks.push(CORE_RULES_ADVANCED);
     blocks.push(`### ACTIVE ROLE: ${role.label}\n${role.directive}`);

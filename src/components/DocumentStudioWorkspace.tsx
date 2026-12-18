@@ -384,7 +384,7 @@ export function DocumentStudioWorkspace({
                 rows={4}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Describe what OMNI AGENT should research, structure, and format into downloadable documents..."
+                placeholder="Describe what OMNI 2.0 should research, structure, and format into downloadable documents..."
                 className="w-full resize-y rounded-xl border border-[#cfd8ec] bg-[#f8faff] p-3 text-xs leading-relaxed text-[#141b3a] placeholder:text-[#7c89a3] focus:border-[#4f46e5] focus:bg-white focus:outline-none dark:border-[#24396b] dark:bg-[#081127] dark:text-slate-100 dark:placeholder:text-slate-400"
               />
             </div>

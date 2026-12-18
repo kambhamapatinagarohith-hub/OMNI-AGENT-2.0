@@ -649,7 +649,7 @@ export function OperatorAuthModal({
                   <span>Guest Preview</span>
                 </div>
                 <p className="mt-1.5 leading-relaxed text-slate-600 dark:text-slate-300">
-                  You are exploring OMNI AGENT 2.0 in an isolated temporary session. Register for
+                  You are exploring OMNI 2.0 in an isolated temporary session. Register for
                   free to unlock unlimited AI chat, autonomous automation, live voice, and saved
                   conversation history.
                 </p>
@@ -702,7 +702,7 @@ export function OperatorAuthModal({
                     className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 whitespace-nowrap hover:bg-slate-50 dark:border-[#1e3a6d] dark:text-slate-300 dark:hover:bg-[#0b1b38]"
                   >
                     <Info className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>About OMNI AGENT 2.0</span>
+                    <span>About OMNI 2.0</span>
                   </button>
                 )}
                 <button

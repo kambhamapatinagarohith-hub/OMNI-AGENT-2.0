@@ -851,17 +851,16 @@ export function AuthGateScreen({
           className="safe-app-shell omni-anim-gate relative z-10 flex h-full w-full flex-col overflow-y-auto text-slate-900 dark:text-slate-100"
         >
           {/* Compact glass top navigation bar */}
-          <header className="w-full shrink-0 border-b border-blue-200/80 bg-white/80 backdrop-blur-md dark:border-sky-400/15 dark:bg-[#020817]/75">
+          <header className="w-full shrink-0 border-b border-slate-200/75 bg-white/75 backdrop-blur-xl saturate-150 dark:border-sky-400/14 dark:bg-[#03091a]/75">
             <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
               <button
                 type="button"
                 onClick={guestConversionContext ? guestConversionContext.onCancelToGuest : returnToLaunch}
-                className="group flex min-w-0 items-center gap-2.5 text-left transition-opacity hover:opacity-90 focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 dark:focus-visible:outline-sky-400"
+                aria-label="OMNI 2.0 home"
+                title={OFFICIAL_BRANDING.productName}
+                className="omni-logo-badge omni-logo-sheen group inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-sky-400"
               >
-                <OmniAgentLogo className="h-8 w-8 shrink-0 drop-shadow-[0_2px_8px_rgba(37,99,235,0.2)] dark:drop-shadow-[0_0_12px_rgba(56,189,248,0.35)]" />
-                <span className="font-cinema truncate text-sm font-bold tracking-[0.14em] text-slate-900 uppercase whitespace-nowrap sm:text-base dark:text-white">
-                  {OFFICIAL_BRANDING.productName}
-                </span>
+                <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_8px_rgba(37,99,235,0.4)] transition-transform duration-150 group-hover:scale-105" />
               </button>
 
               <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
@@ -900,10 +899,10 @@ export function AuthGateScreen({
                 <button
                   type="button"
                   onClick={() => switchMode('register', { scrollToForm: true })}
-                  className={`hidden rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wider whitespace-nowrap shrink-0 transition-colors sm:inline-flex ${
+                  className={`hidden rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wider whitespace-nowrap shrink-0 transition-all sm:inline-flex ${
                     mode === 'register'
-                      ? 'bg-[#2563eb] text-white shadow-[0_0_20px_rgba(37,99,235,0.35)] dark:shadow-[0_0_20px_rgba(37,99,235,0.45)]'
-                      : 'bg-[#2563eb]/90 text-white hover:bg-[#1d4ed8]'
+                      ? 'omni-cta-primary text-white'
+                      : 'omni-btn-primary text-white'
                   }`}
                 >
                   REGISTER
@@ -915,9 +914,9 @@ export function AuthGateScreen({
           {/* Main two-column welcome + authentication stage */}
           <main className="mx-auto flex w-full max-w-6xl flex-1 items-start px-4 py-6 sm:px-6 sm:py-8 lg:items-center lg:px-8 lg:py-10">
             <div className="grid w-full grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start lg:gap-10">
-              {/* LEFT: Official OMNI AGENT 2.0 Announcement & Developer Identity */}
+              {/* LEFT: Official OMNI 2.0 Announcement & Developer Identity */}
               <section
-                aria-label="Official OMNI AGENT 2.0 Announcement"
+                aria-label="Official OMNI 2.0 Announcement"
                 className="flex flex-col space-y-6 lg:col-span-7"
               >
                 {/* Official Release Headline */}
@@ -957,7 +956,7 @@ export function AuthGateScreen({
                 </div>
 
                 {/* ACCESS THE COMPLETE AI EXPERIENCE */}
-                <div className="rounded-xl border border-blue-200/90 bg-white/85 px-4 py-4 shadow-xs backdrop-blur-md sm:px-5 dark:border-sky-400/20 dark:bg-[#06142e]/70">
+                <div className="omni-glass-card rounded-2xl px-5 py-4 sm:px-6 sm:py-5">
                   <h2 className="font-cinema text-xs font-bold uppercase tracking-[0.14em] text-slate-900 dark:text-white">
                     {OFFICIAL_ANNOUNCEMENT.accessHeading}
                   </h2>
@@ -1026,10 +1025,10 @@ export function AuthGateScreen({
                   mobileAuthFirst ? 'order-first lg:order-none' : ''
                 }`}
               >
-                <div className="overflow-hidden rounded-2xl border border-blue-200/90 bg-white text-slate-900 shadow-[0_24px_64px_-20px_rgba(30,58,138,0.22)] dark:border-[#1e3a6d] dark:bg-[#071329] dark:text-slate-100 dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.85),0_0_40px_-12px_rgba(37,99,235,0.35)]">
+                <div className="omni-modal-panel overflow-hidden rounded-2xl text-slate-900 dark:text-slate-100">
                   {/* Primary mode switcher */}
                   {(mode === 'login' || mode === 'register' || mode === 'setup') && (
-                    <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-50/90 dark:border-[#1e3a6d] dark:bg-[#091834]">
+                    <div className="grid grid-cols-2 border-b border-slate-200/75 bg-slate-50/80 dark:border-sky-400/14 dark:bg-[#091834]/85">
                       <button
                         type="button"
                         onClick={() => switchMode('login')}

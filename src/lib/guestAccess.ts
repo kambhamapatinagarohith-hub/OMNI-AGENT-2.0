@@ -9,7 +9,7 @@ import {
 export const GUEST_TENANT_ID = 'guest_sandbox';
 
 export const GUEST_LANDING_DESCRIPTION =
-  'Explore OMNI AGENT 2.0 public overview. Register for free or log in to unlock AI Chat, Document Studio, Image Studio, and Automation.';
+  'Explore OMNI 2.0 public overview. Register for free or log in to unlock AI Chat, Document Studio, Image Studio, and Automation.';
 
 export type OmniCapability =
   | 'public_welcome'

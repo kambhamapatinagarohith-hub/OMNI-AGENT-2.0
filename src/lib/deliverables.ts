@@ -399,7 +399,7 @@ export function buildStructuredDeliverable(params: {
       `| Platform / Module | ${platformLabel} · ${mod} |`,
       `| Business Process | ${bp} |`,
       `| Document Version | v1.0 (Draft — Requires Validation) |`,
-      `| Prepared By | ${params.actor} via OMNI AGENT 2.0 |`,
+      `| Prepared By | ${params.actor} via OMNI 2.0 |`,
       `| Generated Date | ${dateLabel} |`,
       `| Grounded Sources | ${chunks.length} knowledge base reference(s) |`,
       '',

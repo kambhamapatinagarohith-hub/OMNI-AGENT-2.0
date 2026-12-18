@@ -5,8 +5,8 @@
  */
 
 export const OFFICIAL_BRANDING = {
-  productName: 'OMNI AGENT 2.0',
-  shortName: 'OMNI AGENT',
+  productName: 'OMNI 2.0',
+  shortName: 'OMNI',
   heroTagline: 'THE NEXT EVOLUTION OF INTELLIGENCE.',
   primaryTagline: 'Simple Outside. Powerful Inside.',
   developerName: 'K. Naga Rohith',
@@ -19,9 +19,9 @@ export const OFFICIAL_BRANDING = {
 } as const;
 
 export const OFFICIAL_ANNOUNCEMENT = {
-  headline: '🚀 INTRODUCING OMNI AGENT 2.0',
+  headline: '🚀 INTRODUCING OMNI 2.0',
   subheadline: 'A New Experience. A Smarter Way to Interact with AI.',
-  lead: 'OMNI AGENT IS EVOLVING!',
+  lead: 'OMNI IS EVOLVING!',
   intro:
     'We are introducing a new authenticated platform experience designed to deliver improved accessibility, personalised interactions and a more structured AI workspace.',
   whatsNewHeading: "WHAT'S NEW?",
@@ -35,10 +35,10 @@ export const OFFICIAL_ANNOUNCEMENT = {
   ],
   accessHeading: 'ACCESS THE COMPLETE AI EXPERIENCE',
   accessBody:
-    'Starting with OMNI AGENT 2.0, user registration and login are required to access the platform.',
+    'Starting with OMNI 2.0, user registration and login are required to access the platform.',
   freeNotice: 'REGISTRATION IS FREE.',
   communityNote:
-    'Create your account to access the available features and become part of the growing OMNI AGENT community.',
+    'Create your account to access the available features and become part of the growing OMNI community.',
   closingLine: 'BUILT TO EVOLVE. DESIGNED TO DELIVER.',
 } as const;
 

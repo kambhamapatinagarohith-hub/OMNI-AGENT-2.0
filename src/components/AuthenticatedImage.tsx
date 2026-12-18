@@ -130,11 +130,11 @@ export function AuthenticatedImage({
   if (loading) {
     return (
       <div
-        className={`flex items-center justify-center rounded-xl border border-[#dce3f2] bg-[#f4f7fe] text-[#52607a] dark:border-[#223564] dark:bg-[#0d1936] dark:text-slate-400 ${
-          compact ? 'h-20 w-20' : 'h-48 w-full max-w-sm'
+        className={`flex items-center justify-center rounded-2xl border border-[#dce3f2] bg-[#f4f7fe] text-[#52607a] dark:border-[#223564] dark:bg-[#0d1936] dark:text-slate-400 ${
+          compact ? 'h-20 w-20' : 'h-60 w-full sm:h-72'
         } ${className}`}
       >
-        <Loader2 className="h-5 w-5 animate-spin text-[#4f46e5] dark:text-indigo-300" aria-hidden="true" />
+        <Loader2 className="h-6 w-6 animate-spin text-[#4f46e5] dark:text-indigo-300" aria-hidden="true" />
       </div>
     );
   }
@@ -142,12 +142,12 @@ export function AuthenticatedImage({
   if (error || !srcUrl) {
     return (
       <div
-        className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[#e2e8f5] bg-[#f8faff] px-3 py-4 text-center text-xs text-[#52607a] dark:border-[#223564] dark:bg-[#0d1836] dark:text-slate-400 ${
-          compact ? 'h-20 w-24' : 'min-h-[120px] max-w-sm'
+        className={`flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#e2e8f5] bg-[#f8faff] px-4 py-6 text-center text-xs text-[#52607a] dark:border-[#223564] dark:bg-[#0d1836] dark:text-slate-400 ${
+          compact ? 'h-20 w-24' : 'min-h-[180px] w-full sm:min-h-[220px]'
         } ${className}`}
       >
-        <ImageOff className="h-4 w-4 text-[#64748b] dark:text-slate-400" aria-hidden="true" />
-        <span className="line-clamp-2">{error || 'Image unavailable'}</span>
+        <ImageOff className="h-5 w-5 text-[#64748b] dark:text-slate-400" aria-hidden="true" />
+        <span className="line-clamp-2 max-w-md">{error || 'Image unavailable'}</span>
       </div>
     );
   }
@@ -155,8 +155,8 @@ export function AuthenticatedImage({
   return (
     <div
       data-testid={`authenticated-image-${image.id}`}
-      className={`group/img relative overflow-hidden rounded-xl border border-[#d6e0f5] bg-[#0b132b]/5 dark:border-[#24396b] dark:bg-[#070f24] ${
-        compact ? 'h-20 w-20 shrink-0' : ''
+      className={`group/img relative overflow-hidden rounded-2xl border border-[#d6e0f5] bg-[#0b132b]/5 shadow-[0_6px_22px_-14px_rgba(20,27,58,0.22)] transition-shadow hover:shadow-[0_12px_28px_-14px_rgba(37,99,235,0.28)] dark:border-[#24396b] dark:bg-[#070f24] dark:shadow-[0_10px_28px_-16px_rgba(2,6,23,0.75)] ${
+        compact ? 'h-20 w-20 shrink-0 rounded-xl shadow-none' : 'w-full'
       } ${className}`}
     >
       <button
@@ -169,18 +169,18 @@ export function AuthenticatedImage({
       >
         <img
           src={srcUrl}
-          alt={image.title || image.prompt || image.fileName || 'OMNI AGENT visual attachment'}
+          alt={image.title || image.prompt || image.fileName || 'OMNI 2.0 visual attachment'}
           className={`block w-full transition-transform duration-200 group-hover/img:scale-[1.01] ${
             compact
               ? 'h-20 w-20 object-cover'
               : image.mimeType === 'image/svg+xml'
-                ? 'max-h-[380px] object-contain bg-[#091229]/5 dark:bg-[#060c1d]'
-                : 'max-h-[340px] object-cover'
+                ? 'min-h-[220px] max-h-[460px] bg-[#091229]/5 object-contain sm:min-h-[280px] sm:max-h-[560px] dark:bg-[#060c1d]'
+                : 'min-h-[220px] max-h-[440px] object-cover sm:min-h-[280px] sm:max-h-[540px]'
           }`}
         />
       </button>
       {!compact && (
-        <div className="flex flex-col gap-1.5 border-t border-[#e1e8f6] bg-white/95 px-3 py-2 text-[11px] dark:border-[#1e3160] dark:bg-[#0b1633]/95">
+        <div className="flex flex-col gap-2 border-t border-[#e1e8f6] bg-white/95 px-3.5 py-2.5 text-xs sm:px-4 sm:py-3 dark:border-[#1e3160] dark:bg-[#0b1633]/95">
           {isEditingTitle ? (
             <div className="flex min-w-0 items-center gap-1.5">
               <input
@@ -224,7 +224,7 @@ export function AuthenticatedImage({
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0 truncate font-semibold text-[#1e295b] dark:text-slate-200">
+              <div className="min-w-0 truncate text-[12.5px] font-semibold text-[#1e295b] sm:text-[13px] dark:text-slate-100">
                 {image.title || image.fileName ? (
                   image.title || image.fileName
                 ) : (
@@ -256,14 +256,14 @@ export function AuthenticatedImage({
               )}
             </div>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             {onPreview && (
               <button
                 type="button"
                 onClick={() => onPreview(image, srcUrl)}
                 title="Expand preview"
                 aria-label="Expand image preview"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#1e295b] dark:text-slate-300 dark:hover:bg-[#172855] dark:hover:text-white"
+                className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#1e295b] dark:text-slate-300 dark:hover:bg-[#172855] dark:hover:text-white"
               >
                 <Expand className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -273,7 +273,7 @@ export function AuthenticatedImage({
                 type="button"
                 onClick={() => onEditImage(image)}
                 title="Edit this image with prompt"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#3730a3] transition-colors hover:bg-[#eef2ff] dark:text-indigo-300 dark:hover:bg-[#172855]"
+                className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#3730a3] transition-colors hover:bg-[#eef2ff] dark:text-indigo-300 dark:hover:bg-[#172855]"
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Edit</span>
@@ -286,7 +286,7 @@ export function AuthenticatedImage({
                 onClick={() => void handleRegenerateClick()}
                 title="Regenerate visual"
                 aria-label="Regenerate visual"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#1e295b] transition-colors hover:bg-[#eef2ff] disabled:opacity-50 dark:text-slate-200 dark:hover:bg-[#172855]"
+                className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#1e295b] transition-colors hover:bg-[#eef2ff] disabled:opacity-50 dark:text-slate-200 dark:hover:bg-[#172855]"
               >
                 {isRegenerating ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -304,7 +304,7 @@ export function AuthenticatedImage({
                 }}
                 title="Rename visual"
                 aria-label="Rename visual"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#1e295b] dark:text-slate-300 dark:hover:bg-[#172855]"
+                className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#1e295b] dark:text-slate-300 dark:hover:bg-[#172855]"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -313,7 +313,7 @@ export function AuthenticatedImage({
               aria-label="Select image download format"
               value={exportFormat}
               onChange={(e) => setExportFormat(e.target.value as ImageExportFormat)}
-              className="rounded-md border border-[#d6e0f5] bg-[#f8faff] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#1e295b] focus:border-[#2563eb] focus:outline-none dark:border-[#24396b] dark:bg-[#081127] dark:text-slate-200"
+              className="min-h-[34px] rounded-lg border border-[#d6e0f5] bg-[#f8faff] px-2 py-1 font-mono text-[11px] font-semibold text-[#1e295b] focus:border-[#2563eb] focus:outline-none dark:border-[#24396b] dark:bg-[#081127] dark:text-slate-200"
             >
               {IMAGE_EXPORT_FORMAT_OPTIONS.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -327,7 +327,7 @@ export function AuthenticatedImage({
               onClick={() => void handleDownload()}
               title={`Download as ${exportFormat.toUpperCase()}`}
               aria-label={`Download image as ${exportFormat.toUpperCase()}`}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#1d4ed8] transition-colors hover:bg-[#eff6ff] disabled:opacity-50 dark:text-sky-300 dark:hover:bg-[#172855]"
+              className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#1d4ed8] transition-colors hover:bg-[#eff6ff] disabled:opacity-50 dark:text-sky-300 dark:hover:bg-[#172855]"
             >
               {downloading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -343,7 +343,7 @@ export function AuthenticatedImage({
                 onClick={() => onDelete(image)}
                 title="Delete image"
                 aria-label="Delete image"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium text-[#52607a] transition-colors hover:bg-rose-50 hover:text-[#be123c] dark:text-slate-300 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#52607a] transition-colors hover:bg-rose-50 hover:text-[#be123c] dark:text-slate-300 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

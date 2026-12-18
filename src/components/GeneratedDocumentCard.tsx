@@ -36,7 +36,7 @@ export function renderUniversalFormatIcon(format: UniversalDocumentFormat) {
   if (format === 'xlsx' || format === 'csv' || format === 'ods') {
     return (
       <FileSpreadsheet
-        className="h-4 w-4 text-emerald-700 dark:text-emerald-300"
+        className="h-5 w-5 text-emerald-700 dark:text-emerald-300"
         aria-hidden="true"
       />
     );
@@ -44,7 +44,7 @@ export function renderUniversalFormatIcon(format: UniversalDocumentFormat) {
   if (format === 'pptx' || format === 'odp') {
     return (
       <Presentation
-        className="h-4 w-4 text-amber-700 dark:text-amber-300"
+        className="h-5 w-5 text-amber-700 dark:text-amber-300"
         aria-hidden="true"
       />
     );
@@ -52,14 +52,14 @@ export function renderUniversalFormatIcon(format: UniversalDocumentFormat) {
   if (format === 'html' || format === 'json' || format === 'xml') {
     return (
       <Code2
-        className="h-4 w-4 text-indigo-700 dark:text-indigo-300"
+        className="h-5 w-5 text-indigo-700 dark:text-indigo-300"
         aria-hidden="true"
       />
     );
   }
   return (
     <FileText
-      className="h-4 w-4 text-[#2563eb] dark:text-sky-300"
+      className="h-5 w-5 text-[#2563eb] dark:text-sky-300"
       aria-hidden="true"
     />
   );
@@ -121,11 +121,11 @@ export function GeneratedDocumentCard({
   return (
     <div
       data-testid={`generated-doc-card-${doc.id}`}
-      className="flex flex-col gap-2.5 rounded-xl border border-[#d6e0f5] bg-[#f8faff]/90 p-3.5 transition-colors hover:border-[#9fb4e8] dark:border-[#223564] dark:bg-[#09142e]/90 dark:hover:border-[#3b5aa3]"
+      className="flex flex-col gap-3 rounded-2xl border border-[#d6e0f5] bg-[#f8faff]/95 p-4 shadow-[0_2px_12px_-8px_rgba(20,27,58,0.14)] transition-all hover:border-[#9fb4e8] hover:shadow-[0_8px_22px_-14px_rgba(37,99,235,0.22)] sm:p-5 dark:border-[#223564] dark:bg-[#09142e]/95 dark:hover:border-[#3b5aa3]"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#d6e0f5] bg-white dark:border-[#24396b] dark:bg-[#0e1c3f]">
+      <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#d6e0f5] bg-white shadow-[0_1px_2px_rgba(20,27,58,0.04)] sm:h-11 sm:w-11 dark:border-[#24396b] dark:bg-[#0e1c3f]">
             {renderUniversalFormatIcon(doc.format)}
           </div>
           <div className="min-w-0 flex-1">
@@ -172,20 +172,20 @@ export function GeneratedDocumentCard({
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <h4 className="truncate text-[13px] font-semibold text-[#141b3a] dark:text-slate-100">
+                <h4 className="truncate text-[14px] font-semibold text-[#141b3a] sm:text-[15px] dark:text-slate-100">
                   {doc.title}
                 </h4>
-                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#2563eb] dark:text-sky-300">
+                <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-[#2563eb] dark:text-sky-300">
                   .{formatMeta.extension}
                 </span>
                 {doc.version && doc.version > 1 && (
-                  <span className="font-mono text-[10px] text-[#52607a] dark:text-slate-400">
+                  <span className="font-mono text-[10.5px] text-[#52607a] dark:text-slate-400">
                     v{doc.version}
                   </span>
                 )}
               </div>
             )}
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-[#52607a] dark:text-slate-400">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11.5px] tabular-nums text-[#52607a] sm:text-[12px] dark:text-slate-400">
               <span>{categoryLabel}</span>
               <span aria-hidden="true">·</span>
               <span>{formatMeta.label}</span>
@@ -225,19 +225,19 @@ export function GeneratedDocumentCard({
               })()}
             </div>
             {doc.summary && (
-              <p className="mt-1 line-clamp-2 text-xs text-[#475569] dark:text-slate-300">
+              <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-[#475569] sm:text-[13px] dark:text-slate-300">
                 {doc.summary}
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             data-testid={`doc-preview-btn-${doc.id}`}
             onClick={() => onInspect(doc)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#cfd8ec] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1e295b] transition-colors hover:border-[#6366f1]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:bg-[#15244d]"
+            className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#cfd8ec] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e295b] transition-colors hover:border-[#6366f1]/60 hover:bg-[#eef2ff] sm:min-h-[36px] sm:px-3.5 sm:text-[12.5px] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:bg-[#15244d]"
           >
             <Eye className="h-3.5 w-3.5 text-[#4f46e5] dark:text-indigo-300" aria-hidden="true" />
             <span>Preview &amp; Edit</span>
@@ -247,7 +247,7 @@ export function GeneratedDocumentCard({
             disabled={isDownloading}
             data-testid={`doc-download-btn-${doc.id}`}
             onClick={() => void handleDownload()}
-            className="omni-btn-primary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            className="omni-btn-primary inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 sm:min-h-[36px] sm:px-3.5 sm:text-[12.5px]"
           >
             {isDownloading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -266,7 +266,7 @@ export function GeneratedDocumentCard({
               }}
               aria-label={`Rename ${doc.title}`}
               title="Rename document"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#cfd8ec] bg-white text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-300 dark:hover:bg-[#15244d]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#cfd8ec] bg-white text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#1e295b] sm:h-8 sm:w-8 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-300 dark:hover:bg-[#15244d]"
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -278,7 +278,7 @@ export function GeneratedDocumentCard({
               onClick={() => onDelete(doc)}
               aria-label={`Delete ${doc.title}`}
               title="Delete document"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#cfd8ec] bg-white text-[#52607a] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-[#be123c] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-300 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#cfd8ec] bg-white text-[#52607a] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-[#be123c] sm:h-8 sm:w-8 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-300 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

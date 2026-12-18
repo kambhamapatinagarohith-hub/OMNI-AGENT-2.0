@@ -975,7 +975,7 @@ RULES:
       const planned = await callModelWithFallback(ai, modelId, {
         prompt: plannerPrompt,
         systemInstruction:
-          'You are the Rohith OmniAgent 2.0 Central Orchestrator & Task Planner across Enterprise ERP, CRM, HCM, Integration, AI/ML, and Automation workflows. Decompose complex objectives into realistic, verifiable multi-agent tool steps without fabricating configurations, APIs, permissions, or facts.',
+          'You are the OMNI 2.0 Central Orchestrator & Task Planner across Enterprise ERP, CRM, HCM, Integration, AI/ML, and Automation workflows. Decompose complex objectives into realistic, verifiable multi-agent tool steps without fabricating configurations, APIs, permissions, or facts.',
         jsonSchema: plannerSchema,
         source: 'autonomous_planner',
         taskId: task.id,
@@ -1455,7 +1455,7 @@ RULES:
     const planned = await callModelWithFallback(ai, modelId, {
       prompt: continuationPrompt,
       systemInstruction:
-        'You are the Rohith OmniAgent 2.0 Central Orchestrator planning an incremental continuation of an existing workflow without repeating completed steps.',
+        'You are the OMNI 2.0 Central Orchestrator planning an incremental continuation of an existing workflow without repeating completed steps.',
       jsonSchema: contSchema,
       source: 'autonomous_planner',
       taskId: existing.id,
@@ -1871,7 +1871,7 @@ RULES:
         const title =
           typeof args.title === 'string' && args.title.trim()
             ? args.title.trim()
-            : `OmniAgent Report: ${task.objective.slice(0, 60)}`;
+            : `OMNI 2.0 Report: ${task.objective.slice(0, 60)}`;
         const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
           /\.pdf$/i,
           ''
@@ -1883,7 +1883,7 @@ RULES:
           prompt: `Write a polished, executive-ready Markdown report titled "${title}" for PDF rendering.
 Include headings (##, ###), structured paragraphs, bullet lists, and Markdown tables where relevant. Ground all claims in the context below.\n\n${contextText}`,
           systemInstruction:
-            'You are the OmniAgent Report Generation Agent. Produce clean, publication-ready Markdown without inventing facts.',
+            'You are the OMNI 2.0 Report Generation Agent. Produce clean, publication-ready Markdown without inventing facts.',
           source: 'autonomous_step',
           taskId: task.id,
           sessionId: task.sessionId,
@@ -1899,7 +1899,7 @@ Include headings (##, ###), structured paragraphs, bullet lists, and Markdown ta
           title,
           subtitle: `Generated ${new Date().toUTCString()}`,
           blocks: parseMarkdownToBlocks(markdown),
-          footerBrand: 'OMNI AGENT 2.0',
+          footerBrand: 'OMNI 2.0',
         });
         const artifactId = `art_${crypto.randomBytes(6).toString('hex')}`;
         this.store.saveOutputFile(artifactId, 'pdf', buffer);
@@ -1947,7 +1947,7 @@ Include headings (##, ###), structured paragraphs, bullet lists, and Markdown ta
         const title =
           typeof args.title === 'string' && args.title.trim()
             ? args.title.trim()
-            : `OmniAgent Data Export`;
+            : `OMNI 2.0 Data Export`;
         const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
           /\.csv$/i,
           ''
@@ -1975,7 +1975,7 @@ Include headings (##, ###), structured paragraphs, bullet lists, and Markdown ta
           prompt: `Generate structured CSV table rows for "${title}".
 Use ONLY verified figures from the context below; mark missing metrics explicitly as "Unavailable".\n\n${contextText}`,
           systemInstruction:
-            'You are the OmniAgent Data Analysis Agent. Produce clean tabular CSV headers and rows.',
+            'You are the OMNI 2.0 Data Analysis Agent. Produce clean tabular CSV headers and rows.',
           jsonSchema: csvSchema,
           source: 'autonomous_step',
           taskId: task.id,
@@ -2050,7 +2050,7 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
         const title =
           typeof args.title === 'string' && args.title.trim()
             ? args.title.trim()
-            : `OmniAgent Report: ${task.objective.slice(0, 60)}`;
+            : `OMNI 2.0 Report: ${task.objective.slice(0, 60)}`;
         const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
           /\.docx$/i,
           ''
@@ -2083,7 +2083,7 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
           prompt: `Generate structured Word document sections for "${title}".
 Ground EVERY document-specific claim in the verified context below. If supporting documents are missing, clearly include a "Knowledge Gaps & Assumptions" section and label industry advice as General Recommendation.\n\n${contextText}`,
           systemInstruction:
-            'You are the OmniAgent Report Generation Agent. Produce clean, executive-grade structured sections without inventing facts.',
+            'You are the OMNI 2.0 Report Generation Agent. Produce clean, executive-grade structured sections without inventing facts.',
           jsonSchema: docSpecSchema,
           source: 'autonomous_step',
           taskId: task.id,
@@ -2155,7 +2155,7 @@ Ground EVERY document-specific claim in the verified context below. If supportin
         const title =
           typeof args.title === 'string' && args.title.trim()
             ? args.title.trim()
-            : `OmniAgent Data Workbook`;
+            : `OMNI 2.0 Data Workbook`;
         const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
           /\.xlsx$/i,
           ''
@@ -2192,7 +2192,7 @@ Ground EVERY document-specific claim in the verified context below. If supportin
           prompt: `Generate structured Excel spreadsheet tables for "${title}".
 Use ONLY verified figures from the context below; mark missing metrics explicitly as "Unavailable" or "Estimate (Unverified)" rather than fabricating.\n\n${contextText}`,
           systemInstruction:
-            'You are the OmniAgent Data Analysis Agent. Produce clean tabular sheets with clear headers and accurate rows.',
+            'You are the OMNI 2.0 Data Analysis Agent. Produce clean tabular sheets with clear headers and accurate rows.',
           jsonSchema: sheetSchema,
           source: 'autonomous_step',
           taskId: task.id,
@@ -2272,7 +2272,7 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
         const title =
           typeof args.title === 'string' && args.title.trim()
             ? args.title.trim()
-            : `OmniAgent Presentation`;
+            : `OMNI 2.0 Presentation`;
         const rawName = (typeof args.fileName === 'string' ? args.fileName : title).replace(
           /\.pptx$/i,
           ''
@@ -2302,7 +2302,7 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
           prompt: `Generate a concise 4-6 slide PowerPoint presentation for "${title}".
 Use ONLY verified evidence below; clearly label assumptions or recommendations when data is missing.\n\n${contextText}`,
           systemInstruction:
-            'You are the OmniAgent Report Generation Agent. Create clear, executive slide titles and concise bullet points.',
+            'You are the OMNI 2.0 Report Generation Agent. Create clear, executive slide titles and concise bullet points.',
           jsonSchema: deckSchema,
           source: 'autonomous_step',
           taskId: task.id,
@@ -3263,7 +3263,7 @@ Include:
 
 ${contextText}`,
         systemInstruction:
-          'You are Rohith OmniAgent 2.0. Report only actions actually executed and verified, clearly distinguishing verified evidence, assumptions, standard vs custom notes, and knowledge gaps. Never claim success or system execution without evidence.',
+          'You are OMNI 2.0. Report only actions actually executed and verified, clearly distinguishing verified evidence, assumptions, standard vs custom notes, and knowledge gaps. Never claim success or system execution without evidence.',
         source: 'autonomous_summary',
         taskId: finalTask.id,
         sessionId: finalTask.sessionId,

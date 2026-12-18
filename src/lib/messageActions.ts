@@ -378,3 +378,42 @@ function findLastUserIndex(messages: ChatMessage[]): number {
   }
   return -1;
 }
+
+export const TOUCH_LONG_PRESS_MS = 420;
+export const TOUCH_MOVE_CANCEL_PX = 10;
+
+/**
+ * Determines whether a touch/pointer drag has exceeded the tap/long-press movement threshold
+ * (so normal vertical scrolling never accidentally opens the message action sheet).
+ */
+export function hasExceededTouchMoveThreshold(
+  startX: number,
+  startY: number,
+  currentX: number,
+  currentY: number,
+  thresholdPx = TOUCH_MOVE_CANCEL_PX
+): boolean {
+  const dx = currentX - startX;
+  const dy = currentY - startY;
+  return dx * dx + dy * dy > thresholdPx * thresholdPx;
+}
+
+export interface TouchTapEvaluationInput {
+  pointerType: string;
+  moved: boolean;
+  longPressTriggered: boolean;
+  hasActiveSelection: boolean;
+  isBusy: boolean;
+}
+
+/**
+ * Guard determining whether releasing a touch/pen tap on a user message bubble
+ * should open the mobile action sheet.
+ */
+export function shouldOpenTouchSheetOnTap(input: TouchTapEvaluationInput): boolean {
+  if (input.pointerType !== 'touch' && input.pointerType !== 'pen') return false;
+  if (input.moved || input.longPressTriggered) return false;
+  if (input.hasActiveSelection) return false;
+  return true;
+}
+

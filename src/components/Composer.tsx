@@ -129,10 +129,10 @@ export function Composer({
   return (
     <div
       className={`omni-surface-composer border-t ${
-        isCompactLandscape ? 'px-3 py-1.5 sm:px-5 sm:py-2' : 'px-4 py-3 sm:px-8 sm:py-4'
+        isCompactLandscape ? 'px-3.5 py-1.5 sm:px-6 sm:py-2' : 'px-3.5 py-3 sm:px-6 sm:py-4 lg:px-10'
       }`}
     >
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto max-w-4xl xl:max-w-[60rem]">
         {/* Primary Operating Mode Switch: Chat / Automation + Image Studio toggle */}
         <div
           className={`flex flex-wrap items-center justify-between gap-2 text-xs ${
@@ -142,7 +142,7 @@ export function Composer({
           <div
             role="group"
             aria-label="Operating mode"
-            className="grid h-9 w-full grid-cols-2 items-center gap-0.5 rounded-xl border border-[#cfd8ec] bg-white/95 p-0.5 shadow-[0_1px_3px_rgba(20,27,58,0.05)] sm:inline-flex sm:h-8 sm:w-auto shrink-0 dark:border-[#233768] dark:bg-[#0c1631]"
+            className="grid h-9 w-full grid-cols-2 items-center gap-0.5 rounded-xl border border-slate-200/80 bg-white/85 p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_2px_8px_-4px_rgba(15,23,42,0.08)] backdrop-blur-md sm:inline-flex sm:h-8 sm:w-auto shrink-0 dark:border-sky-400/18 dark:bg-[#0b1633]/85"
           >
             <button
               type="button"
@@ -203,10 +203,10 @@ export function Composer({
                   }
                   onChangeComposerMediaMode(isImageStudioActive ? 'text' : 'image');
                 }}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap backdrop-blur-md ${
                   isImageStudioActive && !isGuest
-                    ? 'border-[#2563eb] bg-[#eff6ff] text-[#1d4ed8] dark:border-sky-400 dark:bg-[#122654] dark:text-sky-200'
-                    : 'border-[#cfd8ec] bg-white/95 text-[#334155] hover:border-[#6366f1]/60 hover:bg-[#eef2ff] dark:border-[#233768] dark:bg-[#0c1631] dark:text-slate-200 dark:hover:bg-[#15244d]'
+                    ? 'border-[#2563eb]/60 bg-[#eff6ff]/95 text-[#1d4ed8] shadow-[0_2px_10px_-4px_rgba(37,99,235,0.28)] dark:border-sky-400/60 dark:bg-[#122654]/90 dark:text-sky-200'
+                    : 'border-slate-200/80 bg-white/85 text-[#334155] hover:border-[#6366f1]/45 hover:bg-white dark:border-sky-400/18 dark:bg-[#0b1633]/85 dark:text-slate-200 dark:hover:bg-[#15244d]'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -221,19 +221,19 @@ export function Composer({
         {isImageStudioActive && (
           <div
             data-testid="image-studio-controls"
-            className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-xl border border-[#d6e0f5] bg-white/90 px-2.5 py-1.5 text-[11px] dark:border-[#223564] dark:bg-[#0c1633]/95"
+            className="omni-glass-card mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-xl px-3 py-1.5 text-[11px]"
           >
             <div className="flex shrink-0 items-center gap-1">
-              <span className="font-semibold text-[#52607a] dark:text-slate-400">Ratio:</span>
+              <span className="mr-0.5 font-semibold uppercase tracking-wider text-[10px] text-[#52607a] dark:text-slate-400">Ratio</span>
               {ASPECT_RATIO_OPTIONS.map((ratio) => (
                 <button
                   key={ratio}
                   type="button"
                   onClick={() => onChangeImageAspectRatio?.(ratio)}
-                  className={`rounded-md px-1.5 py-0.5 font-mono font-semibold transition-colors ${
+                  className={`rounded-md px-1.5 py-0.5 font-mono font-semibold transition-all ${
                     imageAspectRatio === ratio
-                      ? 'bg-[#2563eb] text-white dark:bg-sky-500 dark:text-slate-950'
-                      : 'bg-[#eef2ff] text-[#334155] hover:bg-[#dce6ff] dark:bg-[#14234a] dark:text-slate-300 dark:hover:bg-[#1b3064]'
+                      ? 'bg-[#2563eb] text-white shadow-[0_2px_6px_-2px_rgba(37,99,235,0.45)] dark:bg-sky-400 dark:text-slate-950'
+                      : 'text-[#475569] hover:bg-slate-200/60 hover:text-[#0f172a] dark:text-slate-300 dark:hover:bg-[#182c5c] dark:hover:text-white'
                   }`}
                 >
                   {ratio}
@@ -241,7 +241,7 @@ export function Composer({
               ))}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1 rounded-lg border border-[#dce3f2] bg-[#f8faff] p-0.5 dark:border-[#233768] dark:bg-[#09132c]">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-slate-200/55 p-0.5 dark:bg-[#081229]">
               {(['standard', 'hd', 'uhd'] as const).map((tier) => (
                 <button
                   key={tier}
@@ -256,9 +256,9 @@ export function Composer({
                         : 'Standard Speed (Up to 1280×720 · Free Tier)'
                   }
                   onClick={() => onChangeImageQuality?.(tier)}
-                  className={`rounded-md px-2 py-0.5 font-semibold uppercase transition-colors ${
+                  className={`rounded-md px-2 py-0.5 font-semibold uppercase transition-all ${
                     imageQuality === tier
-                      ? 'bg-[#1e295b] text-white dark:bg-sky-400 dark:text-slate-950'
+                      ? 'bg-[#1e295b] text-white shadow-xs dark:bg-sky-400 dark:text-slate-950'
                       : 'text-[#52607a] hover:text-[#141b3a] dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
@@ -425,7 +425,7 @@ export function Composer({
                   ? 'Enter automation objective'
                   : isImageStudioActive
                     ? 'Describe image to generate or edit'
-                    : 'Message OmniAgent'
+                    : 'Message OMNI 2.0'
             }
             placeholder={
               isGuest
@@ -436,7 +436,7 @@ export function Composer({
                     ? editingSourceImage
                       ? 'Describe edits for this image...'
                       : 'Describe the image you want to create...'
-                    : 'Ask OmniAgent anything...'
+                    : 'Ask OMNI 2.0 anything...'
             }
             className={`flex-1 resize-none bg-transparent px-2 text-[#141b3a] placeholder:text-[#7c89a3] focus:outline-none disabled:opacity-60 dark:text-slate-100 dark:placeholder:text-slate-400 ${
               isCompactLandscape

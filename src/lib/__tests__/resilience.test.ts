@@ -177,5 +177,5 @@ test('buildCompactSystemInstruction trims prompt token overhead while keeping ro
   const compact = buildCompactSystemInstruction('integration_architect');
   assert.ok(compact.length < full.length / 4);
   assert.ok(compact.includes('Integration Architect'));
-  assert.ok(compact.includes('Rohith OmniAgent 2.0'));
+  assert.ok(compact.includes('OMNI 2.0'));
 });

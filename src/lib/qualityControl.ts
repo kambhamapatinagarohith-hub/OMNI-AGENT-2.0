@@ -1552,7 +1552,7 @@ export function buildProductionAcceptanceReportMarkdown(params: {
   const open = defects.filter((d) => d.status !== 'resolved');
 
   const lines: string[] = [
-    `# OMNI AGENT 2.0 — Final Production Acceptance Report`,
+    `# OMNI 2.0 — Final Production Acceptance Report`,
     ``,
     `- **Generated At:** ${readiness.evaluatedAt}`,
     `- **Evaluated By:** ${readiness.evaluatedBy}`,
@@ -1561,7 +1561,7 @@ export function buildProductionAcceptanceReportMarkdown(params: {
     `- **Final Verdict:** **${readiness.verdict}**`,
     ``,
     `## 1. Executive Summary`,
-    `OMNI AGENT 2.0 completed a system-wide engineering audit covering frontend, backend, API contracts, WebSocket channels, document extraction, RBAC security, session persistence, AI specialist routing, RAG retrieval, and documentation completeness. ${resolved.length} verified defect(s) were corrected at root cause, ${metrics.gatesPassed}/${readiness.totalGates} acceptance gates passed, ${metrics.gatesWarned} produced non-blocking operational warnings, and ${metrics.gatesFailed} failed.`,
+    `OMNI 2.0 completed a system-wide engineering audit covering frontend, backend, API contracts, WebSocket channels, document extraction, RBAC security, session persistence, AI specialist routing, RAG retrieval, and documentation completeness. ${resolved.length} verified defect(s) were corrected at root cause, ${metrics.gatesPassed}/${readiness.totalGates} acceptance gates passed, ${metrics.gatesWarned} produced non-blocking operational warnings, and ${metrics.gatesFailed} failed.`,
     ``,
     `## 2. Scope of Inspection`,
     `- Backend Express & WebSocket server (\`server.ts\`), persistent store (\`src/lib/serverStore.ts\`), archive extractor (\`src/lib/officeExtract.ts\`), RAG engine, 13-agent router, security guard, and telemetry modules.`,

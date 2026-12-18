@@ -551,7 +551,7 @@ export function VoiceConversationModal({
                   {status === 'connecting' && 'Connecting to Gemini Live...'}
                   {status === 'listening' &&
                     (isMuted ? 'Microphone muted' : 'Listening — speak anytime')}
-                  {status === 'speaking' && 'OmniAgent is speaking'}
+                  {status === 'speaking' && 'OMNI 2.0 is speaking'}
                   {status === 'error' && 'Connection issue'}
                 </div>
                 <div className="text-xs text-[#52607a] dark:text-slate-400">
@@ -627,7 +627,7 @@ export function VoiceConversationModal({
                 }`}
               >
                 <span className="mb-1 text-[10px] font-medium text-[#52607a] dark:text-slate-400">
-                  {turn.role === 'user' ? 'You' : 'OmniAgent'}
+                  {turn.role === 'user' ? 'You' : 'OMNI 2.0'}
                 </span>
                 {turn.toolCalls && turn.toolCalls.length > 0 && (
                   <div className="mb-1 flex flex-wrap gap-1.5">

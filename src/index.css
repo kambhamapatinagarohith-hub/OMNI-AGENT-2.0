@@ -49,103 +49,334 @@
   h1, h2, h3, h4 {
     font-family: var(--font-display);
   }
+
+  ::selection {
+    background-color: rgba(59, 130, 246, 0.22);
+    color: #0f172a;
+  }
+
+  .dark ::selection {
+    background-color: rgba(56, 189, 248, 0.28);
+    color: #f8fafc;
+  }
+
+  /* Sleek thin scrollbars tuned for light & dark modes */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+  }
+
+  .dark * {
+    scrollbar-color: rgba(125, 155, 220, 0.26) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(100, 116, 139, 0.26);
+    border: 2px solid transparent;
+    border-radius: 9999px;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(71, 85, 105, 0.45);
+  }
+
+  .dark *::-webkit-scrollbar-thumb {
+    background-color: rgba(125, 155, 220, 0.24);
+  }
+
+  .dark *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(148, 178, 242, 0.42);
+  }
 }
 
-/* OMNI AGENT 2.0 — Premium Colour Grading Surfaces & Components */
+/* OMNI 2.0 — Premium Colour Grading Surfaces & Components */
 .omni-chat-canvas {
-  background-color: #f4f6fc;
+  background-color: #f6f8fd;
   background-image:
-    radial-gradient(ellipse 75% 42% at 50% 0%, rgba(99, 102, 241, 0.055) 0%, rgba(37, 99, 235, 0.03) 45%, transparent 78%),
-    radial-gradient(ellipse 52% 36% at 92% 100%, rgba(59, 130, 246, 0.045) 0%, transparent 70%),
-    linear-gradient(180deg, #f8faff 0%, #f4f6fc 48%, #eff3fb 100%);
+    radial-gradient(ellipse 80% 44% at 50% -6%, rgba(99, 102, 241, 0.065) 0%, rgba(37, 99, 235, 0.032) 44%, transparent 76%),
+    radial-gradient(ellipse 52% 38% at 94% 100%, rgba(56, 189, 248, 0.05) 0%, transparent 70%),
+    linear-gradient(180deg, #fafcff 0%, #f4f7fc 50%, #eef2fa 100%);
 }
 
 .dark .omni-chat-canvas {
-  background-color: #060b1b;
+  background-color: #050a18;
   background-image:
-    radial-gradient(ellipse 75% 42% at 50% 0%, rgba(99, 102, 241, 0.14) 0%, rgba(37, 99, 235, 0.07) 46%, transparent 78%),
-    radial-gradient(ellipse 48% 34% at 88% 100%, rgba(79, 70, 229, 0.1) 0%, transparent 72%),
-    linear-gradient(180deg, #070d20 0%, #060b1b 55%, #050917 100%);
+    radial-gradient(ellipse 78% 44% at 50% -6%, rgba(99, 102, 241, 0.16) 0%, rgba(37, 99, 235, 0.08) 45%, transparent 76%),
+    radial-gradient(ellipse 50% 36% at 90% 100%, rgba(14, 165, 233, 0.085) 0%, transparent 72%),
+    linear-gradient(180deg, #070e22 0%, #050a18 55%, #040814 100%);
 }
 
 .omni-surface-header {
-  background-color: rgba(255, 255, 255, 0.88);
+  background-color: rgba(255, 255, 255, 0.8);
   background-image: linear-gradient(
     90deg,
-    rgba(238, 242, 255, 0.58) 0%,
-    rgba(255, 255, 255, 0.92) 45%,
-    rgba(239, 246, 255, 0.62) 100%
+    rgba(241, 245, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.9) 48%,
+    rgba(239, 246, 255, 0.68) 100%
   );
-  border-color: #d9e1f2;
-  box-shadow: 0 1px 3px rgba(20, 27, 58, 0.04);
-  backdrop-filter: blur(12px);
+  border-color: rgba(203, 213, 235, 0.72);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 8px 24px -18px rgba(30, 41, 91, 0.16);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
 }
 
 .dark .omni-surface-header {
-  background-color: rgba(10, 18, 40, 0.9);
+  background-color: rgba(8, 15, 34, 0.82);
   background-image: linear-gradient(
     90deg,
-    rgba(24, 34, 74, 0.55) 0%,
-    rgba(10, 18, 40, 0.94) 50%,
-    rgba(16, 30, 68, 0.62) 100%
+    rgba(22, 34, 74, 0.45) 0%,
+    rgba(8, 15, 34, 0.9) 50%,
+    rgba(14, 28, 64, 0.5) 100%
   );
-  border-color: #1d2d57;
-  box-shadow: 0 1px 0 rgba(129, 140, 248, 0.08);
+  border-color: rgba(96, 165, 250, 0.14);
+  box-shadow:
+    inset 0 -1px 0 rgba(148, 163, 255, 0.06),
+    0 10px 28px -18px rgba(2, 6, 23, 0.8);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+/* Unified shining brand mark for all devices */
+@keyframes omni-logo-sheen {
+  0%, 72% {
+    transform: translateX(-160%) skewX(-22deg);
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.72;
+  }
+  92% {
+    transform: translateX(190%) skewX(-22deg);
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.omni-logo-badge {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(145deg, rgba(255, 255, 255, 0.96) 0%, rgba(235, 243, 255, 0.92) 100%);
+  border: 1px solid rgba(147, 197, 253, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 10px -2px rgba(37, 99, 235, 0.28),
+    0 0 14px -4px rgba(56, 189, 248, 0.32);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease;
+}
+
+.omni-logo-badge:hover {
+  transform: translateY(-0.5px) scale(1.04);
+  border-color: rgba(59, 130, 246, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 4px 16px -2px rgba(37, 99, 235, 0.42),
+    0 0 22px -2px rgba(56, 189, 248, 0.48);
+}
+
+.omni-logo-badge:active {
+  transform: scale(0.96);
+}
+
+.dark .omni-logo-badge {
+  background-image: linear-gradient(145deg, rgba(23, 39, 84, 0.92) 0%, rgba(10, 18, 42, 0.96) 100%);
+  border-color: rgba(125, 211, 252, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.22),
+    0 2px 14px -2px rgba(37, 99, 235, 0.45),
+    0 0 18px -3px rgba(56, 189, 248, 0.38);
+}
+
+.dark .omni-logo-badge:hover {
+  border-color: rgba(125, 211, 252, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(224, 242, 254, 0.35),
+    0 6px 22px -2px rgba(56, 189, 248, 0.55),
+    0 0 26px -2px rgba(59, 130, 246, 0.55);
+}
+
+.omni-logo-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.omni-logo-sheen::after {
+  content: "";
+  position: absolute;
+  inset: -20% 0;
+  width: 48%;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+  animation: omni-logo-sheen 5.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .omni-surface-sidebar {
-  background-color: #eef2fa;
-  background-image: linear-gradient(180deg, #f3f5fc 0%, #edf1fa 60%, #e9eef8 100%);
+  background-color: #f1f4fb;
+  background-image: linear-gradient(180deg, #f6f8fd 0%, #f0f4fb 55%, #ebeff8 100%);
 }
 
 .dark .omni-surface-sidebar {
-  background-color: #081026;
-  background-image: linear-gradient(180deg, #0b1430 0%, #081026 60%, #060c1d 100%);
+  background-color: #070f24;
+  background-image: linear-gradient(180deg, #0a132d 0%, #070f24 58%, #050b1b 100%);
 }
 
 .omni-surface-composer {
-  background-color: #eef2fa;
-  background-image: linear-gradient(180deg, rgba(244, 246, 252, 0.86) 0%, #edf1fa 100%);
-  border-color: #d9e1f2;
-  backdrop-filter: blur(10px);
+  background-color: rgba(244, 247, 252, 0.78);
+  background-image: linear-gradient(180deg, rgba(248, 250, 255, 0.72) 0%, rgba(238, 242, 250, 0.94) 100%);
+  border-color: rgba(203, 213, 235, 0.65);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
 }
 
 .dark .omni-surface-composer {
-  background-color: #081127;
-  background-image: linear-gradient(180deg, rgba(8, 15, 36, 0.88) 0%, #070e22 100%);
-  border-color: #1d2d57;
+  background-color: rgba(7, 14, 34, 0.8);
+  background-image: linear-gradient(180deg, rgba(7, 14, 34, 0.72) 0%, rgba(6, 12, 28, 0.94) 100%);
+  border-color: rgba(96, 165, 250, 0.14);
 }
 
 .omni-composer-frame {
-  background-color: #ffffff;
-  border-color: #cfd8ec;
+  background-color: rgba(255, 255, 255, 0.96);
+  border-color: rgba(196, 209, 234, 0.9);
   box-shadow:
-    0 1px 2px rgba(20, 27, 58, 0.04),
-    0 10px 28px -18px rgba(30, 41, 91, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 14px 36px -20px rgba(30, 41, 91, 0.22);
   transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease;
 }
 
 .omni-composer-frame:focus-within {
-  border-color: #4f46e5;
+  background-color: #ffffff;
+  border-color: rgba(79, 70, 229, 0.7);
   box-shadow:
-    0 0 0 3px rgba(79, 70, 229, 0.12),
-    0 14px 32px -16px rgba(37, 99, 235, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 0 0 4px rgba(79, 70, 229, 0.1),
+    0 18px 40px -18px rgba(37, 99, 235, 0.26);
 }
 
 .dark .omni-composer-frame {
-  background-color: #0c1631;
-  border-color: #233768;
+  background-color: rgba(12, 22, 49, 0.92);
+  border-color: rgba(96, 138, 220, 0.24);
   box-shadow:
-    inset 0 1px 0 rgba(148, 163, 184, 0.06),
-    0 12px 30px -16px rgba(2, 6, 23, 0.72);
+    inset 0 1px 0 rgba(186, 230, 253, 0.08),
+    0 14px 36px -18px rgba(2, 6, 23, 0.78);
 }
 
 .dark .omni-composer-frame:focus-within {
-  border-color: #60a5fa;
+  background-color: rgba(14, 26, 58, 0.96);
+  border-color: rgba(96, 165, 250, 0.72);
   box-shadow:
-    0 0 0 3px rgba(96, 165, 250, 0.16),
-    0 14px 32px -14px rgba(37, 99, 235, 0.35);
+    inset 0 1px 0 rgba(186, 230, 253, 0.14),
+    0 0 0 4px rgba(96, 165, 250, 0.14),
+    0 18px 40px -16px rgba(37, 99, 235, 0.38);
+}
+
+/* Flagship Modal & Glass Panel System */
+@keyframes omni-dialog-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.omni-modal-overlay {
+  background-color: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(10px) saturate(130%);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  animation: omni-backdrop-in 180ms ease-out both;
+}
+
+.dark .omni-modal-overlay {
+  background-color: rgba(2, 6, 18, 0.72);
+}
+
+.omni-modal-panel {
+  background-color: #ffffff;
+  background-image: linear-gradient(180deg, #ffffff 0%, #f9fbff 100%);
+  border: 1px solid rgba(196, 209, 234, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 24px 64px -18px rgba(15, 23, 42, 0.28),
+    0 4px 16px -6px rgba(37, 99, 235, 0.12);
+  animation: omni-dialog-in 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.dark .omni-modal-panel {
+  background-color: #08132b;
+  background-image: linear-gradient(180deg, #0d1c3d 0%, #071126 100%);
+  border-color: rgba(96, 165, 250, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.12),
+    0 28px 72px -14px rgba(0, 0, 0, 0.82),
+    0 0 40px -16px rgba(37, 99, 235, 0.35);
+}
+
+.omni-modal-header {
+  background-color: rgba(248, 250, 255, 0.88);
+  background-image: linear-gradient(90deg, rgba(238, 242, 255, 0.52) 0%, rgba(255, 255, 255, 0.82) 55%, rgba(239, 246, 255, 0.52) 100%);
+  border-bottom: 1px solid rgba(203, 213, 235, 0.75);
+  backdrop-filter: blur(14px);
+}
+
+.dark .omni-modal-header {
+  background-color: rgba(11, 23, 50, 0.86);
+  background-image: linear-gradient(90deg, rgba(23, 39, 84, 0.52) 0%, rgba(10, 21, 46, 0.88) 55%, rgba(16, 33, 72, 0.5) 100%);
+  border-bottom-color: rgba(96, 165, 250, 0.15);
+}
+
+.omni-modal-footer {
+  background-color: rgba(246, 248, 253, 0.92);
+  border-top: 1px solid rgba(203, 213, 235, 0.72);
+}
+
+.dark .omni-modal-footer {
+  background-color: rgba(6, 15, 34, 0.92);
+  border-top-color: rgba(96, 165, 250, 0.14);
+}
+
+.omni-glass-card {
+  background-color: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(203, 213, 235, 0.75);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 12px 32px -20px rgba(30, 58, 138, 0.16);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.dark .omni-glass-card {
+  background-color: rgba(9, 20, 46, 0.68);
+  border-color: rgba(96, 165, 250, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 230, 253, 0.08),
+    0 16px 40px -22px rgba(0, 0, 0, 0.72);
 }
 
 /* User Message Bubble: Midnight Indigo -> Indigo -> Electric Blue */
@@ -177,38 +408,51 @@
     0 12px 28px -12px rgba(37, 99, 235, 0.48);
 }
 
+.omni-user-bubble-pressed {
+  transform: scale(0.982);
+  filter: brightness(1.07);
+}
+
+@media (pointer: coarse) {
+  .omni-user-bubble {
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
 /* AI Response Surface: crisp modern layered surface with subtle top-edge luminance */
 .omni-ai-card {
   position: relative;
   background-color: #ffffff;
-  background-image: linear-gradient(180deg, #ffffff 0%, #fbfcff 70%, #f5f7fe 100%);
-  border: 1px solid #dde4f3;
+  background-image: linear-gradient(180deg, #ffffff 0%, #fcfdff 70%, #f6f9fe 100%);
+  border: 1px solid rgba(203, 213, 235, 0.78);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 1px 2px rgba(20, 27, 58, 0.03),
-    0 12px 30px -22px rgba(30, 41, 91, 0.22);
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 1px 2px rgba(15, 23, 42, 0.028),
+    0 16px 40px -26px rgba(30, 41, 91, 0.22);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .omni-ai-card:hover {
-  border-color: #cbd7f0;
+  border-color: rgba(165, 185, 228, 0.85);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 2px 6px rgba(20, 27, 58, 0.04),
-    0 16px 34px -22px rgba(37, 99, 235, 0.2);
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 4px 12px -4px rgba(15, 23, 42, 0.05),
+    0 22px 48px -26px rgba(37, 99, 235, 0.2);
 }
 
 .dark .omni-ai-card {
-  background-color: #0c1633;
-  background-image: linear-gradient(180deg, rgba(17, 29, 64, 0.96) 0%, rgba(10, 19, 44, 0.98) 100%);
-  border-color: #1f3263;
+  background-color: #0a142d;
+  background-image: linear-gradient(180deg, rgba(16, 28, 62, 0.92) 0%, rgba(9, 17, 40, 0.96) 100%);
+  border-color: rgba(96, 145, 230, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(165, 180, 252, 0.1),
-    0 12px 30px -18px rgba(2, 6, 23, 0.72);
+    inset 0 1px 0 rgba(186, 230, 253, 0.1),
+    0 18px 44px -22px rgba(2, 6, 23, 0.8);
 }
 
 .dark .omni-ai-card:hover {
-  border-color: #2f498b;
+  border-color: rgba(125, 175, 250, 0.3);
 }
 
 /* Editorial read-time metadata bar (zero pill capsules, clean hairline gradient divider) */
@@ -238,11 +482,11 @@
 
 /* Unified Indigo-to-Electric-Blue Primary Action Button */
 .omni-btn-primary {
-  background-image: linear-gradient(135deg, #273582 0%, #2563eb 100%);
+  background-image: linear-gradient(135deg, #273582 0%, #2563eb 55%, #1d4ed8 100%);
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 6px 16px -8px rgba(37, 99, 235, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 8px 20px -10px rgba(37, 99, 235, 0.58);
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
     filter 150ms ease,
@@ -250,10 +494,10 @@
 }
 
 .omni-btn-primary:hover:not(:disabled) {
-  background-image: linear-gradient(135deg, #1e2968 0%, #1d4ed8 100%);
+  filter: brightness(1.06);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    0 8px 20px -7px rgba(37, 99, 235, 0.62);
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 10px 24px -8px rgba(37, 99, 235, 0.65);
 }
 
 .omni-btn-primary:active:not(:disabled) {
@@ -269,15 +513,18 @@
 }
 
 .dark .omni-btn-primary {
-  background-image: linear-gradient(135deg, #4338ca 0%, #2563eb 100%);
+  background-image: linear-gradient(135deg, #4338ca 0%, #2563eb 55%, #0284c7 100%);
   color: #ffffff;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 6px 18px -6px rgba(59, 130, 246, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 8px 22px -8px rgba(59, 130, 246, 0.58);
 }
 
 .dark .omni-btn-primary:hover:not(:disabled) {
-  background-image: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%);
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 10px 26px -7px rgba(56, 189, 248, 0.52);
 }
 
 .dark .omni-btn-primary:disabled {
@@ -329,6 +576,34 @@
   animation: omni-notice-in 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes omni-sheet-up {
+  0% {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes omni-backdrop-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.omni-sheet-enter {
+  animation: omni-sheet-up 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.omni-backdrop-enter {
+  animation: omni-backdrop-in 180ms ease-out both;
+}
+
 .omni-typing-dot {
   animation: omni-dot-pulse 1.25s ease-in-out infinite both;
 }
@@ -356,17 +631,16 @@
 
 /* Prose formatting for modern, scannable assistant responses */
 .omni-prose {
-  font-size: 0.96875rem;
-  line-height: 1.74;
+  font-size: clamp(0.975rem, 0.945rem + 0.16vw, 1.04rem);
+  line-height: 1.75;
   color: #2b364f;
-  letter-spacing: -0.004em;
+  letter-spacing: -0.005em;
   overflow-wrap: anywhere;
 }
 
 @media (min-width: 640px) {
   .omni-prose {
-    font-size: 0.99rem;
-    line-height: 1.76;
+    line-height: 1.78;
   }
 }
 
@@ -385,40 +659,40 @@
   font-family: var(--font-display);
   color: #141b3a;
   font-weight: 700;
-  letter-spacing: -0.022em;
-  margin-top: 1.45em;
-  margin-bottom: 0.55em;
-  line-height: 1.3;
+  letter-spacing: -0.024em;
+  margin-top: 1.5em;
+  margin-bottom: 0.6em;
+  line-height: 1.28;
   text-wrap: balance;
 }
 
 .omni-prose h1 {
-  font-size: 1.375rem;
-  padding-bottom: 0.4rem;
+  font-size: clamp(1.38rem, 1.28rem + 0.35vw, 1.6rem);
+  padding-bottom: 0.45rem;
   border-bottom: 1px solid #dbe3f4;
 }
 
 .omni-prose h2 {
-  font-size: 1.15rem;
+  font-size: clamp(1.16rem, 1.1rem + 0.22vw, 1.32rem);
   color: #1b2550;
-  padding-bottom: 0.28rem;
+  padding-bottom: 0.32rem;
   border-bottom: 1px solid #e7ecf7;
 }
 
 .omni-prose h3 {
-  font-size: 1.02rem;
+  font-size: clamp(1.03rem, 0.99rem + 0.14vw, 1.12rem);
   color: #222e61;
 }
 
 .omni-prose h4 {
-  font-size: 0.92rem;
+  font-size: 0.95rem;
   font-weight: 600;
   color: #364572;
 }
 
 .omni-prose p {
-  margin-top: 0.72em;
-  margin-bottom: 0.72em;
+  margin-top: 0.78em;
+  margin-bottom: 0.78em;
 }
 
 .omni-prose ul,
@@ -518,13 +792,13 @@
   text-align: left;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   letter-spacing: 0.01em;
   color: #141b3a;
   background-color: #eef2fb;
   border-bottom: 1px solid #cbd6ec;
   border-right: 1px solid #dfe6f5;
-  padding: 0.65rem 0.9rem;
+  padding: 0.75rem 1rem;
   white-space: nowrap;
 }
 
@@ -536,7 +810,7 @@
 .omni-prose td {
   border-bottom: 1px solid #e4eaf6;
   border-right: 1px solid #eef2fa;
-  padding: 0.62rem 0.9rem;
+  padding: 0.72rem 1rem;
   color: #2b364f;
   vertical-align: top;
 }
@@ -667,7 +941,7 @@
   animation: workflow-dash 1.1s linear infinite;
 }
 
-/* OMNI AGENT 2.0 — Cinematic Launch Screen (compositor-only animations) */
+/* OMNI 2.0 — Cinematic Launch Screen (compositor-only animations) */
 .font-cinema {
   font-family: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 }

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   BarChart3,
@@ -8,7 +7,6 @@ import {
   Bot,
   CheckCircle2,
   FileText,
-  FolderKanban,
   Image as ImageIcon,
   Info,
   Layers,
@@ -16,9 +14,7 @@ import {
   Lock,
   Menu,
   MessageSquare,
-  MessageSquarePlus,
   Pin,
-  RotateCw,
   Search,
   Settings,
   UserCheck,
@@ -118,7 +114,6 @@ import {
   reportClientError,
   resumeAutonomousTask,
   runAutonomousObjective,
-  saveUserPersonalityPreference,
   saveUserThemePreference,
   setInMemoryGuestUsage,
   setupInitialOperator,
@@ -159,10 +154,6 @@ import {
   subscribeFirebaseAuthState,
 } from './lib/firebaseIdentity';
 import { applyAdaptiveContrastTokens } from './lib/contrastEngine';
-import {
-  DEFAULT_PERSONALITY_PREFERENCE,
-  type UserPersonalityPreference,
-} from './lib/opmie';
 import { resolveUnifiedAgentHeaderStatus } from './lib/conversationExperience';
 import { OFFICIAL_BRANDING } from './lib/branding';
 import { submitChatFeedbackApi } from './lib/phase2Client';
@@ -231,9 +222,7 @@ import {
 } from './lib/themeStorage';
 import {
   classifyViewport,
-  getNextRotationMode,
   resolveEffectiveFrameDimensions,
-  trySyncNativeOrientation,
   type ScreenOrientationMode,
 } from './lib/viewport';
 import { OmniChatSocket, type StreamHandlers } from './lib/wsChat';
@@ -324,7 +313,7 @@ export default function App() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [rotationMode, setRotationMode] = useState<ScreenOrientationMode>('auto');
+  const [rotationMode] = useState<ScreenOrientationMode>('auto');
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
@@ -402,9 +391,6 @@ export default function App() {
   });
   const [themePreference, setThemePreference] = useState<UserThemePreference>(() =>
     createDefaultThemePreference(detectedTimeZone)
-  );
-  const [personalityPreference, setPersonalityPreference] = useState<UserPersonalityPreference>(
-    DEFAULT_PERSONALITY_PREFERENCE
   );
   const [solarNowMs, setSolarNowMs] = useState<number>(() => Date.now());
   const [themeSaveState, setThemeSaveState] = useState<
@@ -571,12 +557,11 @@ export default function App() {
     };
   }, [themePreference.mode, themeEvaluation.nextTransitionUtcMs, solarNowMs]);
 
-  // Hydrate per-user theme & OPMIE communication preferences on sign-in and reset on sign-out
+  // Hydrate per-user theme preferences on sign-in and reset on sign-out
   useEffect(() => {
     if (!userScope || isGuestUser) {
       themeSaveSeqRef.current += 1;
       setThemePreference(createDefaultThemePreference(detectedTimeZone));
-      setPersonalityPreference(DEFAULT_PERSONALITY_PREFERENCE);
       setThemeSaveState('idle');
       setThemeSaveError(null);
       setIsSettingsOpen(false);
@@ -587,11 +572,9 @@ export default function App() {
     }
 
     const embedded = authStatus.user?.themePreference ?? null;
-    const embeddedPersonality = authStatus.user?.personalityPreference ?? null;
     const cached = loadScopedThemePreference(userScope);
     const initial = embedded ?? cached ?? createDefaultThemePreference(detectedTimeZone);
     setThemePreference(initial);
-    setPersonalityPreference(embeddedPersonality ?? DEFAULT_PERSONALITY_PREFERENCE);
     setSolarNowMs(Date.now());
     setThemeSaveState('idle');
     setThemeSaveError(null);
@@ -607,9 +590,6 @@ export default function App() {
           setThemePreference(prefs.themePreference);
           saveScopedThemePreference(userScope, prefs.themePreference);
         }
-        if (prefs.personalityPreference) {
-          setPersonalityPreference(prefs.personalityPreference);
-        }
       })
       .catch(() => {
         // Keep embedded/cached preference silently if offline
@@ -619,40 +599,6 @@ export default function App() {
       cancelled = true;
     };
   }, [userScope, isGuestUser, detectedTimeZone, authChecked]);
-
-  const handleUpdatePersonalityPreference = useCallback(
-    (next: UserPersonalityPreference) => {
-      const normalized: UserPersonalityPreference = {
-        ...next,
-        updatedAt: new Date().toISOString(),
-      };
-      setPersonalityPreference(normalized);
-      setThemeSaveError(null);
-      if (!authStatus.authenticated) {
-        setThemeSaveState('local');
-        return;
-      }
-      const seq = ++themeSaveSeqRef.current;
-      setThemeSaveState('saving');
-      void saveUserPersonalityPreference(normalized)
-        .then((saved) => {
-          if (themeSaveSeqRef.current !== seq) return;
-          setPersonalityPreference(saved);
-          setAuthStatus((prev) =>
-            prev.user ? { ...prev, user: { ...prev.user, personalityPreference: saved } } : prev
-          );
-          setThemeSaveState('saved');
-        })
-        .catch((err) => {
-          if (themeSaveSeqRef.current !== seq) return;
-          setThemeSaveState('error');
-          setThemeSaveError(
-            err instanceof Error ? err.message : 'Could not save communication style.'
-          );
-        });
-    },
-    [authStatus.authenticated]
-  );
 
   const handleUpdateThemePreference = useCallback(
     (next: UserThemePreference) => {
@@ -891,14 +837,6 @@ export default function App() {
       orientationTarget?.removeEventListener?.('change', syncViewport);
     };
   }, []);
-
-  const handleToggleScreenRotation = useCallback(() => {
-    const nextMode = getNextRotationMode(rotationMode, physicalViewport.orientation);
-    setRotationMode(nextMode);
-    setIsMobileSidebarOpen(false);
-    setHeaderPanel(null);
-    void trySyncNativeOrientation(nextMode);
-  }, [physicalViewport.orientation, rotationMode]);
 
   useEffect(() => {
     if (!headerPanel) return;
@@ -3166,7 +3104,7 @@ export default function App() {
                 type="button"
                 onClick={() => setIsMobileSidebarOpen(true)}
                 aria-label="Open sidebar"
-                className="rounded-lg border border-[#d5def0] bg-white/90 p-1.5 sm:p-2 text-[#2b364f] transition-all duration-150 hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-indigo-200"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-900 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
               >
                 <Menu className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -3182,15 +3120,12 @@ export default function App() {
                 }
                 handleNewChat();
               }}
-              aria-label="OMNI AGENT home"
-              className="group flex min-w-0 shrink-0 items-center gap-2 rounded-lg px-0.5 py-1 transition-colors hover:bg-[#eef2ff]/80 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] sm:px-1.5 dark:hover:bg-[#15244d]"
+              aria-label="OMNI 2.0 home"
+              title="OMNI 2.0"
+              data-testid="header-brand-logo"
+              className="omni-logo-badge omni-logo-sheen group inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-1 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-10 sm:w-10"
             >
-              <OmniAgentLogo className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
-              {screenFrame.effectiveWidth >= 480 && (
-                <span className="truncate font-display text-[13px] font-extrabold uppercase tracking-[0.1em] text-[#141b3a] transition-colors group-hover:text-[#2563eb] whitespace-nowrap sm:text-sm dark:text-slate-100 dark:group-hover:text-indigo-200">
-                  OMNI AGENT
-                </span>
-              )}
+              <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_8px_rgba(37,99,235,0.45)] transition-transform duration-200 group-hover:scale-105" />
             </button>
 
             <span
@@ -3203,156 +3138,9 @@ export default function App() {
 
           <div
             data-testid="header-actions"
-            className="flex items-center gap-1 sm:gap-1.5 shrink-0"
+            className="flex shrink-0 items-center gap-0.5 sm:gap-1"
           >
-            {screenFrame.effectiveWidth >= 768 && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => {
-                  if (isGuestUser) {
-                    openGuestConversion('file_operations');
-                    return;
-                  }
-                  setDocModalState({
-                    isOpen: true,
-                    target: activeProject ? activeProject.id : 'workspace',
-                    tab: 'device',
-                  });
-                }}
-                aria-label={
-                  activeProject
-                    ? `Manage documents in ${activeProject.name}`
-                    : 'Manage workspace documents'
-                }
-                title={
-                  activeProject
-                    ? `Documents · ${activeProject.name}`
-                    : 'Workspace documents'
-                }
-                className={`inline-flex max-w-[140px] items-center gap-1.5 truncate rounded-lg border border-[#d5def0] bg-white/90 py-1.5 text-xs font-medium text-[#2b364f] shadow-2xs transition-all duration-150 hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] active:scale-[0.98] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-indigo-200 ${
-                  screenFrame.effectiveWidth >= 1180 ? 'px-2.5' : 'px-2'
-                }`}
-              >
-                <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
-                {screenFrame.effectiveWidth >= 1180 && (
-                  <span className="truncate">{activeProject?.name ?? 'Docs'}</span>
-                )}
-              </button>
-            )}
-            {isAdminUser && (
-              <button
-                type="button"
-                onClick={() => {
-                  setHeaderPanel(null);
-                  setDashboardTabKey('admin_analytics');
-                  setIsDashboardOpen(true);
-                  void refreshDashboard();
-                  void refreshDiagnostics();
-                }}
-                aria-label="Open Admin Control Centre"
-                title="Admin Control Centre & User Analytics"
-                className={`omni-btn-primary inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] whitespace-nowrap shrink-0 ${
-                  screenFrame.effectiveWidth >= 1120 ? 'px-2.5 py-1.5' : 'p-1.5 sm:p-2'
-                }`}
-              >
-                <BarChart3 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {screenFrame.effectiveWidth >= 1120 && <span>Admin</span>}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                requireAuthThen(
-                  () => {
-                    setHeaderPanel(null);
-                    setDashboardTabKey('tasks');
-                    setIsDashboardOpen(true);
-                    void refreshDashboard();
-                    if (isAdminUser) void refreshDiagnostics();
-                  },
-                  'Sign in to manage automations, schedules, and approvals.'
-                );
-              }}
-              aria-label="Open automation dashboard"
-              title="Automation Dashboard"
-              className={`inline-flex items-center gap-1.5 rounded-lg border border-[#d5def0] bg-white/95 text-xs font-medium text-[#141b3a] shadow-2xs transition-all duration-150 hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] whitespace-nowrap shrink-0 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-indigo-200 ${
-                screenFrame.effectiveWidth >= 1120 ? 'px-2.5 py-1.5' : 'p-1.5 sm:p-2'
-              }`}
-            >
-              <Bot className="h-4 w-4 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
-              {screenFrame.effectiveWidth >= 1120 && <span>Automation</span>}
-              {(dashboardSnapshot?.metrics.counts.awaitingApproval ?? 0) > 0 && (
-                <span className="font-mono text-[11px] font-semibold text-[#b45309] tabular-nums dark:text-amber-300">
-                  ({dashboardSnapshot?.metrics.counts.awaitingApproval})
-                </span>
-              )}
-            </button>
-
-            {!isGuestUser && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    requireAuthThen(
-                      () => {
-                        setHeaderPanel((prev) =>
-                          prev === 'notifications' ? null : 'notifications'
-                        );
-                        void refreshDashboard();
-                      },
-                      'Sign in to view background task notifications.'
-                    );
-                  }}
-                  aria-label="Notifications"
-                  aria-expanded={headerPanel === 'notifications'}
-                  title="Notifications"
-                  className={`relative inline-flex items-center gap-1 rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
-                    headerPanel === 'notifications'
-                      ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
-                      : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
-                  }`}
-                >
-                  <Bell className="h-4 w-4" aria-hidden="true" />
-                  {unreadNotificationCount > 0 && (
-                    <span className="font-mono text-[11px] font-semibold text-[#2563eb] tabular-nums dark:text-sky-300">
-                      {unreadNotificationCount}
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHeaderPanel((prev) => {
-                      const opening = prev !== 'activity';
-                      if (opening && authStatus.authenticated && !dashboardSnapshot && !isLoadingDashboard) {
-                        void refreshDashboard();
-                      }
-                      return opening ? 'activity' : null;
-                    });
-                  }}
-                  aria-label="Automation Activity Hub"
-                  aria-expanded={headerPanel === 'activity'}
-                  title="Automation Activity Hub"
-                  className={`relative inline-flex items-center justify-center rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 ${
-                    headerPanel === 'activity'
-                      ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
-                      : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
-                  }`}
-                >
-                  <Activity className="h-4 w-4" aria-hidden="true" />
-                  {hasActiveTasks && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#2563eb] dark:bg-sky-400"
-                    />
-                  )}
-                </button>
-              </>
-            )}
-
+            {/* Quiet utility icons — borderless until hover/active */}
             <button
               type="button"
               onClick={() => {
@@ -3369,37 +3157,44 @@ export default function App() {
               aria-label="Search chats"
               aria-expanded={headerPanel === 'search'}
               title="Search chats"
-              className={`rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
                 headerPanel === 'search'
-                  ? 'border-[#6366f1]/60 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#172754] dark:text-indigo-200'
-                  : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
+                  ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                  : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white'
               }`}
             >
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-[17px] w-[17px]" aria-hidden="true" />
             </button>
 
-            {(screenFrame.effectiveWidth >= 640 || screenFrame.isFramedPreview) && (
+            {!isGuestUser && (
               <button
                 type="button"
-                onClick={handleToggleScreenRotation}
-                aria-label="Rotate screen orientation"
-                aria-pressed={screenFrame.isFramedPreview}
-                title={
-                  screenFrame.isFramedPreview
-                    ? `Screen rotated to ${screenFrame.effectiveOrientation} — click to restore auto rotation`
-                    : `Rotate screen (${screenFrame.effectiveOrientation} · auto adapts to device orientation)`
-                }
-                className={`inline-flex items-center gap-1 rounded-lg border p-1.5 sm:p-2 transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] shrink-0 ${
-                  screenFrame.isFramedPreview
-                    ? 'border-[#6366f1]/70 bg-[#eef2ff] text-[#3730a3] shadow-2xs dark:border-indigo-400 dark:bg-[#172754] dark:text-indigo-200'
-                    : 'border-[#d5def0] bg-white/90 text-[#2b364f] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white'
+                onClick={() => {
+                  requireAuthThen(
+                    () => {
+                      setHeaderPanel((prev) =>
+                        prev === 'notifications' ? null : 'notifications'
+                      );
+                      void refreshDashboard();
+                    },
+                    'Sign in to view background task notifications.'
+                  );
+                }}
+                aria-label="Notifications"
+                aria-expanded={headerPanel === 'notifications'}
+                title="Notifications"
+                className={`relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                  headerPanel === 'notifications'
+                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                    : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white'
                 }`}
               >
-                <RotateCw className="h-4 w-4" aria-hidden="true" />
-                {screenFrame.isFramedPreview && screenFrame.effectiveWidth >= 640 && (
-                  <span className="text-[11px] font-semibold capitalize">
-                    {screenFrame.effectiveOrientation}
-                  </span>
+                <Bell className="h-[17px] w-[17px]" aria-hidden="true" />
+                {unreadNotificationCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-1.5 top-1.5 flex h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white dark:bg-sky-400 dark:ring-[#080f22]"
+                  />
                 )}
               </button>
             )}
@@ -3419,12 +3214,71 @@ export default function App() {
                 aria-label="Open user settings"
                 aria-haspopup="dialog"
                 title={`Settings · Appearance (${themeEvaluation.statusLabel})`}
-                className={`inline-flex items-center gap-1.5 rounded-lg border border-[#d5def0] bg-white/90 p-1.5 sm:p-2 text-xs font-medium text-[#2b364f] shadow-2xs transition-all duration-150 hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] whitespace-nowrap shrink-0 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-indigo-200 ${
-                  screenFrame.effectiveWidth >= 1180 ? 'sm:px-2.5 sm:py-1.5' : ''
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-900 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+              >
+                <Settings className="h-[17px] w-[17px]" aria-hidden="true" />
+              </button>
+            )}
+
+            {/* Clean hairline divider separating utility icons from workspace controls */}
+            <span
+              aria-hidden="true"
+              className="mx-1 h-4 w-px shrink-0 bg-slate-200/90 sm:mx-1.5 dark:bg-sky-400/18"
+            />
+
+            <button
+              type="button"
+              onClick={() => {
+                requireAuthThen(
+                  () => {
+                    setHeaderPanel(null);
+                    setDashboardTabKey('tasks');
+                    setIsDashboardOpen(true);
+                    void refreshDashboard();
+                    if (isAdminUser) void refreshDiagnostics();
+                  },
+                  'Sign in to manage automations, schedules, and approvals.'
+                );
+              }}
+              aria-label="Open automation dashboard"
+              title="Automation Dashboard"
+              className={`relative inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-200/60 hover:text-slate-950 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white ${
+                screenFrame.effectiveWidth >= 1024 ? 'px-2.5' : 'w-9'
+              }`}
+            >
+              <Bot className="h-[17px] w-[17px] shrink-0 text-indigo-600 dark:text-sky-300" aria-hidden="true" />
+              {screenFrame.effectiveWidth >= 1024 && <span>Automation</span>}
+              {hasActiveTasks && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-blue-600 dark:bg-sky-400"
+                />
+              )}
+              {(dashboardSnapshot?.metrics.counts.awaitingApproval ?? 0) > 0 && (
+                <span className="font-mono text-[11px] font-semibold text-amber-600 tabular-nums dark:text-amber-300">
+                  {dashboardSnapshot?.metrics.counts.awaitingApproval}
+                </span>
+              )}
+            </button>
+
+            {isAdminUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHeaderPanel(null);
+                  setDashboardTabKey('admin_analytics');
+                  setIsDashboardOpen(true);
+                  void refreshDashboard();
+                  void refreshDiagnostics();
+                }}
+                aria-label="Open Admin Control Centre"
+                title="Admin Control Centre & User Analytics"
+                className={`omni-btn-primary inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                  screenFrame.effectiveWidth >= 1024 ? 'px-3' : 'w-9'
                 }`}
               >
-                <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {screenFrame.effectiveWidth >= 1180 && <span>Settings</span>}
+                <BarChart3 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {screenFrame.effectiveWidth >= 1024 && <span>Admin</span>}
               </button>
             )}
 
@@ -3442,41 +3296,25 @@ export default function App() {
                     : `Signed in as ${authStatus.user?.email ?? 'Operator'}`
                   : 'Operator Sign In'
               }
-              className={`inline-flex items-center gap-1.5 rounded-lg border text-xs font-medium shadow-2xs transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
-                screenFrame.effectiveWidth >= 1120 ? 'px-2.5 py-1.5' : 'p-1.5 sm:p-2'
+              className={`ml-0.5 inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition-all active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                screenFrame.effectiveWidth >= 768 ? 'px-3' : 'w-9'
               } ${
                 authStatus.authenticated && !isGuestUser
-                  ? 'border-[#a7f3d0] bg-[#f4fdf8] text-[#065f46] hover:border-[#6ee7b7] hover:bg-[#ecfdf5] dark:border-emerald-500/40 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80'
-                  : 'border-[#d5def0] bg-white/95 text-[#141b3a] hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:bg-[#15244d]'
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300 dark:hover:bg-emerald-400/18'
+                  : 'border-slate-200/90 bg-white/80 text-slate-800 hover:border-slate-300 hover:bg-white dark:border-sky-400/20 dark:bg-[#0d1836]/80 dark:text-slate-100 dark:hover:bg-[#14234a]'
               }`}
             >
               {authStatus.authenticated && !isGuestUser ? (
-                <UserCheck className="h-4 w-4 text-[#047857] shrink-0 dark:text-emerald-400" aria-hidden="true" />
+                <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               ) : (
-                <Lock className="h-4 w-4 text-[#3730a3] shrink-0 dark:text-indigo-300" aria-hidden="true" />
+                <Lock className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-sky-300" aria-hidden="true" />
               )}
-              {screenFrame.effectiveWidth >= 1120 && (
+              {screenFrame.effectiveWidth >= 768 && (
                 <span>
                   {isGuestUser ? 'Guest' : authStatus.authenticated ? 'Account' : 'Sign In'}
                 </span>
               )}
             </button>
-
-            {messages.length > 0 && workspaceView === 'chat' && (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleNewChat(null)}
-                aria-label="Clear Chat"
-                title="Clear Chat"
-                className={`inline-flex items-center gap-1.5 rounded-lg border border-[#d5def0] bg-white/90 text-xs font-medium text-[#2b364f] shadow-2xs transition-all duration-150 hover:border-[#6366f1]/50 hover:bg-[#f2f5ff] hover:text-[#1e295b] active:scale-[0.98] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] whitespace-nowrap shrink-0 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-200 dark:hover:border-indigo-400/60 dark:hover:bg-[#15244d] dark:hover:text-white ${
-                  screenFrame.effectiveWidth >= 1180 ? 'px-2.5 py-1.5' : 'p-1.5 sm:p-2'
-                }`}
-              >
-                <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-                {screenFrame.effectiveWidth >= 1180 && <span>Clear Chat</span>}
-              </button>
-            )}
           </div>
         </header>
 
@@ -4598,8 +4436,6 @@ export default function App() {
         saveState={themeSaveState}
         saveError={themeSaveError}
         onUpdatePreference={handleUpdateThemePreference}
-        personalityPreference={personalityPreference}
-        onUpdatePersonality={handleUpdatePersonalityPreference}
       />
 
       <AboutOmniAgentModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
@@ -4694,7 +4530,9 @@ export default function App() {
             : 'omni-launch-bg-light text-slate-900'
         }`}
       >
-        <OmniAgentLogo className="h-11 w-11 drop-shadow-[0_0_20px_rgba(56,189,248,0.4)]" />
+        <span className="omni-logo-badge omni-logo-sheen inline-flex h-16 w-16 items-center justify-center rounded-2xl p-2 shadow-[0_0_32px_rgba(56,189,248,0.38)]">
+          <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_12px_rgba(56,189,248,0.45)]" />
+        </span>
         <div>
           <div className="font-cinema text-base font-bold tracking-[0.18em] text-slate-900 uppercase dark:text-slate-100">
             {OFFICIAL_BRANDING.productName}

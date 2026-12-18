@@ -1544,7 +1544,7 @@ async function fetchSafeExternalWithRedirects(
       signal,
       redirect: 'manual',
       headers: {
-        'User-Agent': 'OmniAgent-DocFetcher/1.0',
+        'User-Agent': 'OMNI-2.0-DocFetcher/2.0',
       },
     });
     if (resp.status >= 300 && resp.status < 400) {
@@ -8965,11 +8965,7 @@ async function startServer() {
       const frameworkDetection = detectEnterpriseFrameworks(latestPrompt);
       const frameworkDirective = buildEnterpriseFrameworkDirective(frameworkDetection);
       const callerEmail = (req as AuthedRequest).workspaceUser?.email ?? '';
-      const personalityPref =
-        !isGuestChat && callerEmail
-          ? workspaceStore.getUserPersonalityPreference(callerEmail)
-          : null;
-      const toneAnalysis = analyzeConversationalTone(latestPrompt, personalityPref);
+      const toneAnalysis = analyzeConversationalTone(latestPrompt);
       const personalityDirective = buildPersonalityDirective(toneAnalysis);
 
       const specialistDecision = routeToEnterpriseSpecialist(latestPrompt, {
@@ -10224,11 +10220,7 @@ async function startServer() {
     const frameworkDetection = detectEnterpriseFrameworks(latestPrompt);
     const frameworkDirective = buildEnterpriseFrameworkDirective(frameworkDetection);
     const streamCallerEmail = (params.callerActor ?? '').split('#')[0].trim().toLowerCase();
-    const streamPersonalityPref =
-      !params.isGuest && streamCallerEmail.includes('@')
-        ? workspaceStore.getUserPersonalityPreference(streamCallerEmail)
-        : null;
-    const streamToneAnalysis = analyzeConversationalTone(latestPrompt, streamPersonalityPref);
+    const streamToneAnalysis = analyzeConversationalTone(latestPrompt);
     const streamPersonalityDirective = buildPersonalityDirective(streamToneAnalysis);
 
     const specialistDecision = routeToEnterpriseSpecialist(latestPrompt, {
@@ -13943,7 +13935,7 @@ async function startServer() {
   });
 
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`OmniAgent server listening on http://localhost:${port}`);
+    console.log(`OMNI 2.0 server listening on http://localhost:${port}`);
   });
 
   const shutdown = () => {

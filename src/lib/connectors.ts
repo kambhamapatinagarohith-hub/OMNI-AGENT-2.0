@@ -433,7 +433,7 @@ export const TECHNICAL_DOCS_MANIFEST: TechnicalDocsManifest = {
       rollbackStrategy: 'Restore v2.0.0 commit and restart Express server; no destructive schema migration required.',
     },
     {
-      version: 'v2.0.0 — OmniAgent 2.0 Baseline',
+      version: 'v2.0.0 — OMNI 2.0 Baseline',
       date: '2026-11-15',
       highlights: [
         'Multi-platform ERP/CRM/HCM assistant, persistent background worker, scheduler, D3.js workflow flow chart, and live voice mode.',

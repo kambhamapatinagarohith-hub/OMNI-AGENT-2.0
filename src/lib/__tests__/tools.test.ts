@@ -110,9 +110,9 @@ test('model resolver enforces free-tier models and defaults cleanly', () => {
   assert.equal(resolveAllowedModel('gemini-4-hydrogen'), 'gemini-4-hydrogen');
   assert.equal(resolveAllowedModel('gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite');
   assert.equal(resolveAllowedModel('gemini-3.1-flash-lite'), 'gemini-3.5-flash-lite');
-  assert.equal(resolveAllowedModel('gemini-4-carbon'), 'gemini-4-hydrogen');
-  assert.equal(resolveAllowedModel('gemini-4-neon'), 'gemini-4-hydrogen');
-  assert.equal(resolveAllowedModel(undefined), 'gemini-4-hydrogen');
+  assert.equal(resolveAllowedModel('gemini-4-carbon'), 'gemini-4-carbon');
+  assert.equal(resolveAllowedModel('gemini-4-neon'), 'gemini-4-neon');
+  assert.equal(resolveAllowedModel(undefined), 'gemini-helium');
 });
 
 test('role resolver and system instruction builder include workflow, enterprise ecosystems, and role directive', () => {

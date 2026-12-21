@@ -24,11 +24,13 @@ import type {
   UniversalDocumentFormat,
 } from './documentEngineShared';
 import type {
+  AssetSourceStudio,
   BulkDeleteCreationsResult,
   CreationDeleteItemInput,
   CreationDeleteResult,
   CreationKind,
   CreationRenameResult,
+  CreationsDateFilter,
   CreationsFilterCategory,
   CreationsListResponse,
   CreationsSortMode,
@@ -71,8 +73,24 @@ import {
   deleteConversationFromFirestore,
   signOutFirebaseIfActive,
   syncConversationToFirestore,
+  syncProjectToFirestore,
+  deleteProjectFromFirestore,
+  syncAstroProfileToFirestore,
+  deleteAstroProfileFromFirestore,
   updateFirestoreUserProfileFields,
 } from './firebaseIdentity';
+import type { ProjectItem } from './sessions';
+import type { PersistedProjectRecord } from './projectPersistence';
+import type {
+  AstroBirthInput,
+  AstroBirthProfile,
+  AstroCalculationResponse,
+  AstroComparisonResponse,
+  AstroInterpretationFocus,
+  AstroLanguageOption,
+  AstroRouterTrace,
+  AstroTraditionSpec,
+} from './astro/types';
 import {
   computeNextRefreshDelayMs,
   type SessionActivityState,
@@ -2196,11 +2214,25 @@ export async function upsertPersistedConversation(
         id: session.id,
         title: session.title,
         conversationType: session.conversationType ?? 'standard',
-        messages: session.messages,
+        messages: session.messages.map((m) =>
+          m.attachedDocuments?.length
+            ? {
+                ...m,
+                attachedDocuments: m.attachedDocuments.map(({ base64Data: _b64, ...rest }) => rest),
+              }
+            : m
+        ),
         pinned: session.pinned,
         projectId: session.projectId ?? null,
         linkedTaskId: session.linkedTaskId,
         executionState: session.executionState ?? 'idle',
+        ...(session.attachedDocuments?.length
+          ? {
+              attachedDocuments: session.attachedDocuments.map(
+                ({ base64Data: _b64, ...rest }) => rest
+              ),
+            }
+          : {}),
         artifacts: session.artifacts,
         diagnosticError: session.diagnosticError,
         createdAt: session.createdAt,
@@ -2242,6 +2274,255 @@ export async function deletePersistedConversation(sessionId: string): Promise<vo
     throw new Error(data.error || 'Could not delete persisted conversation.');
   }
   void deleteConversationFromFirestore(sessionId).catch(() => {});
+}
+
+// Project History & Asset Persistence API helpers
+export async function fetchPersistedProjects(
+  limit = 200
+): Promise<{ projects: PersistedProjectRecord[]; count: number }> {
+  const res = await authenticatedFetch(`/api/projects?limit=${encodeURIComponent(String(limit))}`, {
+    timeoutMs: 12_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    projects?: PersistedProjectRecord[];
+    count?: number;
+    error?: string;
+  };
+  if (!res.ok || !Array.isArray(data.projects)) {
+    throw new Error(data.error || 'Could not load project history.');
+  }
+  return { projects: data.projects, count: data.count ?? data.projects.length };
+}
+
+export async function upsertPersistedProject(
+  project: ProjectItem
+): Promise<PersistedProjectRecord> {
+  const res = await authenticatedFetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id: project.id,
+      name: project.name,
+      status: project.status ?? 'active',
+      ...(project.summary ? { summary: project.summary } : {}),
+      createdAt: project.createdAt,
+      updatedAt: project.updatedAt ?? project.createdAt,
+      ...(project.completedAt ? { completedAt: project.completedAt } : {}),
+      documents: (project.documents ?? []).map(({ base64Data: _b, ...rest }) => rest),
+      generatedDocuments: project.generatedDocuments ?? [],
+      images: project.images ?? [],
+      artifacts: project.artifacts ?? [],
+    }),
+    timeoutMs: 12_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    project?: PersistedProjectRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.project) {
+    throw new Error(data.error || 'Could not persist project.');
+  }
+  void syncProjectToFirestore(project).catch(() => {});
+  return data.project;
+}
+
+export async function deletePersistedProject(projectId: string): Promise<void> {
+  const res = await authenticatedFetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+    timeoutMs: 8_000,
+  });
+  if (!res.ok && res.status !== 404) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Could not delete persisted project.');
+  }
+  void deleteProjectFromFirestore(projectId).catch(() => {});
+}
+
+// OMNI ASTRO API helpers
+export async function fetchAstroCatalog(): Promise<{
+  traditions: AstroTraditionSpec[];
+  languages: AstroLanguageOption[];
+  responsibleUseNotice: string;
+}> {
+  const res = await authenticatedFetch('/api/astro/catalog', { timeoutMs: 8_000 });
+  const data = (await res.json().catch(() => ({}))) as {
+    traditions?: AstroTraditionSpec[];
+    languages?: AstroLanguageOption[];
+    responsibleUseNotice?: string;
+    error?: string;
+  };
+  if (!res.ok || !Array.isArray(data.traditions)) {
+    throw new Error(data.error || 'Could not load OMNI ASTRO catalog.');
+  }
+  return {
+    traditions: data.traditions,
+    languages: data.languages ?? [],
+    responsibleUseNotice: data.responsibleUseNotice ?? '',
+  };
+}
+
+export async function calculateAstroChartApi(params: {
+  traditionId: string;
+  birthInput: AstroBirthInput;
+  prompt?: string;
+}): Promise<{ calculation: AstroCalculationResponse; trace: AstroRouterTrace }> {
+  const res = await authenticatedFetch('/api/astro/calculate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 12_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    calculation?: AstroCalculationResponse;
+    trace?: AstroRouterTrace;
+    error?: string;
+  };
+  if (!res.ok || !data.calculation || !data.trace) {
+    throw new Error(data.error || 'Astrology calculation failed.');
+  }
+  return { calculation: data.calculation, trace: data.trace };
+}
+
+export async function compareAstroChartsApi(params: {
+  traditionAId: string;
+  traditionBId: string;
+  birthInput: AstroBirthInput;
+}): Promise<AstroComparisonResponse> {
+  const res = await authenticatedFetch('/api/astro/compare', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 12_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as AstroComparisonResponse & { error?: string };
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || 'Cross-tradition comparison failed.');
+  }
+  return data;
+}
+
+export async function interpretAstroChartApi(params: {
+  traditionId: string;
+  compareWithTraditionId?: string;
+  birthInput: AstroBirthInput;
+  languageCode?: string;
+  focus?: AstroInterpretationFocus;
+  userQuestion?: string;
+}): Promise<{
+  interpretation: string;
+  modelUsed: string;
+  fallbackUsed: boolean;
+  calculation: AstroCalculationResponse;
+  comparison?: AstroComparisonResponse;
+  trace: AstroRouterTrace;
+}> {
+  const res = await authenticatedFetch('/api/astro/interpret', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 22_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    interpretation?: string;
+    modelUsed?: string;
+    fallbackUsed?: boolean;
+    calculation?: AstroCalculationResponse;
+    comparison?: AstroComparisonResponse;
+    trace?: AstroRouterTrace;
+    error?: string;
+  };
+  if (!res.ok || !data.interpretation || !data.calculation || !data.trace) {
+    throw new Error(data.error || 'Interpretation request failed.');
+  }
+  return {
+    interpretation: data.interpretation,
+    modelUsed: data.modelUsed ?? 'gemini',
+    fallbackUsed: Boolean(data.fallbackUsed),
+    calculation: data.calculation,
+    comparison: data.comparison,
+    trace: data.trace,
+  };
+}
+
+export async function generateAstroReportApi(params: {
+  title: string;
+  format: 'md' | 'pdf' | 'docx' | 'html' | 'txt';
+  markdownContent: string;
+}): Promise<{
+  document: {
+    id: string;
+    title: string;
+    fileName: string;
+    format: string;
+    downloadUrl: string;
+    sizeBytes: number;
+  };
+}> {
+  const res = await authenticatedFetch('/api/astro/report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 30_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    document?: {
+      id: string;
+      title: string;
+      fileName: string;
+      format: string;
+      downloadUrl: string;
+      sizeBytes: number;
+    };
+    error?: string;
+  };
+  if (!res.ok || !data.document) {
+    throw new Error(data.error || 'Could not generate astrology report.');
+  }
+  return { document: data.document };
+}
+
+export async function fetchAstroProfilesApi(): Promise<AstroBirthProfile[]> {
+  const res = await authenticatedFetch('/api/astro/profiles', { timeoutMs: 8_000 });
+  const data = (await res.json().catch(() => ({}))) as {
+    profiles?: AstroBirthProfile[];
+    error?: string;
+  };
+  if (!res.ok || !Array.isArray(data.profiles)) {
+    throw new Error(data.error || 'Could not load saved astrology profiles.');
+  }
+  return data.profiles;
+}
+
+export async function saveAstroProfileApi(
+  profile: Omit<AstroBirthProfile, 'createdAt' | 'updatedAt'>
+): Promise<AstroBirthProfile> {
+  const res = await authenticatedFetch(`/api/astro/profiles/${encodeURIComponent(profile.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile),
+    timeoutMs: 8_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    profile?: AstroBirthProfile;
+    error?: string;
+  };
+  if (!res.ok || !data.profile) {
+    throw new Error(data.error || 'Could not save astrology profile.');
+  }
+  void syncAstroProfileToFirestore(data.profile).catch(() => {});
+  return data.profile;
+}
+
+export async function deleteAstroProfileApi(profileId: string): Promise<void> {
+  const res = await authenticatedFetch(`/api/astro/profiles/${encodeURIComponent(profileId)}`, {
+    method: 'DELETE',
+    timeoutMs: 8_000,
+  });
+  if (!res.ok && res.status !== 404) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Could not delete astrology profile.');
+  }
+  void deleteAstroProfileFromFirestore(profileId).catch(() => {});
 }
 
 export async function recoverPersistedConversation(
@@ -3020,6 +3301,8 @@ export async function uploadMediaImageApi(params: {
   mimeType?: string;
   fileName?: string;
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
 }): Promise<ChatImageAttachment> {
   const res = await authenticatedFetch('/api/media/upload', {
     method: 'POST',
@@ -3076,6 +3359,8 @@ export async function generateImageApi(params: {
   aspectRatio?: ImageAspectRatio;
   quality?: ImageQualityTier;
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
 }): Promise<ImageStudioResult> {
   const res = await authenticatedFetch('/api/images/generate', {
     method: 'POST',
@@ -3110,6 +3395,8 @@ export async function editImageApi(params: {
   aspectRatio?: ImageAspectRatio;
   quality?: ImageQualityTier;
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
 }): Promise<ImageStudioResult> {
   const res = await authenticatedFetch('/api/images/edit', {
     method: 'POST',
@@ -3206,6 +3493,8 @@ export async function generateUniversalDocumentApi(params: {
   title?: string;
   contextExcerpt?: string;
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
 }): Promise<{
   spec: StructuredDocumentSpec;
   documents: GeneratedDocumentRecord[];
@@ -3285,6 +3574,8 @@ export async function performUniversalDocumentActionApi(params: {
   instruction?: string;
   targetFormat?: UniversalDocumentFormat;
   conversationId?: string;
+  sourceStudio?: AssetSourceStudio;
+  idempotencyKey?: string;
 }): Promise<DocumentPreviewPayload & { guestUsage?: GuestUsageSummary; modelUsed?: string }> {
   const res = await authenticatedFetch(
     `/api/documents/${encodeURIComponent(params.docId)}/action`,
@@ -3296,6 +3587,8 @@ export async function performUniversalDocumentActionApi(params: {
         instruction: params.instruction,
         targetFormat: params.targetFormat,
         conversationId: params.conversationId,
+        sourceStudio: params.sourceStudio,
+        idempotencyKey: params.idempotencyKey,
       }),
       timeoutMs: 90_000,
     }
@@ -3339,27 +3632,39 @@ export async function downloadUniversalDocumentFile(
       requiresRegistration?: boolean;
       conversionReason?: GuestConversionReason;
     };
-    throwIfGuestRestricted(res.status, errPayload, 'document_studio');
+    if (!url.startsWith('/api/astro/report/')) {
+      throwIfGuestRestricted(res.status, errPayload, 'document_studio');
+    }
     throw new DocumentGenerationClientError(
       errPayload.error || `Failed to download ${doc.fileName} (HTTP ${res.status}).`,
       res.status
     );
   }
   const blob = await res.blob();
+  if (blob.size === 0) {
+    throw new DocumentGenerationClientError(
+      `Downloaded file ${doc.fileName} was empty. Please try exporting again.`,
+      500
+    );
+  }
+  const headerName = res.headers.get('X-Document-Filename')?.trim();
+  const safeFileName = headerName || doc.fileName;
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objectUrl;
-  a.download = doc.fileName;
+  a.download = safeFileName;
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
 }
 
 export async function listCreationsApi(params?: {
   category?: CreationsFilterCategory;
   query?: string;
   format?: string;
+  dateFilter?: CreationsDateFilter;
   sort?: CreationsSortMode;
   limit?: number;
 }): Promise<CreationsListResponse> {
@@ -3367,6 +3672,7 @@ export async function listCreationsApi(params?: {
   if (params?.category) qs.set('category', params.category);
   if (params?.query) qs.set('query', params.query);
   if (params?.format) qs.set('format', params.format);
+  if (params?.dateFilter) qs.set('dateFilter', params.dateFilter);
   if (params?.sort) qs.set('sort', params.sort);
   if (params?.limit) qs.set('limit', String(params.limit));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';

@@ -29,8 +29,11 @@ import {
   isFirebaseConfigured,
   OperationType,
 } from './firebase';
-import type { ChatSession } from './sessions';
+import type { ChatSession, ChatSessionArtifactRef, ProjectItem } from './sessions';
+import type { AstroBirthProfile } from './astro/types';
 import type { ChatImageAttachment } from '../types/chat';
+import type { GeneratedDocumentRecord, DocumentCategory } from './documentEngineShared';
+import type { AttachedDocument, DocumentCategory as UploadDocCategory, DocumentSource } from './documents';
 import type { EnterpriseRole } from './securityGuard';
 import type { SessionDurationPreset } from './sessionManager';
 
@@ -82,6 +85,8 @@ export interface FirestoreNormalizedMessage {
   text: string;
   createdAt: string;
   images?: ChatImageAttachment[];
+  attachedDocuments?: AttachedDocument[];
+  generatedDocuments?: GeneratedDocumentRecord[];
 }
 
 function compactImagesForFirestore(raw: unknown): ChatImageAttachment[] | undefined {
@@ -100,6 +105,9 @@ function compactImagesForFirestore(raw: unknown): ChatImageAttachment[] | undefi
       id,
       url,
       mimeType: mimeType.toLowerCase(),
+      ...(typeof img.title === 'string' && img.title.trim()
+        ? { title: img.title.trim().slice(0, 120) }
+        : {}),
       ...(typeof img.fileName === 'string' && img.fileName.trim()
         ? { fileName: img.fileName.trim().slice(0, 80) }
         : {}),
@@ -112,6 +120,84 @@ function compactImagesForFirestore(raw: unknown): ChatImageAttachment[] | undefi
       createdAt: String(img.createdAt || new Date().toISOString()).slice(0, 40),
     });
     if (out.length >= 6) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function compactGeneratedDocsForFirestore(raw: unknown): GeneratedDocumentRecord[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: GeneratedDocumentRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Partial<GeneratedDocumentRecord>;
+    const id = typeof d.id === 'string' ? d.id.trim().slice(0, 80) : '';
+    const fileName = typeof d.fileName === 'string' ? d.fileName.trim().slice(0, 120) : '';
+    const downloadUrl = typeof d.downloadUrl === 'string' ? d.downloadUrl.trim().slice(0, 200) : '';
+    const previewUrl = typeof d.previewUrl === 'string' ? d.previewUrl.trim().slice(0, 200) : '';
+    if (!id || !fileName || typeof d.format !== 'string' || !downloadUrl.startsWith('/api/documents/')) {
+      continue;
+    }
+    out.push({
+      id,
+      title: typeof d.title === 'string' && d.title.trim() ? d.title.trim().slice(0, 120) : fileName,
+      fileName,
+      format: d.format,
+      mimeType: typeof d.mimeType === 'string' ? d.mimeType.slice(0, 100) : 'application/octet-stream',
+      category: (typeof d.category === 'string' ? d.category : 'general') as DocumentCategory,
+      sizeBytes: typeof d.sizeBytes === 'number' && Number.isFinite(d.sizeBytes) ? Math.max(0, Math.round(d.sizeBytes)) : 0,
+      verified: Boolean(d.verified),
+      verificationSummary: typeof d.verificationSummary === 'string' ? d.verificationSummary.slice(0, 160) : '',
+      downloadUrl,
+      previewUrl: previewUrl.startsWith('/api/documents/') ? previewUrl : `/api/documents/${id}/preview`,
+      ...(typeof d.summary === 'string' && d.summary.trim() ? { summary: d.summary.trim().slice(0, 240) } : {}),
+      createdAt: String(d.createdAt || new Date().toISOString()).slice(0, 40),
+    });
+    if (out.length >= 10) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function compactAttachedDocsForFirestore(raw: unknown): AttachedDocument[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: AttachedDocument[] = [];
+  const validSources = new Set<DocumentSource>(['device', 'cloud', 'workspace_note']);
+  const validCategories = new Set<UploadDocCategory>([
+    'pdf', 'word', 'spreadsheet', 'presentation', 'text', 'code', 'image', 'audio', 'video', 'archive', 'document',
+  ]);
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Partial<AttachedDocument>;
+    const id = typeof d.id === 'string' ? d.id.trim().slice(0, 80) : '';
+    const name = typeof d.name === 'string' ? d.name.trim().slice(0, 140) : '';
+    if (!id || !name) continue;
+    const source: DocumentSource =
+      typeof d.source === 'string' && validSources.has(d.source as DocumentSource)
+        ? (d.source as DocumentSource)
+        : 'device';
+    const category: UploadDocCategory =
+      typeof d.category === 'string' && validCategories.has(d.category as UploadDocCategory)
+        ? (d.category as UploadDocCategory)
+        : 'document';
+    const safeCloudUrl =
+      typeof d.cloudUrl === 'string' && /^https?:\/\//i.test(d.cloudUrl.trim())
+        ? d.cloudUrl.trim().slice(0, 320)
+        : undefined;
+    out.push({
+      id,
+      name,
+      mimeType: typeof d.mimeType === 'string' && d.mimeType.trim() ? d.mimeType.trim().slice(0, 100) : 'application/octet-stream',
+      extension: typeof d.extension === 'string' ? d.extension.trim().slice(0, 16) : '',
+      sizeBytes: typeof d.sizeBytes === 'number' && Number.isFinite(d.sizeBytes) ? Math.max(0, Math.round(d.sizeBytes)) : 0,
+      source,
+      ...(typeof d.cloudProvider === 'string' && d.cloudProvider.trim()
+        ? { cloudProvider: d.cloudProvider.trim().slice(0, 32) as AttachedDocument['cloudProvider'] }
+        : {}),
+      ...(safeCloudUrl ? { cloudUrl: safeCloudUrl } : {}),
+      formatLabel: typeof d.formatLabel === 'string' && d.formatLabel.trim() ? d.formatLabel.trim().slice(0, 20) : 'FILE',
+      category,
+      addedAt: String(d.addedAt || new Date().toISOString()).slice(0, 40),
+    });
+    if (out.length >= 10) break;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -699,12 +785,16 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
     .slice(-MAX_CONV_MESSAGES)
     .map((m, idx) => {
       const compactImages = compactImagesForFirestore(m.images);
+      const compactAttached = compactAttachedDocsForFirestore(m.attachedDocuments);
+      const compactGenDocs = compactGeneratedDocsForFirestore(m.generatedDocuments);
       return {
         id: String(m.id || `m_${idx}`).slice(0, 64),
         role: m.role === 'assistant' ? 'assistant' : 'user',
         text: String(m.text || '').slice(0, MAX_MSG_TEXT_LEN),
         createdAt: String(m.createdAt || new Date().toISOString()).slice(0, 40),
         ...(compactImages ? { images: compactImages } : {}),
+        ...(compactAttached ? { attachedDocuments: compactAttached } : {}),
+        ...(compactGenDocs ? { generatedDocuments: compactGenDocs } : {}),
       };
     });
   const tailMessages = allMessages.slice(-FIRESTORE_PARENT_TAIL_MESSAGES);
@@ -723,7 +813,7 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
       : allMessages.length;
 
   const checksumSha256 = await computeSha256Hex(
-    `${safeId}|${title}|${session.pinned ? '1' : '0'}|${totalCount}|${chunkCount}|${rollingSummary}|${tailMessages.map((m) => `${m.id}:${m.role}:${m.text}:${m.images?.map((i) => i.id).join(',') ?? ''}`).join('\n')}`
+    `${safeId}|${title}|${session.pinned ? '1' : '0'}|${totalCount}|${chunkCount}|${rollingSummary}|${tailMessages.map((m) => `${m.id}:${m.role}:${m.text}:${m.images?.map((i) => i.id).join(',') ?? ''}:${m.attachedDocuments?.map((d) => d.id).join(',') ?? ''}:${m.generatedDocuments?.map((d) => d.id).join(',') ?? ''}`).join('\n')}`
   );
 
   const convRef = doc(db, 'users', uid, 'conversations', safeId);
@@ -731,8 +821,13 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
   try {
     await runTransaction(db, async (tx) => {
       const existing = await tx.get(convRef);
+      const safeProjectId =
+        typeof session.projectId === 'string' && session.projectId.trim()
+          ? session.projectId.trim().slice(0, 128)
+          : null;
       const baseFields = {
         title,
+        projectId: safeProjectId,
         pinned: Boolean(session.pinned),
         messageCount: totalCount,
         chunkCount,
@@ -760,7 +855,7 @@ export async function syncConversationToFirestore(session: ChatSession): Promise
       const chunkId = `chunk_${String(chunkIndex).padStart(4, '0')}`;
       const chunkCacheKey = `${uid}/${safeId}/${chunkId}`;
       const chunkChecksum = await computeSha256Hex(
-        `${safeId}|${chunkIndex}|${slice.map((m) => `${m.id}:${m.role}:${m.text}:${m.images?.map((i) => i.id).join(',') ?? ''}`).join('\n')}`
+        `${safeId}|${chunkIndex}|${slice.map((m) => `${m.id}:${m.role}:${m.text}:${m.images?.map((i) => i.id).join(',') ?? ''}:${m.attachedDocuments?.map((d) => d.id).join(',') ?? ''}:${m.generatedDocuments?.map((d) => d.id).join(',') ?? ''}`).join('\n')}`
       );
       if (syncedChunkChecksums.get(chunkCacheKey) === chunkChecksum) {
         continue;
@@ -836,12 +931,16 @@ export async function fetchConversationChunksFromFirestore(
       for (let i = 0; i < rawMsgs.length; i += 1) {
         const m = rawMsgs[i] as Record<string, unknown>;
         const compactImages = compactImagesForFirestore(m.images);
+        const compactAttached = compactAttachedDocsForFirestore(m.attachedDocuments);
+        const compactGenDocs = compactGeneratedDocsForFirestore(m.generatedDocuments);
         out.push({
           id: typeof m.id === 'string' && m.id ? m.id : `${d.id}_m_${i}`,
           role: m.role === 'assistant' ? 'assistant' : 'user',
           text: typeof m.text === 'string' ? m.text : '',
           createdAt: typeof m.createdAt === 'string' ? m.createdAt : new Date().toISOString(),
           ...(compactImages ? { images: compactImages } : {}),
+          ...(compactAttached ? { attachedDocuments: compactAttached } : {}),
+          ...(compactGenDocs ? { generatedDocuments: compactGenDocs } : {}),
         });
       }
     }
@@ -871,12 +970,16 @@ export async function fetchConversationsFromFirestore(maxItems = 50): Promise<Ch
       const msgs = Array.isArray(data.messages)
         ? data.messages.map((m: Record<string, unknown>, i: number) => {
             const compactImages = compactImagesForFirestore(m.images);
+            const compactAttached = compactAttachedDocsForFirestore(m.attachedDocuments);
+            const compactGenDocs = compactGeneratedDocsForFirestore(m.generatedDocuments);
             return {
               id: typeof m.id === 'string' && m.id ? m.id : `m_${i}`,
               role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
               text: typeof m.text === 'string' ? m.text : '',
               createdAt: typeof m.createdAt === 'string' ? m.createdAt : createdAt,
               ...(compactImages ? { images: compactImages } : {}),
+              ...(compactAttached ? { attachedDocuments: compactAttached } : {}),
+              ...(compactGenDocs ? { generatedDocuments: compactGenDocs } : {}),
             };
           })
         : [];
@@ -887,7 +990,10 @@ export async function fetchConversationsFromFirestore(maxItems = 50): Promise<Ch
       return {
         id: String(data.id || d.id),
         title: String(data.title || 'Untitled Chat'),
-        projectId: null,
+        projectId:
+          typeof data.projectId === 'string' && data.projectId.trim()
+            ? data.projectId.trim().slice(0, 128)
+            : null,
         pinned: Boolean(data.pinned),
         messages: msgs,
         totalMessageCount: totalCount,
@@ -930,6 +1036,220 @@ export async function deleteConversationFromFirestore(conversationId: string): P
     await deleteDoc(doc(db, 'users', uid, 'conversations', safeId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, convPath);
+  }
+}
+
+function compactArtifactsForFirestore(raw: unknown): ChatSessionArtifactRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatSessionArtifactRef[] = [];
+  for (const item of raw.slice(0, 30)) {
+    if (!item || typeof item !== 'object') continue;
+    const a = item as Partial<ChatSessionArtifactRef>;
+    if (typeof a.id !== 'string' || !a.id || typeof a.fileName !== 'string' || !a.fileName) continue;
+    out.push({
+      id: a.id.slice(0, 120),
+      fileName: a.fileName.slice(0, 180),
+      ...(typeof a.format === 'string' ? { format: a.format.slice(0, 30) } : {}),
+      mimeType: typeof a.mimeType === 'string' ? a.mimeType.slice(0, 100) : 'application/octet-stream',
+      ...(typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes) ? { sizeBytes: Math.max(0, a.sizeBytes) } : {}),
+      ...(typeof a.downloadUrl === 'string' && a.downloadUrl.length <= 500 ? { downloadUrl: a.downloadUrl } : {}),
+      createdAt: typeof a.createdAt === 'string' ? a.createdAt.slice(0, 40) : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
+export async function syncProjectToFirestore(project: ProjectItem): Promise<boolean> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return false;
+  if (isReservedSuperAdminEmailClient(auth.currentUser.email)) return false;
+  const uid = auth.currentUser.uid;
+  const safeId = project.id.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  if (!safeId) return false;
+  const projPath = `users/${uid}/projects/${safeId}`;
+  const projRef = doc(db, 'users', uid, 'projects', safeId);
+  try {
+    const status = project.status === 'completed' ? 'completed' : 'active';
+    const baseFields = {
+      name: project.name.trim().slice(0, 140) || 'Untitled Project',
+      status,
+      ...(typeof project.summary === 'string' && project.summary.trim()
+        ? { summary: project.summary.trim().slice(0, 2000) }
+        : {}),
+      documents: compactAttachedDocsForFirestore(project.documents) ?? [],
+      generatedDocuments: compactGeneratedDocsForFirestore(project.generatedDocuments) ?? [],
+      images: compactImagesForFirestore(project.images) ?? [],
+      artifacts: compactArtifactsForFirestore(project.artifacts),
+      ...(status === 'completed' && project.completedAt
+        ? { completedAtIso: project.completedAt.slice(0, 40) }
+        : {}),
+      updatedAt: serverTimestamp(),
+    };
+    await runTransaction(db, async (tx) => {
+      const existing = await tx.get(projRef);
+      if (!existing.exists()) {
+        tx.set(projRef, {
+          id: safeId,
+          ownerId: uid,
+          ...baseFields,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(projRef, baseFields);
+      }
+    });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, projPath);
+  }
+}
+
+export async function fetchProjectsFromFirestore(maxItems = 80): Promise<ProjectItem[]> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return [];
+  if (isReservedSuperAdminEmailClient(auth.currentUser.email)) return [];
+  const uid = auth.currentUser.uid;
+  const colPath = `users/${uid}/projects`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'projects'),
+      where('ownerId', '==', uid),
+      orderBy('updatedAt', 'desc'),
+      limit(Math.min(Math.max(1, maxItems), 120))
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const createdAt = toIsoString(data.createdAt) || new Date().toISOString();
+      const updatedAt = toIsoString(data.updatedAt) || createdAt;
+      const status = data.status === 'completed' ? ('completed' as const) : ('active' as const);
+      return {
+        id: String(data.id || d.id),
+        name: String(data.name || 'Untitled Project'),
+        status,
+        ...(typeof data.summary === 'string' && data.summary ? { summary: data.summary } : {}),
+        createdAt,
+        updatedAt,
+        ...(typeof data.completedAtIso === 'string' && data.completedAtIso
+          ? { completedAt: data.completedAtIso }
+          : {}),
+        documents: Array.isArray(data.documents) ? (data.documents as AttachedDocument[]) : [],
+        generatedDocuments: Array.isArray(data.generatedDocuments)
+          ? (data.generatedDocuments as GeneratedDocumentRecord[])
+          : [],
+        images: Array.isArray(data.images) ? (data.images as ChatImageAttachment[]) : [],
+        artifacts: Array.isArray(data.artifacts) ? (data.artifacts as ChatSessionArtifactRef[]) : [],
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, colPath);
+  }
+}
+
+export async function deleteProjectFromFirestore(projectId: string): Promise<void> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return;
+  if (isReservedSuperAdminEmailClient(auth.currentUser.email)) return;
+  const uid = auth.currentUser.uid;
+  const safeId = projectId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  if (!safeId) return;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'projects', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/projects/${safeId}`);
+  }
+}
+
+export async function syncAstroProfileToFirestore(profile: AstroBirthProfile): Promise<boolean> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return false;
+  if (isReservedSuperAdminEmailClient(auth.currentUser.email)) return false;
+  const uid = auth.currentUser.uid;
+  const safeId = profile.id.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  if (!safeId) return false;
+  const path = `users/${uid}/astro_profiles/${safeId}`;
+  const ref = doc(db, 'users', uid, 'astro_profiles', safeId);
+  try {
+    const baseFields = {
+      label: profile.label.trim().slice(0, 80) || 'Saved Profile',
+      birthDate: profile.birthDate.trim().slice(0, 16),
+      ...(profile.birthTime ? { birthTime: profile.birthTime.trim().slice(0, 8) } : {}),
+      ...(profile.birthPlace ? { birthPlace: profile.birthPlace.trim().slice(0, 160) } : {}),
+      ...(profile.timezone ? { timezone: profile.timezone.trim().slice(0, 80) } : {}),
+      ...(typeof profile.latitude === 'number' && Number.isFinite(profile.latitude)
+        ? { latitude: profile.latitude }
+        : {}),
+      ...(typeof profile.longitude === 'number' && Number.isFinite(profile.longitude)
+        ? { longitude: profile.longitude }
+        : {}),
+      calendarSystem: (profile.calendarSystem || 'gregorian').slice(0, 40),
+      preferredTradition: (profile.preferredTradition || 'indian_vedic').slice(0, 60),
+      preferredLanguage: (profile.preferredLanguage || 'en').slice(0, 16),
+      updatedAt: serverTimestamp(),
+    };
+    await runTransaction(db, async (tx) => {
+      const existing = await tx.get(ref);
+      if (!existing.exists()) {
+        tx.set(ref, {
+          id: safeId,
+          ownerId: uid,
+          ...baseFields,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(ref, baseFields);
+      }
+    });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchAstroProfilesFromFirestore(maxItems = 30): Promise<AstroBirthProfile[]> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return [];
+  if (isReservedSuperAdminEmailClient(auth.currentUser.email)) return [];
+  const uid = auth.currentUser.uid;
+  const colPath = `users/${uid}/astro_profiles`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'astro_profiles'),
+      where('ownerId', '==', uid),
+      orderBy('updatedAt', 'desc'),
+      limit(Math.min(Math.max(1, maxItems), 50))
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const createdAt = toIsoString(data.createdAt) || new Date().toISOString();
+      const updatedAt = toIsoString(data.updatedAt) || createdAt;
+      return {
+        id: String(data.id || d.id),
+        label: String(data.label || 'Saved Profile'),
+        birthDate: String(data.birthDate || ''),
+        ...(typeof data.birthTime === 'string' ? { birthTime: data.birthTime } : {}),
+        ...(typeof data.birthPlace === 'string' ? { birthPlace: data.birthPlace } : {}),
+        ...(typeof data.timezone === 'string' ? { timezone: data.timezone } : {}),
+        ...(typeof data.latitude === 'number' ? { latitude: data.latitude } : {}),
+        ...(typeof data.longitude === 'number' ? { longitude: data.longitude } : {}),
+        calendarSystem: (String(data.calendarSystem || 'gregorian') as AstroBirthProfile['calendarSystem']),
+        preferredTradition: String(data.preferredTradition || 'indian_vedic'),
+        preferredLanguage: String(data.preferredLanguage || 'en'),
+        createdAt,
+        updatedAt,
+      };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, colPath);
+  }
+}
+
+export async function deleteAstroProfileFromFirestore(profileId: string): Promise<void> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return;
+  if (isReservedSuperAdminEmailClient(auth.currentUser.email)) return;
+  const uid = auth.currentUser.uid;
+  const safeId = profileId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+  if (!safeId) return;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'astro_profiles', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/astro_profiles/${safeId}`);
   }
 }
 

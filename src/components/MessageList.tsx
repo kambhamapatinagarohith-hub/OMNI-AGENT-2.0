@@ -12,7 +12,9 @@ import {
   ArrowDown,
   ArrowUpRight,
   Bot,
+  Box,
   Check,
+  CheckCircle2,
   Cloud,
   Copy,
   Download,
@@ -20,11 +22,14 @@ import {
   FileText,
   FolderKanban,
   HardDrive,
+  History,
   ImagePlus,
+  Languages,
   Layers,
   Lock,
   MessageSquare,
   MoreHorizontal,
+  Orbit,
   Paperclip,
   Pencil,
   RotateCcw,
@@ -46,7 +51,6 @@ import {
   formatShareableExchange,
   stripMarkdownForSpeech,
 } from '../lib/chatResponseHelpers';
-import { evaluateIntelligentFollowUps } from '../lib/conversationExperience';
 import type { GeneratedDocumentRecord } from '../lib/documentEngineShared';
 import type { AttachedDocument } from '../lib/documents';
 import { readDeviceFiles } from '../lib/documentClient';
@@ -65,7 +69,11 @@ import {
 } from '../lib/messageActions';
 import type { QuickPrompt } from '../lib/prompts';
 import type { GuestConversionReason } from '../lib/guestAccess';
-import type { ProjectItem } from '../lib/sessions';
+import {
+  collectSessionAssets,
+  type ChatSessionArtifactRef,
+  type ProjectItem,
+} from '../lib/sessions';
 import type { ChatImageAttachment, ChatMessage } from '../types/chat';
 import {
   AuthenticatedImage,
@@ -92,6 +100,7 @@ interface MessageListProps {
   quickPrompts: QuickPrompt[];
   activeProject: ProjectItem | null;
   attachedDocuments: AttachedDocument[];
+  sessionArtifacts?: ChatSessionArtifactRef[];
   autonomousTasks: AutonomousTask[];
   savedCloudArtifactIds?: Set<string>;
   onInspectDocument?: (doc: GeneratedDocumentRecord) => void;
@@ -103,6 +112,9 @@ interface MessageListProps {
   onDeleteImage?: (image: ChatImageAttachment) => void;
   onTriggerWelcomeUploadImage?: () => void;
   onTriggerWelcomeImageStudio?: () => void;
+  onOpenAudioStudio?: () => void;
+  onOpen3dStudio?: () => void;
+  onOpenAstroStudio?: () => void;
   onSelectQuickPrompt: (prompt: string) => void;
   onRetryLastError?: () => void;
   onOpenDocumentPicker: (tab: 'device' | 'cloud') => void;
@@ -110,6 +122,9 @@ interface MessageListProps {
   onUploadError?: (err: unknown) => void;
   onRemoveDocument: (documentId: string) => void;
   onPreviewDocument: (doc: AttachedDocument) => void;
+  onCompleteProject?: (projectId: string) => void;
+  onReopenProject?: (projectId: string) => void;
+  onOpenProjectHistory?: (projectId: string) => void;
   onApproveTaskStep: (taskId: string, stepId: string, decision: 'approved' | 'rejected') => void;
   onPauseAutonomousTask?: (taskId: string) => void;
   onResumeAutonomousTask: (taskId: string) => void;
@@ -166,6 +181,7 @@ export function MessageList({
   quickPrompts,
   activeProject,
   attachedDocuments,
+  sessionArtifacts,
   autonomousTasks,
   savedCloudArtifactIds,
   onInspectDocument,
@@ -177,6 +193,9 @@ export function MessageList({
   onDeleteImage,
   onTriggerWelcomeUploadImage,
   onTriggerWelcomeImageStudio,
+  onOpenAudioStudio,
+  onOpen3dStudio,
+  onOpenAstroStudio,
   onSelectQuickPrompt,
   onRetryLastError,
   onOpenDocumentPicker,
@@ -184,6 +203,9 @@ export function MessageList({
   onUploadError,
   onRemoveDocument,
   onPreviewDocument,
+  onCompleteProject,
+  onReopenProject,
+  onOpenProjectHistory,
   onApproveTaskStep,
   onPauseAutonomousTask,
   onResumeAutonomousTask,
@@ -214,6 +236,8 @@ export function MessageList({
   } | null>(null);
   const [lightboxExportFormat, setLightboxExportFormat] = useState<ImageExportFormat>('png');
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [isChatAssetsOpen, setIsChatAssetsOpen] = useState(false);
+  const [chatAssetFilter, setChatAssetFilter] = useState<'all' | 'uploads' | 'documents' | 'images'>('all');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [sharedMsgId, setSharedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -594,36 +618,6 @@ export function MessageList({
     }
   };
 
-  const intelligentFollowUps = useMemo(() => {
-    if (isLoading || messages.length === 0) {
-      return { messageId: null as string | null, shouldShow: false, suggestions: [] as string[] };
-    }
-    const tail = messages[messages.length - 1];
-    if (!tail || tail.role !== 'assistant' || tail.isError || !tail.text.trim()) {
-      return { messageId: null as string | null, shouldShow: false, suggestions: [] as string[] };
-    }
-    const userMessages = messages.filter((m) => m.role === 'user' && m.text.trim());
-    const lastUser = userMessages[userMessages.length - 1];
-    const priorPrompts = userMessages.slice(0, -1).map((m) => m.text);
-    const decision = evaluateIntelligentFollowUps({
-      userPrompt: lastUser?.text ?? '',
-      assistantText: tail.text,
-      specialistName: tail.specialistName,
-      domainLabel: tail.domainLabel,
-      priorUserPrompts: priorPrompts,
-      toolNames: tail.toolCalls?.map((t) => t.name),
-      hasDocuments: attachedDocuments.length > 0,
-      isCrossPlatform: Boolean(tail.collaboratingAgents && tail.collaboratingAgents.length > 0),
-      isAutonomousTask: Boolean(tail.autonomousTaskId),
-      maxSuggestions: 2,
-    });
-    return {
-      messageId: tail.id,
-      shouldShow: decision.shouldShow,
-      suggestions: decision.suggestions,
-    };
-  }, [messages, isLoading, attachedDocuments.length]);
-
   const lastMsg = messages[messages.length - 1];
   const linkedTask = lastMsg?.autonomousTaskId
     ? autonomousTasks.find((t) => t.id === lastMsg.autonomousTaskId)
@@ -735,7 +729,29 @@ export function MessageList({
     }
   };
 
-  const showDocumentBar = !isGuest && (Boolean(activeProject) || attachedDocuments.length > 0);
+  const sessionAssets = useMemo(
+    () =>
+      collectSessionAssets({
+        id: activeProject?.id ?? 'active',
+        title: '',
+        messages,
+        pinned: false,
+        projectId: activeProject?.id ?? null,
+        createdAt: '',
+        updatedAt: '',
+        attachedDocuments,
+        artifacts: sessionArtifacts,
+      }),
+    [activeProject?.id, messages, attachedDocuments, sessionArtifacts]
+  );
+
+  const attachedDocById = useMemo(
+    () => new Map(attachedDocuments.map((d) => [d.id, d])),
+    [attachedDocuments]
+  );
+
+  const showDocumentBar =
+    !isGuest && (Boolean(activeProject) || attachedDocuments.length > 0 || sessionAssets.totalCount > 0);
 
   return (
     <div
@@ -764,20 +780,73 @@ export function MessageList({
             isCompactLandscape ? 'px-3.5 py-1.5 sm:px-6' : 'px-3.5 py-2.5 sm:px-6 lg:px-10'
           }`}
         >
-          <div className="mx-auto flex max-w-4xl flex-col gap-1.5 xl:max-w-[60rem]">
+          <div className="mx-auto flex max-w-3xl flex-col gap-1.5 xl:max-w-[54rem]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5 text-xs">
                 <FolderKanban className="h-3.5 w-3.5 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
                 <span className="truncate font-semibold text-[#141b3a] dark:text-slate-100">
-                  {activeProject ? activeProject.name : 'Workspace Documents'}
+                  {activeProject ? activeProject.name : attachedDocuments.length > 0 ? 'Chat Documents' : 'Chat Assets'}
                 </span>
                 <span className="font-mono text-[11px] text-[#52607a] tabular-nums dark:text-slate-400">
-                  · {attachedDocuments.length}{' '}
-                  {attachedDocuments.length === 1 ? 'document' : 'documents'}
+                  · {attachedDocuments.length > 0
+                    ? `${attachedDocuments.length} ${attachedDocuments.length === 1 ? 'file' : 'files'}`
+                    : `${sessionAssets.totalCount} saved`}
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {activeProject && onOpenProjectHistory && (
+                  <button
+                    type="button"
+                    data-testid="active-project-history-btn"
+                    onClick={() => onOpenProjectHistory(activeProject.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#d1daf0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#2b364f] shadow-2xs transition-colors hover:border-[#6366f1]/60 hover:bg-[#eef2ff] hover:text-[#1e295b] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100"
+                  >
+                    <History className="h-3 w-3 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                    <span>History</span>
+                  </button>
+                )}
+                {activeProject &&
+                  (activeProject.status === 'completed' ? (
+                    onReopenProject && (
+                      <button
+                        type="button"
+                        data-testid="active-project-reopen-btn"
+                        onClick={() => onReopenProject(activeProject.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-[#3730a3] transition-colors hover:bg-indigo-100 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Reopen</span>
+                      </button>
+                    )
+                  ) : (
+                    onCompleteProject && (
+                      <button
+                        type="button"
+                        data-testid="active-project-complete-btn"
+                        onClick={() => onCompleteProject(activeProject.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200"
+                      >
+                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Complete</span>
+                      </button>
+                    )
+                  ))}
+                {sessionAssets.totalCount > 0 && (
+                  <button
+                    type="button"
+                    data-testid="chat-assets-toggle-btn"
+                    onClick={() => setIsChatAssetsOpen((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] ${
+                      isChatAssetsOpen
+                        ? 'border-[#4f46e5]/70 bg-[#eef2ff] text-[#3730a3] dark:border-indigo-400/70 dark:bg-[#1a2b5d] dark:text-indigo-200'
+                        : 'border-[#d1daf0] bg-white text-[#2b364f] hover:border-[#6366f1]/60 hover:bg-[#eef2ff] hover:text-[#1e295b] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70 dark:hover:bg-[#15244d] dark:hover:text-indigo-200'
+                    }`}
+                  >
+                    <Layers className="h-3 w-3 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                    <span>Assets ({sessionAssets.totalCount})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onOpenDocumentPicker('device')}
@@ -797,10 +866,138 @@ export function MessageList({
               </div>
             </div>
 
+            {isChatAssetsOpen && sessionAssets.totalCount > 0 && (
+              <div
+                data-testid="chat-assets-panel"
+                className="mt-1 rounded-xl border border-[#d1daf0] bg-white/95 p-2.5 shadow-xs dark:border-[#243766] dark:bg-[#0b1633]/95"
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {([
+                      { id: 'all', label: `All (${sessionAssets.totalCount})` },
+                      { id: 'uploads', label: `Uploads (${sessionAssets.uploadCount})` },
+                      { id: 'documents', label: `Docs (${sessionAssets.docCount})` },
+                      { id: 'images', label: `Images (${sessionAssets.imageCount})` },
+                    ] as const).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setChatAssetFilter(tab.id)}
+                        className={`rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
+                          chatAssetFilter === tab.id
+                            ? 'bg-[#3730a3] text-white dark:bg-indigo-500 dark:text-white'
+                            : 'text-[#52607a] hover:bg-[#eef2ff] hover:text-[#1e295b] dark:text-slate-300 dark:hover:bg-[#15244d]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsChatAssetsOpen(false)}
+                    aria-label="Close chat assets panel"
+                    className="rounded p-0.5 text-[#52607a] hover:bg-[#eef2ff] hover:text-[#141b3a] dark:text-slate-400 dark:hover:bg-[#15244d] dark:hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex max-h-48 flex-col gap-2 overflow-y-auto pr-0.5">
+                  {(chatAssetFilter === 'all' || chatAssetFilter === 'images') && sessionAssets.images.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                      {sessionAssets.images.map((img) => (
+                        <div key={img.id} className="min-w-0">
+                          <AuthenticatedImage
+                            image={img}
+                            compact
+                            onPreview={(previewImg, objectUrl) =>
+                              setLightboxImage({ image: previewImg, objectUrl })
+                            }
+                            onEditImage={onEditGeneratedImage}
+                            onRename={onRenameImage}
+                            onRegenerate={onRegenerateImage}
+                            onDelete={onDeleteImage}
+                            className="h-16 w-full"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(chatAssetFilter === 'all' || chatAssetFilter === 'documents') &&
+                    (sessionAssets.generatedDocuments.length > 0 || sessionAssets.artifacts.length > 0) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {sessionAssets.generatedDocuments.map((doc) => (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            onClick={() => onInspectDocument?.(doc)}
+                            title={`Open ${doc.title}`}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-[#f6f8fe] px-2.5 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0f1f45] dark:text-slate-100 dark:hover:border-indigo-400/70"
+                          >
+                            <FileText className="h-3 w-3 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                            <span className="max-w-[180px] truncate">{doc.title || doc.fileName}</span>
+                            <span className="rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] uppercase text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
+                              {doc.format}
+                            </span>
+                          </button>
+                        ))}
+                        {sessionAssets.artifacts.map((art) => (
+                          <a
+                            key={art.id}
+                            href={art.downloadUrl || '#'}
+                            target={art.downloadUrl ? '_blank' : undefined}
+                            rel={art.downloadUrl ? 'noopener noreferrer' : undefined}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-[#f6f8fe] px-2.5 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0f1f45] dark:text-slate-100"
+                          >
+                            <Download className="h-3 w-3 shrink-0 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                            <span className="max-w-[180px] truncate">{art.fileName}</span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                  {(chatAssetFilter === 'all' || chatAssetFilter === 'uploads') && sessionAssets.uploadedDocuments.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {sessionAssets.uploadedDocuments.map((doc) => {
+                        const richDoc = attachedDocById.get(doc.id) ?? doc;
+                        return (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            onClick={() => onPreviewDocument(richDoc)}
+                            title={`Preview uploaded file ${doc.name}`}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#dce3f2] bg-[#f8faff] px-2.5 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70"
+                          >
+                            <span className="text-[#3730a3] shrink-0 dark:text-indigo-300">
+                              {doc.source === 'cloud' ? (
+                                <Cloud className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                renderCategoryIcon(doc.category, 'h-3 w-3')
+                              )}
+                            </span>
+                            <span className="max-w-[180px] truncate">{doc.name}</span>
+                            <span className="rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
+                              {doc.formatLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {attachedDocuments.length === 0 ? (
-              <p className="text-[11px] text-[#52607a] dark:text-slate-400">
-                Add any documents from your device or cloud saved formats so OMNI 2.0 can read and reference them here.
-              </p>
+              !isChatAssetsOpen && (
+                <p className="text-[11px] text-[#52607a] dark:text-slate-400">
+                  {sessionAssets.totalCount > 0
+                    ? 'All files, documents, and images from this conversation stay saved here. Click Assets to open any item anytime.'
+                    : 'Add any documents from your device or cloud saved formats so OMNI 2.0 can read and reference them here.'}
+                </p>
+              )
             ) : (
               <div
                 className={`flex flex-wrap gap-1.5 ${
@@ -866,12 +1063,96 @@ export function MessageList({
             </p>
 
             {isGuest ? (
-              <div className="mt-4 space-y-3.5 text-left" data-testid="guest-public-overview">
-                <p className="text-center text-[11px] font-semibold tracking-wide text-[#1e295b] uppercase dark:text-slate-200">
-                  Public Product Overview · Select any studio to unlock access
-                </p>
+              <div className="mt-4 space-y-4 text-left" data-testid="guest-public-overview">
+                {/* Instant Live Studios — Available to Guests Immediately */}
+                {(onOpenAudioStudio || onOpen3dStudio || onOpenAstroStudio) && (
+                  <div className="space-y-2" data-testid="guest-live-studios">
+                    <p className="text-center text-[11px] font-semibold tracking-wide text-[#2563eb] uppercase dark:text-sky-300">
+                      Try Live Now · No Account Required
+                    </p>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {onOpenAudioStudio && (
+                        <button
+                          type="button"
+                          data-testid="guest-live-card-audio"
+                          onClick={onOpenAudioStudio}
+                          className="group/live flex items-start gap-2.5 rounded-xl border border-[#2563eb]/30 bg-gradient-to-br from-[#eff5ff] to-white p-3 text-left shadow-[0_8px_24px_-16px_rgba(37,99,235,0.45)] transition-all hover:border-[#2563eb] hover:shadow-[0_12px_28px_-14px_rgba(37,99,235,0.5)] dark:border-sky-400/35 dark:from-[#0f224f] dark:to-[#0a1533] dark:hover:border-sky-300"
+                        >
+                          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2563eb] text-white shadow-xs">
+                            <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-1 text-xs font-bold text-[#141b3a] dark:text-white">
+                              <span>Audio &amp; Live</span>
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1d4ed8] dark:text-sky-300">
+                                Open
+                                <ArrowUpRight className="h-3 w-3 transition-transform group-hover/live:translate-x-0.5 group-hover/live:-translate-y-0.5" aria-hidden="true" />
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-snug text-[#475569] dark:text-slate-300">
+                              Real-time speech translation in 13 languages, live mic captions, and audio uploads.
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                      {onOpen3dStudio && (
+                        <button
+                          type="button"
+                          data-testid="guest-live-card-3d"
+                          onClick={onOpen3dStudio}
+                          className="group/live flex items-start gap-2.5 rounded-xl border border-[#2563eb]/30 bg-gradient-to-br from-[#eff5ff] to-white p-3 text-left shadow-[0_8px_24px_-16px_rgba(37,99,235,0.45)] transition-all hover:border-[#2563eb] hover:shadow-[0_12px_28px_-14px_rgba(37,99,235,0.5)] dark:border-sky-400/35 dark:from-[#0f224f] dark:to-[#0a1533] dark:hover:border-sky-300"
+                        >
+                          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2563eb] text-white shadow-xs">
+                            <Box className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-1 text-xs font-bold text-[#141b3a] dark:text-white">
+                              <span>3D Studio</span>
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1d4ed8] dark:text-sky-300">
+                                Open
+                                <ArrowUpRight className="h-3 w-3 transition-transform group-hover/live:translate-x-0.5 group-hover/live:-translate-y-0.5" aria-hidden="true" />
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-snug text-[#475569] dark:text-slate-300">
+                              Interactive WebGL models with Studio, Obsidian, and Warm lighting plus wireframe.
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                      {onOpenAstroStudio && (
+                        <button
+                          type="button"
+                          data-testid="guest-live-card-astro"
+                          onClick={onOpenAstroStudio}
+                          className="group/live flex items-start gap-2.5 rounded-xl border border-[#2563eb]/30 bg-gradient-to-br from-[#eff5ff] to-white p-3 text-left shadow-[0_8px_24px_-16px_rgba(37,99,235,0.45)] transition-all hover:border-[#2563eb] hover:shadow-[0_12px_28px_-14px_rgba(37,99,235,0.5)] dark:border-sky-400/35 dark:from-[#0f224f] dark:to-[#0a1533] dark:hover:border-sky-300"
+                        >
+                          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2563eb] text-white shadow-xs">
+                            <Orbit className="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-1 text-xs font-bold text-[#141b3a] dark:text-white">
+                              <span>OMNI Astro</span>
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1d4ed8] dark:text-sky-300">
+                                Open
+                                <ArrowUpRight className="h-3 w-3 transition-transform group-hover/live:translate-x-0.5 group-hover/live:-translate-y-0.5" aria-hidden="true" />
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-snug text-[#475569] dark:text-slate-300">
+                              Global astrology charts, 5 traditions, 26+ languages, and cross-tradition comparison.
+                            </span>
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <p className="text-center text-[11px] font-semibold tracking-wide text-[#52607a] uppercase dark:text-slate-300">
+                    Sign In to Unlock Full Workspace
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(
                     [
                       {
@@ -924,6 +1205,7 @@ export function MessageList({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
 
                 <GuestLockedPanel
@@ -1021,10 +1303,10 @@ export function MessageList({
           onScroll={handleScrollMessages}
           data-testid="chat-scroll-container"
           className={`flex-1 overflow-y-auto ${
-            isCompactLandscape ? 'px-3.5 py-3 sm:px-6' : 'px-3.5 py-5 sm:px-6 sm:py-7 lg:px-10'
+            isCompactLandscape ? 'px-3.5 py-3 sm:px-6' : 'px-3.5 py-5 sm:px-6 sm:py-6 lg:px-10'
           }`}
         >
-          <div className="mx-auto max-w-4xl space-y-6 sm:space-y-7 xl:max-w-[60rem]" role="log" aria-live="polite" aria-label="Chat messages">
+          <div className="mx-auto max-w-3xl space-y-5 sm:space-y-6 xl:max-w-[54rem]" role="log" aria-live="polite" aria-label="Chat messages">
             {hiddenCount > 0 && (
               <div
                 data-testid="earlier-messages-bar"
@@ -1153,6 +1435,37 @@ export function MessageList({
                               className="max-w-[280px] sm:max-w-[320px]"
                             />
                           ))}
+                        </div>
+                      )}
+                      {msg.attachedDocuments && msg.attachedDocuments.length > 0 && (
+                        <div
+                          className="mb-2 flex flex-wrap justify-end gap-1.5"
+                          aria-label="Files attached to message"
+                        >
+                          {msg.attachedDocuments.map((doc) => {
+                            const richDoc = attachedDocById.get(doc.id) ?? doc;
+                            return (
+                              <button
+                                key={doc.id}
+                                type="button"
+                                onClick={() => onPreviewDocument(richDoc)}
+                                title={`Open ${doc.name}`}
+                                className="inline-flex max-w-[240px] items-center gap-1.5 rounded-lg border border-[#d1daf0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#141b3a] shadow-2xs transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70 dark:hover:bg-[#15244d]"
+                              >
+                                <span className="shrink-0 text-[#3730a3] dark:text-indigo-300">
+                                  {doc.source === 'cloud' ? (
+                                    <Cloud className="h-3 w-3" aria-hidden="true" />
+                                  ) : (
+                                    renderCategoryIcon(doc.category, 'h-3 w-3')
+                                  )}
+                                </span>
+                                <span className="truncate">{doc.name}</span>
+                                <span className="shrink-0 rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
+                                  {doc.formatLabel}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                       {msg.text.trim() && (
@@ -1349,14 +1662,14 @@ export function MessageList({
                   key={msg.id}
                   className={
                     hasCardBody
-                      ? 'omni-msg-enter omni-ai-card rounded-2xl px-4 py-4 sm:rounded-3xl sm:px-7 sm:py-6 lg:px-8 lg:py-7'
+                      ? 'omni-msg-enter omni-ai-card rounded-2xl px-4 py-4 sm:px-6 sm:py-5 lg:px-7 lg:py-6'
                       : 'omni-msg-enter'
                   }
                 >
                   {!msg.isError && (readTime?.label || formattedTime || (isStreamingThisMessage && hasCardBody)) && (
                     <div
                       data-testid="assistant-message-header"
-                      className="omni-readtime-header mb-3.5 flex items-center gap-3 select-none sm:mb-4"
+                      className="omni-readtime-header mb-3 flex items-center gap-3 select-none sm:mb-3.5"
                     >
                       {isStreamingThisMessage && !readTime?.label ? (
                         <span className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-[#4338ca] dark:text-indigo-300">
@@ -1532,7 +1845,7 @@ export function MessageList({
                         const isShared = sharedMsgId === msg.id;
                         return (
                           <div
-                            className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-[#e7ecf6] pt-3.5 dark:border-[#1c2c57]"
+                            className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e9eef8]/90 pt-3 dark:border-[#1a2950]"
                             role="toolbar"
                             aria-label="Response actions"
                           >
@@ -1994,42 +2307,6 @@ export function MessageList({
                           <span>{msg.statusMessage || 'Responding…'}</span>
                         </div>
                       )}
-                      {intelligentFollowUps.shouldShow &&
-                        intelligentFollowUps.messageId === msg.id &&
-                        intelligentFollowUps.suggestions.length > 0 && (
-                          <div
-                            data-testid="intelligent-followups"
-                            className="mt-3.5 border-t border-[#e7ecf6] pt-3 dark:border-[#1c2c57]"
-                            aria-label="Suggested next steps"
-                          >
-                            <p className="mb-1.5 text-[11px] font-medium text-[#52607a] dark:text-slate-400">
-                              {intelligentFollowUps.suggestions.length === 1
-                                ? 'Suggested next step'
-                                : 'Suggested next steps'}
-                            </p>
-                            <ul className="space-y-1">
-                              {intelligentFollowUps.suggestions.map((suggestion) => (
-                                <li key={suggestion}>
-                                  <button
-                                    type="button"
-                                    disabled={isLoading}
-                                    onClick={() => {
-                                      if (speakingMsgId) stopReadAloud();
-                                      onSelectQuickPrompt(suggestion);
-                                    }}
-                                    className="group/fq flex w-full items-center justify-between gap-3 rounded-xl border border-transparent px-2.5 py-2 text-left text-[13px] leading-snug text-[#2b364f] transition-all hover:border-[#d5def5] hover:bg-[#eef2ff]/70 hover:text-[#141b3a] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5] dark:text-slate-300 dark:hover:border-indigo-400/25 dark:hover:bg-[#13214a] dark:hover:text-white"
-                                  >
-                                    <span className="min-w-0 flex-1">{suggestion}</span>
-                                    <ArrowUpRight
-                                      className="h-3.5 w-3.5 shrink-0 text-[#8694b0] transition-transform duration-150 group-hover/fq:translate-x-0.5 group-hover/fq:-translate-y-0.5 group-hover/fq:text-[#4f46e5] dark:text-slate-500 dark:group-hover/fq:text-indigo-300"
-                                      aria-hidden="true"
-                                    />
-                                  </button>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
                     </>
                   ) : isStreamingThisMessage && !msg.autonomousTaskId ? (
                     <div

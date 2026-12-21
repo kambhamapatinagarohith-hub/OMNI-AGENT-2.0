@@ -6,6 +6,7 @@ import {
   type DocumentCategory,
   type GeneratedDocumentRecord,
 } from './documentEngineShared.ts';
+import type { AttachedDocument, DocumentCategory as UploadDocCategory, DocumentSource } from './documents.ts';
 
 export type PersistedConversationMessage = ChatMessage;
 
@@ -57,6 +58,7 @@ export interface PersistedConversationRecord {
   idempotencyKey?: string;
   executionState: ConversationExecutionState;
   agentActivities: ConversationAgentActivity[];
+  attachedDocuments?: AttachedDocument[];
   artifacts: ConversationArtifactRef[];
   diagnosticError?: string;
   recoveredFromRestart?: boolean;
@@ -444,6 +446,54 @@ function sanitizeChatGeneratedDocs(raw: unknown): GeneratedDocumentRecord[] | un
   return out.length > 0 ? out : undefined;
 }
 
+function sanitizeChatAttachedDocs(raw: unknown, maxItems = 20, maxTextChars = 24_000): AttachedDocument[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: AttachedDocument[] = [];
+  const validSources = new Set<DocumentSource>(['device', 'cloud', 'workspace_note']);
+  const validCategories = new Set<UploadDocCategory>([
+    'pdf', 'word', 'spreadsheet', 'presentation', 'text', 'code', 'image', 'audio', 'video', 'archive', 'document',
+  ]);
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Partial<AttachedDocument>;
+    const id = typeof d.id === 'string' ? d.id.trim().slice(0, 100) : '';
+    const name = typeof d.name === 'string' ? d.name.trim().slice(0, 160) : '';
+    if (!id || !name) continue;
+    const source: DocumentSource =
+      typeof d.source === 'string' && validSources.has(d.source as DocumentSource)
+        ? (d.source as DocumentSource)
+        : 'device';
+    const category: UploadDocCategory =
+      typeof d.category === 'string' && validCategories.has(d.category as UploadDocCategory)
+        ? (d.category as UploadDocCategory)
+        : 'document';
+    const safeCloudUrl =
+      typeof d.cloudUrl === 'string' && /^https?:\/\//i.test(d.cloudUrl.trim())
+        ? d.cloudUrl.trim().slice(0, 500)
+        : undefined;
+    out.push({
+      id,
+      name,
+      mimeType: typeof d.mimeType === 'string' && d.mimeType.trim() ? d.mimeType.trim().slice(0, 120) : 'application/octet-stream',
+      extension: typeof d.extension === 'string' ? d.extension.trim().slice(0, 20) : '',
+      sizeBytes: typeof d.sizeBytes === 'number' && Number.isFinite(d.sizeBytes) ? Math.max(0, Math.round(d.sizeBytes)) : 0,
+      source,
+      ...(typeof d.cloudProvider === 'string' && d.cloudProvider.trim()
+        ? { cloudProvider: d.cloudProvider.trim().slice(0, 40) as AttachedDocument['cloudProvider'] }
+        : {}),
+      ...(safeCloudUrl ? { cloudUrl: safeCloudUrl } : {}),
+      formatLabel: typeof d.formatLabel === 'string' && d.formatLabel.trim() ? d.formatLabel.trim().slice(0, 24) : 'FILE',
+      category,
+      ...(typeof d.textContent === 'string' && d.textContent.trim()
+        ? { textContent: d.textContent.slice(0, maxTextChars) }
+        : {}),
+      addedAt: toIsoSafe(d.addedAt, new Date().toISOString()),
+    });
+    if (out.length >= maxItems) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function sanitizeChatMessage(raw: unknown): ChatMessage | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Partial<ChatMessage> & { role?: string };
@@ -457,6 +507,7 @@ function sanitizeChatMessage(raw: unknown): ChatMessage | null {
   const text = typeof m.text === 'string' ? m.text.slice(0, MAX_MESSAGE_TEXT_CHARS) : '';
   const createdAt = toIsoSafe(m.createdAt, new Date().toISOString());
   const images = sanitizeChatImages(m.images);
+  const attachedDocuments = sanitizeChatAttachedDocs(m.attachedDocuments, 12, 6_000);
   const generatedDocuments = sanitizeChatGeneratedDocs(m.generatedDocuments);
 
   return {
@@ -465,6 +516,7 @@ function sanitizeChatMessage(raw: unknown): ChatMessage | null {
     text,
     createdAt,
     ...(images ? { images } : {}),
+    ...(attachedDocuments ? { attachedDocuments } : {}),
     ...(generatedDocuments ? { generatedDocuments } : {}),
     ...(typeof m.editedAt === 'string' ? { editedAt: m.editedAt.slice(0, 40) } : {}),
     ...(Array.isArray(m.toolCalls) ? { toolCalls: m.toolCalls.slice(0, 20) } : {}),
@@ -603,6 +655,11 @@ export function sanitizeIncomingConversation(params: {
     agentActivities: Array.isArray(src.agentActivities)
       ? src.agentActivities.slice(0, 40)
       : params.existing?.agentActivities ?? [],
+    ...(Array.isArray(src.attachedDocuments)
+      ? { attachedDocuments: sanitizeChatAttachedDocs(src.attachedDocuments, 40, 40_000) ?? [] }
+      : params.existing?.attachedDocuments
+        ? { attachedDocuments: params.existing.attachedDocuments }
+        : {}),
     artifacts: Array.isArray(src.artifacts)
       ? src.artifacts.slice(0, 30)
       : params.existing?.artifacts ?? [],
@@ -664,6 +721,7 @@ export function toClientChatSession(record: PersistedConversationRecord): ChatSe
     linkedTaskId: record.linkedTaskId,
     executionState: record.executionState,
     ...(record.agentActivities?.length ? { agentActivities: record.agentActivities } : {}),
+    ...(record.attachedDocuments?.length ? { attachedDocuments: record.attachedDocuments } : {}),
     artifacts: record.artifacts,
     diagnosticError: record.diagnosticError,
     completedAt: record.completedAt,
@@ -714,7 +772,30 @@ export function mergeClientAndServerConversations(
     const localMs = Date.parse(existing.updatedAt) || 0;
     const remoteIsNewer = remoteMs >= localMs;
     const isAutonomous = rec.conversationType === 'autonomous';
-    const chosenMessages = isAutonomous
+    const mergeAssetsSafe = <T extends { id: string }>(
+      newerList: T[] | undefined,
+      olderList: T[] | undefined,
+      alwaysUnionIfMissing: boolean
+    ): T[] | undefined => {
+      if (!newerList?.length && !olderList?.length) return undefined;
+      // If the newer side never had the property (undefined, e.g. stripped by older schema/Firestore), restore from older
+      if (newerList === undefined) return olderList?.length ? [...olderList] : undefined;
+      // If equal timestamps or explicitly requested, union-merge so neither side drops unsynced assets
+      if (remoteMs === localMs || alwaysUnionIfMissing) {
+        const map = new Map<string, T>();
+        for (const item of olderList ?? []) {
+          if (item?.id) map.set(item.id, item);
+        }
+        for (const item of newerList) {
+          if (item?.id) map.set(item.id, item);
+        }
+        return map.size > 0 ? [...map.values()] : undefined;
+      }
+      // Strictly newer side explicitly holds an array (including empty/filtered after delete): respect it
+      return newerList.length > 0 ? [...newerList] : undefined;
+    };
+
+    const chosenMessagesRaw = isAutonomous
       ? remoteSession.messages.length >= existing.messages.length || remoteIsNewer
         ? remoteSession.messages
         : existing.messages
@@ -724,6 +805,34 @@ export function mergeClientAndServerConversations(
           : existing.messages
         : existing.messages;
 
+    const alternateMessages = chosenMessagesRaw === remoteSession.messages ? existing.messages : remoteSession.messages;
+    const altById = new Map(alternateMessages.map((m) => [m.id, m]));
+    const chosenMessages = chosenMessagesRaw.map((m) => {
+      const alt = altById.get(m.id);
+      if (!alt) return m;
+      const mergedImages = mergeAssetsSafe(m.images, alt.images, false);
+      const mergedAttached = mergeAssetsSafe(m.attachedDocuments, alt.attachedDocuments, true);
+      const mergedGenDocs = mergeAssetsSafe(m.generatedDocuments, alt.generatedDocuments, false);
+      if (!mergedImages && !mergedAttached && !mergedGenDocs) return m;
+      return {
+        ...m,
+        ...(mergedImages ? { images: mergedImages } : {}),
+        ...(mergedAttached ? { attachedDocuments: mergedAttached } : {}),
+        ...(mergedGenDocs ? { generatedDocuments: mergedGenDocs } : {}),
+      };
+    });
+
+    const mergedSessionDocs = mergeAssetsSafe(
+      remoteIsNewer ? remoteSession.attachedDocuments : existing.attachedDocuments,
+      remoteIsNewer ? existing.attachedDocuments : remoteSession.attachedDocuments,
+      true
+    );
+    const mergedArtifacts = mergeAssetsSafe(
+      remoteIsNewer ? remoteSession.artifacts : existing.artifacts,
+      remoteIsNewer ? existing.artifacts : remoteSession.artifacts,
+      false
+    );
+
     const existingCreatedMs = Date.parse(existing.createdAt) || Date.now();
     const remoteCreatedMs = Date.parse(remoteSession.createdAt) || Date.now();
 
@@ -732,6 +841,8 @@ export function mergeClientAndServerConversations(
       ...remoteSession,
       title: remoteIsNewer || isAutonomous ? remoteSession.title : existing.title,
       messages: chosenMessages,
+      ...(mergedSessionDocs ? { attachedDocuments: mergedSessionDocs } : {}),
+      ...(mergedArtifacts ? { artifacts: mergedArtifacts } : {}),
       pinned: remoteIsNewer ? remoteSession.pinned : existing.pinned,
       projectId: remoteIsNewer ? remoteSession.projectId : existing.projectId,
       createdAt:

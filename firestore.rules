@@ -177,6 +177,7 @@ service cloud.firestore {
           'ownerId',
           'title',
           'pinned',
+          'projectId',
           'messageCount',
           'chunkCount',
           'rollingSummary',
@@ -197,6 +198,7 @@ service cloud.firestore {
         && data.title.size() >= 1
         && data.title.size() <= 160
         && data.pinned is bool
+        && (!('projectId' in data) || data.projectId == null || isValidId(data.projectId))
         && data.messageCount is int
         && data.messageCount >= 0
         && data.messageCount <= 50000
@@ -418,6 +420,122 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserProject(data, pathUid, pathProjectId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'status',
+          'documents',
+          'generatedDocuments',
+          'images',
+          'artifacts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'status',
+          'summary',
+          'documents',
+          'generatedDocuments',
+          'images',
+          'artifacts',
+          'completedAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathProjectId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == pathUid
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.status is string
+        && data.status in ['active', 'completed']
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 1200))
+        && data.documents is list
+        && data.documents.size() <= 20
+        && (data.documents.size() == 0 || data.documents[0] is map)
+        && data.generatedDocuments is list
+        && data.generatedDocuments.size() <= 20
+        && (data.generatedDocuments.size() == 0 || data.generatedDocuments[0] is map)
+        && data.images is list
+        && data.images.size() <= 25
+        && (data.images.size() == 0 || data.images[0] is map)
+        && data.artifacts is list
+        && data.artifacts.size() <= 25
+        && (data.artifacts.size() == 0 || data.artifacts[0] is map)
+        && (!('completedAtIso' in data) || data.completedAtIso == null || (data.completedAtIso is string && data.completedAtIso.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAstroBirthProfile(data, pathUid, pathProfileId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'label',
+          'birthDate',
+          'calendarSystem',
+          'preferredTradition',
+          'preferredLanguage',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'label',
+          'birthDate',
+          'birthTime',
+          'birthPlace',
+          'timezone',
+          'calendarSystem',
+          'preferredTradition',
+          'preferredLanguage',
+          'latitude',
+          'longitude',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathProfileId
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == pathUid
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 80
+        && data.birthDate is string
+        && data.birthDate.size() >= 4
+        && data.birthDate.size() <= 20
+        && (!('birthTime' in data) || (data.birthTime is string && data.birthTime.size() <= 16))
+        && (!('birthPlace' in data) || (data.birthPlace is string && data.birthPlace.size() <= 120))
+        && (!('timezone' in data) || (data.timezone is string && data.timezone.size() <= 64))
+        && data.calendarSystem is string
+        && data.calendarSystem.size() >= 1
+        && data.calendarSystem.size() <= 32
+        && data.preferredTradition is string
+        && data.preferredTradition.size() >= 1
+        && data.preferredTradition.size() <= 64
+        && data.preferredLanguage is string
+        && data.preferredLanguage.size() >= 2
+        && data.preferredLanguage.size() <= 16
+        && (!('latitude' in data) || data.latitude == null || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || data.longitude == null || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. Authoritative Normal Registered User Profiles (Super Admin strictly excluded)
@@ -514,6 +632,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title',
             'pinned',
+            'projectId',
             'messageCount',
             'chunkCount',
             'rollingSummary',
@@ -577,6 +696,88 @@ service cloud.firestore {
             && isValidId(chunkId)
             && isParentUserActive(uid);
         }
+      }
+
+      // 2c. User-Owned Project History & Asset Snapshots (Master Gate checks active parent /users/{uid})
+      match /projects/{projectId} {
+        allow get: if isValidId(uid) && isValidId(projectId) && isOwner(uid) && isParentUserActive(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid && isParentUserActive(uid);
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(projectId)
+          && isValidUserProject(incoming(), uid, projectId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentUserActive(uid);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(projectId)
+          && isValidUserProject(incoming(), uid, projectId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'status',
+            'summary',
+            'documents',
+            'generatedDocuments',
+            'images',
+            'artifacts',
+            'completedAtIso',
+            'updatedAt'
+          ])
+          && isParentUserActive(uid);
+
+        allow delete: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(projectId)
+          && isParentUserActive(uid);
+      }
+
+      // 2d. User-Isolated Private OMNI ASTRO Birth Profiles (Master Gate checks active parent /users/{uid})
+      match /astro_profiles/{profileId} {
+        allow get: if isValidId(uid) && isValidId(profileId) && isOwner(uid) && isParentUserActive(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid && isParentUserActive(uid);
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(profileId)
+          && isValidAstroBirthProfile(incoming(), uid, profileId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentUserActive(uid);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(profileId)
+          && isValidAstroBirthProfile(incoming(), uid, profileId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label',
+            'birthDate',
+            'birthTime',
+            'birthPlace',
+            'timezone',
+            'calendarSystem',
+            'preferredTradition',
+            'preferredLanguage',
+            'latitude',
+            'longitude',
+            'updatedAt'
+          ])
+          && isParentUserActive(uid);
+
+        allow delete: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(profileId)
+          && isParentUserActive(uid);
       }
     }
 

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -6,63 +15,110 @@ import {
   Bell,
   Bot,
   CheckCircle2,
-  FileText,
-  Image as ImageIcon,
+  Compass,
   Info,
-  Layers,
   Loader2,
   Lock,
   Menu,
   MessageSquare,
   Pin,
   Search,
-  Settings,
   UserCheck,
   WifiOff,
   X,
 } from 'lucide-react';
-import { AboutOmniAgentModal } from './components/AboutOmniAgentModal';
+import { OmniAssistantWidget } from './components/OmniAssistantWidget';
+import type { OmniAssistantContextId } from './lib/omniAssistant';
+import { analyzeDocumentFile, saveDocAnalysisToSql } from './lib/studioClient';
 import {
   AuthGateScreen,
   type GuestConversionContextProps,
 } from './components/AuthGateScreen';
 import { AutomationActivityHub } from './components/AutomationActivityHub';
-import {
-  AutomationDashboardModal,
-  type CreateScheduleFormPayload,
-  type DashboardTab,
+import type {
+  CreateScheduleFormPayload,
+  DashboardTab,
 } from './components/AutomationDashboardModal';
 import {
   Composer,
   type ComposerMediaMode,
   type ExecutionMode,
 } from './components/Composer';
-import {
-  DeleteConfirmationModal,
-  type DeleteCreationTarget,
-} from './components/DeleteConfirmationModal';
-import { DocumentLibraryModal } from './components/DocumentLibraryModal';
-import { DocumentPreviewModal } from './components/DocumentPreviewModal';
-import { DocumentStudioModal } from './components/DocumentStudioModal';
-import { DocumentStudioWorkspace } from './components/DocumentStudioWorkspace';
+import type { DeleteCreationTarget } from './components/DeleteConfirmationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import {
-  GuestConversionModal,
-  GuestLockedPanel,
-} from './components/GuestConversionModal';
-import { ImageStudioWorkspace } from './components/ImageStudioWorkspace';
+import { GuestLockedPanel } from './components/GuestConversionModal';
 import { MessageList } from './components/MessageList';
-import { MyCreationsWorkspace } from './components/MyCreationsWorkspace';
 import { OmniAgentLogo } from './components/OmniAgentLogo';
-import { OperatorAuthModal } from './components/OperatorAuthModal';
 import { RoleContextBanner } from './components/RoleContextBanner';
 import { Sidebar } from './components/Sidebar';
 import { UnifiedStatusBadge } from './components/UnifiedStatusBadge';
-import { UserSettingsModal } from './components/UserSettingsModal';
-import {
-  VoiceConversationModal,
-  type VoiceTranscriptTurn,
-} from './components/VoiceConversationModal';
+import type { VoiceTranscriptTurn } from './components/VoiceConversationModal';
+
+// Code-split heavy studios and on-demand modals so initial load stays ultra-fast.
+const AudioStudioWorkspace = lazy(() =>
+  import('./components/AudioStudioWorkspace').then((m) => ({ default: m.AudioStudioWorkspace }))
+);
+const ThreeStudioWorkspace = lazy(() =>
+  import('./components/ThreeStudioWorkspace').then((m) => ({ default: m.ThreeStudioWorkspace }))
+);
+const DocumentStudioWorkspace = lazy(() =>
+  import('./components/DocumentStudioWorkspace').then((m) => ({ default: m.DocumentStudioWorkspace }))
+);
+const ImageStudioWorkspace = lazy(() =>
+  import('./components/ImageStudioWorkspace').then((m) => ({ default: m.ImageStudioWorkspace }))
+);
+const MyCreationsWorkspace = lazy(() =>
+  import('./components/MyCreationsWorkspace').then((m) => ({ default: m.MyCreationsWorkspace }))
+);
+const OmniAstroWorkspace = lazy(() =>
+  import('./components/OmniAstroWorkspace').then((m) => ({ default: m.OmniAstroWorkspace }))
+);
+const ProjectHistoryModal = lazy(() =>
+  import('./components/ProjectHistoryModal').then((m) => ({ default: m.ProjectHistoryModal }))
+);
+const AboutOmniAgentModal = lazy(() =>
+  import('./components/AboutOmniAgentModal').then((m) => ({ default: m.AboutOmniAgentModal }))
+);
+const AutomationDashboardModal = lazy(() =>
+  import('./components/AutomationDashboardModal').then((m) => ({ default: m.AutomationDashboardModal }))
+);
+const DeleteConfirmationModal = lazy(() =>
+  import('./components/DeleteConfirmationModal').then((m) => ({ default: m.DeleteConfirmationModal }))
+);
+const DocumentLibraryModal = lazy(() =>
+  import('./components/DocumentLibraryModal').then((m) => ({ default: m.DocumentLibraryModal }))
+);
+const DocumentPreviewModal = lazy(() =>
+  import('./components/DocumentPreviewModal').then((m) => ({ default: m.DocumentPreviewModal }))
+);
+const DocumentStudioModal = lazy(() =>
+  import('./components/DocumentStudioModal').then((m) => ({ default: m.DocumentStudioModal }))
+);
+const GuestConversionModal = lazy(() =>
+  import('./components/GuestConversionModal').then((m) => ({ default: m.GuestConversionModal }))
+);
+const OperatorAuthModal = lazy(() =>
+  import('./components/OperatorAuthModal').then((m) => ({ default: m.OperatorAuthModal }))
+);
+const UserSettingsModal = lazy(() =>
+  import('./components/UserSettingsModal').then((m) => ({ default: m.UserSettingsModal }))
+);
+const VoiceConversationModal = lazy(() =>
+  import('./components/VoiceConversationModal').then((m) => ({ default: m.VoiceConversationModal }))
+);
+
+function StudioLoadingFallback({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-1 flex-col items-center justify-center gap-2.5 p-6 text-slate-500 dark:text-slate-400"
+    >
+      <Loader2 className="h-5 w-5 animate-spin text-indigo-500 dark:text-sky-400" aria-hidden="true" />
+      <span className="text-xs font-medium tracking-wide">{label}</span>
+    </div>
+  );
+}
 import type { GeneratedOutputArtifact, MemoryEntry } from './lib/autonomous';
 import { STATUS_TONE_STYLES, type SemanticStatusTone } from './lib/statusTone';
 import {
@@ -78,6 +134,7 @@ import {
   deleteNotificationItem,
   deleteOwnAccount,
   deletePersistedConversation,
+  deletePersistedProject,
   deleteScheduledAutomation,
   deleteWorkspaceMemory,
   downloadGeneratedArtifact,
@@ -87,6 +144,8 @@ import {
   fetchDashboardSnapshot,
   fetchPersistedConversationById,
   fetchPersistedConversations,
+  fetchPersistedProjects,
+  upsertPersistedProject,
   fetchSystemDiagnostics,
   fetchUserPreferences,
   generateImageApi,
@@ -150,6 +209,7 @@ import { buildAutomationActivityRecords } from './lib/automationActivity';
 import {
   fetchConversationChunksFromFirestore,
   fetchConversationsFromFirestore,
+  fetchProjectsFromFirestore,
   reconcileFirebaseUserProfile,
   subscribeFirebaseAuthState,
 } from './lib/firebaseIdentity';
@@ -187,8 +247,12 @@ import {
 import { resolveThinkingMode, type ThinkingMode } from './lib/intelligenceEngine';
 import {
   addDocumentsToProject,
+  addDocumentsToSession,
   assignSessionProject,
+  buildConversationSyncFingerprint,
+  buildProjectSyncFingerprint,
   clearScopedSessionsStorage,
+  completeProject,
   createEmptySession,
   createProject,
   deleteProject,
@@ -198,15 +262,20 @@ import {
   loadSessionsFromStorage,
   partitionSessions,
   removeDocumentFromProject,
+  removeDocumentFromSession,
+  reopenProject,
   saveActiveSessionId,
   saveProjectsToStorage,
   saveSessionsToStorage,
   searchSessions,
+  snapshotProjectAssets,
   toggleSessionPin,
+  updateProjectMeta,
   upsertSessionMessages,
   type ChatSession,
   type ProjectItem,
 } from './lib/sessions';
+import { mergeClientAndServerProjects } from './lib/projectPersistence';
 import { parseSseBuffer } from './lib/sse';
 import {
   createDefaultThemePreference,
@@ -416,6 +485,7 @@ export default function App() {
   const loadedScopeRef = useRef<string | null>(null);
   const themeSaveSeqRef = useRef(0);
   const syncedConvFingerprintsRef = useRef<Map<string, string>>(new Map());
+  const syncedProjFingerprintsRef = useRef<Map<string, string>>(new Map());
   const welcomeImageInputRef = useRef<HTMLInputElement | null>(null);
 
   const isGuestUser = Boolean(
@@ -441,8 +511,13 @@ export default function App() {
     }>;
   } | null>(null);
 
-  // Workspace & Studio states (Chat | Document Studio | Image Studio | My Creations)
-  const [workspaceView, setWorkspaceView] = useState<'chat' | 'documents' | 'images' | 'creations'>('chat');
+  // Workspace & Studio states (Chat | Document Studio | Image Studio | Audio & Live | 3D Studio | My Creations | OMNI ASTRO)
+  const [workspaceView, setWorkspaceView] = useState<
+    'chat' | 'documents' | 'images' | 'audio' | 'scenes3d' | 'creations' | 'astro'
+  >('chat');
+  const [projectHistoryId, setProjectHistoryId] = useState<string | null>(null);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [isAnalyzingDoc, setIsAnalyzingDoc] = useState(false);
   const [inspectedDocument, setInspectedDocument] = useState<GeneratedDocumentRecord | null>(null);
   const [studioDocuments, setStudioDocuments] = useState<GeneratedDocumentRecord[]>([]);
   const [removedDocIds, setRemovedDocIds] = useState<string[]>([]);
@@ -764,8 +839,13 @@ export default function App() {
   );
 
   const activeDocuments = useMemo(
-    () => (activeProject ? activeProject.documents ?? [] : workspaceDocuments),
-    [activeProject, workspaceDocuments]
+    () =>
+      activeProject
+        ? activeProject.documents ?? []
+        : activeSession?.attachedDocuments && activeSession.attachedDocuments.length > 0
+          ? activeSession.attachedDocuments
+          : workspaceDocuments,
+    [activeProject, activeSession?.attachedDocuments, workspaceDocuments]
   );
 
   const searchResults = useMemo(
@@ -950,9 +1030,7 @@ export default function App() {
       const { conversations } = await fetchPersistedConversations(150);
       if (conversations.length > 0) {
         for (const rec of conversations) {
-          const lastMsg = rec.messages[rec.messages.length - 1];
-          const fp = `${rec.updatedAt}|${rec.messages.length}|${lastMsg?.text.length ?? 0}|${rec.title}|${rec.pinned}|${rec.projectId ?? ''}`;
-          syncedConvFingerprintsRef.current.set(rec.id, fp);
+          syncedConvFingerprintsRef.current.set(rec.id, buildConversationSyncFingerprint(rec));
         }
         setSessions((prev) => mergeClientAndServerConversations(prev, conversations));
         return;
@@ -976,12 +1054,61 @@ export default function App() {
     } catch {
       // Non-blocking best-effort ACPRS/Firestore hydration
     }
+    try {
+      const { projects: remoteProjects } = await fetchPersistedProjects(200);
+      if (remoteProjects.length > 0) {
+        for (const rec of remoteProjects) {
+          syncedProjFingerprintsRef.current.set(
+            rec.id,
+            buildProjectSyncFingerprint({
+              id: rec.id,
+              name: rec.name,
+              status: rec.status,
+              summary: rec.summary,
+              createdAt: rec.createdAt,
+              updatedAt: rec.updatedAt,
+              completedAt: rec.completedAt,
+              documents: rec.documents,
+              generatedDocuments: rec.generatedDocuments,
+              images: rec.images,
+              artifacts: rec.artifacts,
+            })
+          );
+        }
+        setProjects((prev) => mergeClientAndServerProjects(prev, remoteProjects));
+        return;
+      }
+      const cloudProjects = await fetchProjectsFromFirestore(80).catch(() => []);
+      if (cloudProjects.length > 0) {
+        setProjects((prev) => {
+          const byId = new Map(prev.map((p) => [p.id, p]));
+          for (const cp of cloudProjects) {
+            const existing = byId.get(cp.id);
+            if (
+              !existing ||
+              (Date.parse(cp.updatedAt ?? cp.createdAt) || 0) >
+                (Date.parse(existing.updatedAt ?? existing.createdAt) || 0)
+            ) {
+              byId.set(cp.id, cp);
+            }
+          }
+          return [...byId.values()].sort(
+            (a, b) =>
+              (Date.parse(b.completedAt ?? b.updatedAt ?? b.createdAt) || 0) -
+              (Date.parse(a.completedAt ?? a.updatedAt ?? a.createdAt) || 0)
+          );
+        });
+      }
+    } catch {
+      // Non-blocking best-effort project history hydration
+    }
   }, [isGuestUser]);
 
   // Hydrate server-persisted ACPRS conversations on registered sign-in
   useEffect(() => {
     if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) {
       syncedConvFingerprintsRef.current.clear();
+      syncedProjFingerprintsRef.current.clear();
       return;
     }
     syncedConvFingerprintsRef.current.clear();
@@ -999,8 +1126,7 @@ export default function App() {
     if (!hasInMemoryAuthToken()) return;
     const current = sessions.find((s) => s.id === activeSessionId);
     if (!current || current.messages.length === 0) return;
-    const lastMsg = current.messages[current.messages.length - 1];
-    const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
+    const fp = buildConversationSyncFingerprint(current);
     if (syncedConvFingerprintsRef.current.get(current.id) === fp) return;
 
     const timer = setTimeout(() => {
@@ -1023,8 +1149,7 @@ export default function App() {
       if (loadedScopeRef.current !== userScope || isGuestUserRef.current || !hasInMemoryAuthToken()) return;
       const current = sessions.find((s) => s.id === activeSessionId);
       if (!current || current.messages.length === 0) return;
-      const lastMsg = current.messages[current.messages.length - 1];
-      const fp = `${current.updatedAt}|${current.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${current.title}|${current.pinned}|${current.projectId ?? ''}`;
+      const fp = buildConversationSyncFingerprint(current);
       if (syncedConvFingerprintsRef.current.get(current.id) === fp) return;
       void upsertPersistedConversation(current)
         .then(() => {
@@ -1057,7 +1182,20 @@ export default function App() {
   useEffect(() => {
     if (!userScope || isGuestUser || loadedScopeRef.current !== userScope) return;
     saveProjectsToStorage(projects, userScope);
-  }, [projects, userScope, isGuestUser]);
+    if (!hasInMemoryAuthToken()) return;
+    const timer = window.setTimeout(() => {
+      for (const proj of projects) {
+        const snapped = snapshotProjectAssets(proj, sessions);
+        const fp = buildProjectSyncFingerprint(snapped);
+        if (syncedProjFingerprintsRef.current.get(proj.id) === fp) continue;
+        syncedProjFingerprintsRef.current.set(proj.id, fp);
+        void upsertPersistedProject(snapped).catch(() => {
+          syncedProjFingerprintsRef.current.delete(proj.id);
+        });
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [projects, sessions, userScope, isGuestUser]);
 
   useEffect(() => {
     saveCloudLibraryToStorage(cloudLibrary);
@@ -1118,9 +1256,13 @@ export default function App() {
   }, []);
 
   const handleSelectWorkspaceView = useCallback(
-    (nextView: 'chat' | 'documents' | 'images' | 'creations') => {
+    (nextView: 'chat' | 'documents' | 'images' | 'audio' | 'scenes3d' | 'creations' | 'astro') => {
       if (nextView === 'chat') {
         setWorkspaceView('chat');
+        return;
+      }
+      if (nextView === 'audio' || nextView === 'scenes3d' || nextView === 'astro') {
+        setWorkspaceView(nextView);
         return;
       }
       const capMap: Record<
@@ -1139,13 +1281,40 @@ export default function App() {
       }
       setWorkspaceView(nextView);
     },
-    [authStatus.user, openGuestConversion]
+    [authStatus.user, isGuestUser, openGuestConversion]
+  );
+
+  const handleQuickAnalyzeDocument = useCallback(
+    async (file: File) => {
+      setIsAnalyzingDoc(true);
+      showNotice('info', `Analyzing ${file.name}…`);
+      try {
+        const result = await analyzeDocumentFile(file);
+        void saveDocAnalysisToSql({
+          fileName: result.fileName,
+          mimeType: result.mimeType,
+          prompt: result.prompt,
+          summary: result.summary,
+          keyPoints: result.keyPoints,
+        }).catch(() => undefined);
+        const messageText = `Analyzed **${result.fileName}** (${result.modelUsed}):\n\n${result.summary}\n\nWhat follow-up questions would you like to ask about this document?`;
+        setWorkspaceView('chat');
+        setInput(messageText);
+        showNotice('success', `Analysis ready for ${file.name}.`);
+      } catch (err) {
+        const friendly = toUserFriendlyError(err, { context: 'upload' });
+        showNotice('error', friendly.message);
+      } finally {
+        setIsAnalyzingDoc(false);
+      }
+    },
+    [showNotice]
   );
 
   // Enforce public-overview-only isolation for guests (including direct URL / deep-link checks)
   useEffect(() => {
     if (!isGuestUser) return;
-    setWorkspaceView('chat');
+    setWorkspaceView((prev) => (prev === 'audio' || prev === 'scenes3d' || prev === 'astro' ? prev : 'chat'));
     setExecutionMode('chat');
     setComposerMediaMode('text');
     setIsDashboardOpen(false);
@@ -1488,7 +1657,9 @@ export default function App() {
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
       const docsForTarget = targetProjectId
         ? projects.find((p) => p.id === targetProjectId)?.documents ?? []
-        : workspaceDocuments;
+        : sessions.find((s) => s.id === targetSessionId)?.attachedDocuments?.length
+          ? sessions.find((s) => s.id === targetSessionId)?.attachedDocuments ?? []
+          : workspaceDocuments;
       const nonErrorHistory = historyMessages.filter((m) => !m.isError);
       const latestTurnMediaIds: string[] = [];
       for (let i = nonErrorHistory.length - 1; i >= 0 && latestTurnMediaIds.length < 4; i -= 1) {
@@ -2294,12 +2465,26 @@ export default function App() {
     }
 
     const attachedImgs = [...pendingImages];
+    const messageAttachedDocs: AttachedDocument[] = activeDocuments.map((doc) => ({
+      id: doc.id,
+      name: doc.name,
+      mimeType: doc.mimeType,
+      extension: doc.extension,
+      sizeBytes: doc.sizeBytes,
+      source: doc.source,
+      ...(doc.cloudProvider ? { cloudProvider: doc.cloudProvider } : {}),
+      ...(doc.cloudUrl ? { cloudUrl: doc.cloudUrl } : {}),
+      formatLabel: doc.formatLabel,
+      category: doc.category,
+      addedAt: doc.addedAt,
+    }));
     const userMsg: ChatMessage = {
       id: generateMessageId(),
       role: 'user',
-      text: trimmed || 'Analyze the attached image.',
+      text: trimmed || (attachedImgs.length > 0 ? 'Analyze the attached image.' : 'Analyze the attached files.'),
       createdAt: new Date().toISOString(),
       ...(attachedImgs.length > 0 ? { images: attachedImgs } : {}),
+      ...(messageAttachedDocs.length > 0 ? { attachedDocuments: messageAttachedDocs } : {}),
     };
 
     const nextMessages = [...messages, userMsg];
@@ -2504,9 +2689,11 @@ export default function App() {
   };
 
   const handleNewChat = (projectId: string | null = null) => {
+    setHeaderPanel(null);
+    setIsMobileSidebarOpen(false);
+    setWorkspaceView('chat');
     if (isLoading) return;
     if (isGuestUser) {
-      setWorkspaceView('chat');
       setInput('');
       return;
     }
@@ -2522,8 +2709,27 @@ export default function App() {
     setSessions((prev) => [fresh, ...prev]);
     setActiveSessionId(fresh.id);
     setInput('');
-    setWorkspaceView('chat');
   };
+
+  const handleReturnHome = useCallback(() => {
+    setHeaderPanel(null);
+    setIsMobileSidebarOpen(false);
+    setInspectedDocument(null);
+    setWorkspaceView('chat');
+    if (isGuestUser || isLoading) return;
+    const reusableEmpty = sessions.find(
+      (s) => s.messages.length === 0 && !s.pinned && s.projectId === null
+    );
+    if (reusableEmpty) {
+      setActiveSessionId(reusableEmpty.id);
+      setInput('');
+      return;
+    }
+    const fresh = createEmptySession(null);
+    setSessions((prev) => [fresh, ...prev]);
+    setActiveSessionId(fresh.id);
+    setInput('');
+  }, [isGuestUser, isLoading, sessions]);
 
   const handleHydrateAutomationConversation = useCallback(
     async (sessionId: string): Promise<PersistedConversationRecord | null> => {
@@ -2613,8 +2819,7 @@ export default function App() {
 
   const syncSessionMutation = (updatedSession: ChatSession | undefined) => {
     if (!updatedSession || updatedSession.messages.length === 0 || !hasInMemoryAuthToken() || isGuestUser) return;
-    const lastMsg = updatedSession.messages[updatedSession.messages.length - 1];
-    const fp = `${updatedSession.updatedAt}|${updatedSession.messages.length}|${lastMsg?.text.length ?? 0}|${lastMsg?.images?.length ?? 0}|${updatedSession.title}|${updatedSession.pinned}|${updatedSession.projectId ?? ''}`;
+    const fp = buildConversationSyncFingerprint(updatedSession);
     syncedConvFingerprintsRef.current.delete(updatedSession.id);
     void upsertPersistedConversation(updatedSession)
       .then(() => {
@@ -2681,10 +2886,51 @@ export default function App() {
     }
   };
 
+  const handleCompleteProject = useCallback(
+    (projectId: string, summary?: string) => {
+      setProjects((prev) => {
+        const next = completeProject(prev, sessions, projectId, summary);
+        const target = next.find((p) => p.id === projectId);
+        if (target && !isGuestUser && hasInMemoryAuthToken()) {
+          syncedProjFingerprintsRef.current.delete(projectId);
+          void upsertPersistedProject(target).catch(() => {});
+        }
+        return next;
+      });
+      showNotice('success', 'Project completed and saved with all assets in Project history.');
+    },
+    [sessions, isGuestUser, showNotice]
+  );
+
+  const handleReopenProject = useCallback(
+    (projectId: string) => {
+      setProjects((prev) => {
+        const next = reopenProject(prev, projectId);
+        const target = next.find((p) => p.id === projectId);
+        if (target && !isGuestUser && hasInMemoryAuthToken()) {
+          syncedProjFingerprintsRef.current.delete(projectId);
+          void upsertPersistedProject(target).catch(() => {});
+        }
+        return next;
+      });
+      showNotice('info', 'Project moved back to active projects.');
+    },
+    [isGuestUser, showNotice]
+  );
+
+  const handleUpdateProjectSummary = useCallback((projectId: string, summary: string) => {
+    setProjects((prev) => updateProjectMeta(prev, projectId, { summary }));
+  }, []);
+
   const handleDeleteProject = (projectId: string) => {
     const result = deleteProject(projects, sessions, projectId);
     setProjects(result.projects);
     setSessions(result.sessions);
+    if (projectHistoryId === projectId) setProjectHistoryId(null);
+    syncedProjFingerprintsRef.current.delete(projectId);
+    if (!isGuestUser && hasInMemoryAuthToken()) {
+      void deletePersistedProject(projectId).catch(() => {});
+    }
   };
 
   const handleAttachDocsForTarget = (
@@ -2700,10 +2946,22 @@ export default function App() {
       return;
     }
     if (target === 'workspace') {
-      setWorkspaceDocuments((prev) => {
-        const ids = new Set(prev.map((d) => d.id));
-        return [...prev, ...docs.filter((d) => !ids.has(d.id))];
-      });
+      const targetId = activeSession?.id ?? activeSessionId;
+      if (targetId && !isGuestUser) {
+        setSessions((prev) => {
+          const next = addDocumentsToSession(prev, targetId, docs);
+          const changed = next.find((s) => s.id === targetId);
+          if (changed && changed.messages.length > 0) {
+            syncSessionMutation(changed);
+          }
+          return next;
+        });
+      } else {
+        setWorkspaceDocuments((prev) => {
+          const ids = new Set(prev.map((d) => d.id));
+          return [...prev, ...docs.filter((d) => !ids.has(d.id))];
+        });
+      }
       return;
     }
     setProjects((prev) => addDocumentsToProject(prev, target, docs));
@@ -2712,6 +2970,16 @@ export default function App() {
   const handleRemoveActiveDocument = (documentId: string) => {
     if (activeProject) {
       setProjects((prev) => removeDocumentFromProject(prev, activeProject.id, documentId));
+    } else if (activeSession?.attachedDocuments?.some((d) => d.id === documentId)) {
+      const targetId = activeSession.id;
+      setSessions((prev) => {
+        const next = removeDocumentFromSession(prev, targetId, documentId);
+        const changed = next.find((s) => s.id === targetId);
+        if (changed && changed.messages.length > 0) {
+          syncSessionMutation(changed);
+        }
+        return next;
+      });
     } else {
       setWorkspaceDocuments((prev) => prev.filter((d) => d.id !== documentId));
     }
@@ -2730,12 +2998,12 @@ export default function App() {
       return stagedProjectDocs.map((d) => d.id);
     }
     if (docModalState.target === 'workspace') {
-      return workspaceDocuments.map((d) => d.id);
+      return activeDocuments.map((d) => d.id);
     }
     return (
       projects.find((p) => p.id === docModalState.target)?.documents?.map((d) => d.id) ?? []
     );
-  }, [docModalState.target, stagedProjectDocs, workspaceDocuments, projects]);
+  }, [docModalState.target, stagedProjectDocs, activeDocuments, projects]);
 
   const modalProjectName = useMemo(() => {
     if (docModalState.target === 'staged') return 'New Project';
@@ -3036,6 +3304,7 @@ export default function App() {
           onChangeWorkspaceView={handleSelectWorkspaceView}
           onRequestGuestConversion={openGuestConversion}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
+          onGoHome={handleReturnHome}
           onNewChat={handleNewChat}
           onSelectSession={handleSelectSession}
           onTogglePinSession={handleTogglePinSession}
@@ -3054,6 +3323,9 @@ export default function App() {
             setDocModalState({ isOpen: true, target: mode, tab });
           }}
           onCreateProject={handleCreateProject}
+          onCompleteProject={handleCompleteProject}
+          onReopenProject={handleReopenProject}
+          onOpenProjectHistory={(projectId) => setProjectHistoryId(projectId)}
           onDeleteProject={handleDeleteProject}
           onOpenAbout={() => setIsAboutOpen(true)}
           onOpenSettings={() => {
@@ -3112,18 +3384,15 @@ export default function App() {
 
             <button
               type="button"
-              disabled={isLoading}
-              onClick={() => {
-                if (isGuestUser) {
-                  setWorkspaceView('chat');
-                  return;
-                }
-                handleNewChat();
-              }}
-              aria-label="OMNI 2.0 home"
-              title="OMNI 2.0"
+              onClick={handleReturnHome}
+              aria-label="Return to home page"
+              title={workspaceView !== 'chat' ? 'Return to home page' : 'OMNI 2.0 home'}
               data-testid="header-brand-logo"
-              className="omni-logo-badge omni-logo-sheen group inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-1 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-10 sm:w-10"
+              className={`omni-logo-badge omni-logo-sheen group inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-1 transition-all duration-150 hover:scale-[1.03] active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-10 sm:w-10 ${
+                workspaceView !== 'chat'
+                  ? 'ring-2 ring-indigo-500/45 ring-offset-2 ring-offset-white dark:ring-sky-400/50 dark:ring-offset-[#040a18]'
+                  : ''
+              }`}
             >
               <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_8px_rgba(37,99,235,0.45)] transition-transform duration-200 group-hover:scale-105" />
             </button>
@@ -3199,26 +3468,24 @@ export default function App() {
               </button>
             )}
 
-            {screenFrame.effectiveWidth >= 640 && (
-              <button
-                type="button"
-                data-testid="open-settings-btn"
-                onClick={() => {
-                  setHeaderPanel(null);
-                  if (isGuestUser) {
-                    openGuestConversion('account_settings');
-                    return;
-                  }
-                  setIsSettingsOpen(true);
-                }}
-                aria-label="Open user settings"
-                aria-haspopup="dialog"
-                title={`Settings · Appearance (${themeEvaluation.statusLabel})`}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-200/60 hover:text-slate-900 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-              >
-                <Settings className="h-[17px] w-[17px]" aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="open-omni-assistant-btn"
+              onClick={() => {
+                setHeaderPanel(null);
+                setIsAssistantOpen((v) => !v);
+              }}
+              aria-label="Open OMNI AI"
+              aria-expanded={isAssistantOpen}
+              title="OMNI AI"
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+                isAssistantOpen
+                  ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                  : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white'
+              }`}
+            >
+              <Compass className="h-[17px] w-[17px]" aria-hidden="true" />
+            </button>
 
             {/* Clean hairline divider separating utility icons from workspace controls */}
             <span
@@ -3335,8 +3602,8 @@ export default function App() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  aria-label="Search conversations"
-                  placeholder="Search chats by title or message..."
+                  aria-label="Search conversations and assets"
+                  placeholder="Search chats, files, images..."
                   autoFocus
                   className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-[#1e3a6d] dark:bg-[#0c1b36] dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-sky-400 dark:focus:bg-[#0e2144]"
                 />
@@ -3617,51 +3884,6 @@ export default function App() {
             );
           })()}
 
-          {/* Workspace Switcher Bar: AI Chat | Document Studio | Image Studio | My Creations */}
-          <nav
-            aria-label="Primary workspace navigation"
-            className="flex shrink-0 items-center justify-between gap-2 border-b border-[#dce3f2] bg-white/80 px-3 py-1.5 backdrop-blur-xs sm:px-6 dark:border-[#1d2d57] dark:bg-[#081127]/90"
-          >
-            <div
-              role="tablist"
-              aria-label="Workspace mode"
-              className="grid w-full grid-cols-4 gap-1 rounded-xl border border-[#cfd8ec] bg-[#f4f7fe] p-0.5 sm:inline-flex sm:w-auto dark:border-[#233768] dark:bg-[#0c1631]"
-            >
-              {(
-                [
-                  { id: 'chat', label: 'AI Chat', mobileLabel: 'Chat', icon: MessageSquare, testId: 'workspace-tab-chat' },
-                  { id: 'documents', label: 'Document Studio', mobileLabel: 'Docs', icon: FileText, testId: 'workspace-tab-documents' },
-                  { id: 'images', label: 'Image Studio', mobileLabel: 'Images', icon: ImageIcon, testId: 'workspace-tab-images' },
-                  { id: 'creations', label: 'My Creations', mobileLabel: 'Library', icon: Layers, testId: 'workspace-tab-creations' },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = workspaceView === tab.id && (!isGuestUser || tab.id === 'chat');
-                const lockedForGuest = isGuestUser && tab.id !== 'chat';
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    data-testid={tab.testId}
-                    aria-selected={active}
-                    onClick={() => handleSelectWorkspaceView(tab.id)}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
-                      active
-                        ? 'omni-btn-primary text-white shadow-2xs'
-                        : 'text-[#475569] hover:bg-white hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#14234a] dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="sm:hidden">{tab.mobileLabel}</span>
-                    <span className="hidden sm:inline">{tab.label}</span>
-                    {lockedForGuest && <Lock className="h-3 w-3 shrink-0 opacity-65" aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
-
           <input
             ref={welcomeImageInputRef}
             type="file"
@@ -3676,7 +3898,11 @@ export default function App() {
             className="hidden"
           />
 
-          {isGuestUser && workspaceView !== 'chat' ? (
+          {isGuestUser &&
+          workspaceView !== 'chat' &&
+          workspaceView !== 'audio' &&
+          workspaceView !== 'scenes3d' &&
+          workspaceView !== 'astro' ? (
             <div className="flex flex-1 items-center justify-center p-6">
               <div className="w-full max-w-lg">
                 <GuestLockedPanel
@@ -3694,86 +3920,134 @@ export default function App() {
             </div>
           ) : workspaceView === 'documents' ? (
             <ErrorBoundary variant="section" sectionName="Document Studio">
-              <DocumentStudioWorkspace
-                refreshSignal={studioDocsRefreshSignal}
-                externalCreatedDocs={studioDocuments}
-                removedDocIds={removedDocIds}
-                onInspectDocument={(doc) => setInspectedDocument(doc)}
-                onDocumentsCreated={(docs) => {
-                  setRemovedDocIds((prev) =>
-                    prev.filter((id) => !docs.some((doc) => doc.id === id))
-                  );
-                  setStudioDocuments((prev) => {
-                    const map = new Map(prev.map((d) => [d.id, d]));
-                    for (const d of docs) map.set(d.id, d);
-                    return [...map.values()];
-                  });
-                  setCreationsRefreshSignal((n) => n + 1);
-                }}
-                onRenameDocument={(doc, newTitle) =>
-                  handleRenameAsset('document', doc.id, newTitle)
-                }
-                onDeleteDocument={(doc) =>
-                  requestDeleteAssets([{ kind: 'document', id: doc.id, title: doc.title }])
-                }
-                onNotify={(tone, message) => showNotice(tone, message)}
-                onRequestGuestConversion={(reason) => openGuestConversion(reason)}
-              />
+              <Suspense fallback={<StudioLoadingFallback label="Opening Document Studio…" />}>
+                <DocumentStudioWorkspace
+                  refreshSignal={studioDocsRefreshSignal}
+                  externalCreatedDocs={studioDocuments}
+                  removedDocIds={removedDocIds}
+                  onInspectDocument={(doc) => setInspectedDocument(doc)}
+                  onDocumentsCreated={(docs) => {
+                    setRemovedDocIds((prev) =>
+                      prev.filter((id) => !docs.some((doc) => doc.id === id))
+                    );
+                    setStudioDocuments((prev) => {
+                      const map = new Map(prev.map((d) => [d.id, d]));
+                      for (const d of docs) map.set(d.id, d);
+                      return [...map.values()];
+                    });
+                    setCreationsRefreshSignal((n) => n + 1);
+                  }}
+                  onRenameDocument={(doc, newTitle) =>
+                    handleRenameAsset('document', doc.id, newTitle)
+                  }
+                  onDeleteDocument={(doc) =>
+                    requestDeleteAssets([{ kind: 'document', id: doc.id, title: doc.title }])
+                  }
+                  onNotify={(tone, message) => showNotice(tone, message)}
+                  onRequestGuestConversion={(reason) => openGuestConversion(reason)}
+                />
+              </Suspense>
             </ErrorBoundary>
           ) : workspaceView === 'images' ? (
             <ErrorBoundary variant="section" sectionName="Image Studio">
-              <ImageStudioWorkspace
-                images={allWorkspaceImages}
-                aspectRatio={imageAspectRatio}
-                onChangeAspectRatio={setImageAspectRatio}
-                quality={imageQuality}
-                onChangeQuality={setImageQuality}
-                initialEditImage={editingSourceImage}
-                onClearInitialEditImage={() => setEditingSourceImage(null)}
-                onImageProduced={(img) => {
-                  setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
-                  setCreationsRefreshSignal((n) => n + 1);
-                }}
-                onRenameImage={(img, newTitle) =>
-                  handleRenameAsset('image', img.id, newTitle)
-                }
-                onRegenerateImage={(img) => handleRegenerateImageAsset(img)}
-                onDeleteImage={(img) =>
-                  requestDeleteAssets([
-                    {
-                      kind: 'image',
-                      id: img.id,
-                      title: img.title || img.fileName || img.prompt || 'Generated Image',
-                    },
-                  ])
-                }
-                onNotify={(tone, message) => showNotice(tone, message)}
-                onRequestGuestConversion={(reason) => openGuestConversion(reason)}
-              />
+              <Suspense fallback={<StudioLoadingFallback label="Opening Image Studio…" />}>
+                <ImageStudioWorkspace
+                  images={allWorkspaceImages}
+                  aspectRatio={imageAspectRatio}
+                  onChangeAspectRatio={setImageAspectRatio}
+                  quality={imageQuality}
+                  onChangeQuality={setImageQuality}
+                  initialEditImage={editingSourceImage}
+                  onClearInitialEditImage={() => setEditingSourceImage(null)}
+                  onImageProduced={(img) => {
+                    setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
+                    setCreationsRefreshSignal((n) => n + 1);
+                  }}
+                  onRenameImage={(img, newTitle) =>
+                    handleRenameAsset('image', img.id, newTitle)
+                  }
+                  onRegenerateImage={(img) => handleRegenerateImageAsset(img)}
+                  onDeleteImage={(img) =>
+                    requestDeleteAssets([
+                      {
+                        kind: 'image',
+                        id: img.id,
+                        title: img.title || img.fileName || img.prompt || 'Generated Image',
+                      },
+                    ])
+                  }
+                  onNotify={(tone, message) => showNotice(tone, message)}
+                  onRequestGuestConversion={(reason) => openGuestConversion(reason)}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : workspaceView === 'audio' ? (
+            <ErrorBoundary variant="section" sectionName="Audio & Live Studio">
+              <Suspense fallback={<StudioLoadingFallback label="Opening Audio & Live Studio…" />}>
+                <AudioStudioWorkspace
+                  isGuest={isGuestUser}
+                  onRequestSignIn={() => openGuestUpgradeAuthScreen('studios', 'register')}
+                  onSendToChat={(promptText) => {
+                    setWorkspaceView('chat');
+                    setInput(promptText);
+                  }}
+                  onNotify={(tone, message) => showNotice(tone, message)}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : workspaceView === 'scenes3d' ? (
+            <ErrorBoundary variant="section" sectionName="3D Studio">
+              <Suspense fallback={<StudioLoadingFallback label="Loading 3D Studio…" />}>
+                <ThreeStudioWorkspace
+                  isGuest={isGuestUser}
+                  onRequestSignIn={() => openGuestUpgradeAuthScreen('studios', 'register')}
+                  onSendToChat={(promptText) => {
+                    setWorkspaceView('chat');
+                    setInput(promptText);
+                  }}
+                  onNotify={(tone, message) => showNotice(tone, message)}
+                />
+              </Suspense>
             </ErrorBoundary>
           ) : workspaceView === 'creations' ? (
             <ErrorBoundary variant="section" sectionName="My Creations">
-              <MyCreationsWorkspace
-                refreshSignal={creationsRefreshSignal}
-                onInspectDocument={(doc) => setInspectedDocument(doc)}
-                onEditImage={handleEditImageAction}
-                onRequestDelete={requestDeleteAssets}
-                onRenamed={applyLocalRenameResult}
-                onImageRegenerated={(img) => {
-                  setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
-                  setCreationsRefreshSignal((n) => n + 1);
-                }}
-                onDocumentRegenerated={(doc) => {
-                  setStudioDocuments((prev) => [
-                    doc,
-                    ...prev.filter((d) => d.id !== doc.id),
-                  ]);
-                  setStudioDocsRefreshSignal((n) => n + 1);
-                  setCreationsRefreshSignal((n) => n + 1);
-                }}
-                onNotify={(tone, message) => showNotice(tone, message)}
-                onRequestGuestConversion={(reason) => openGuestConversion(reason)}
-              />
+              <Suspense fallback={<StudioLoadingFallback label="Opening My Creations…" />}>
+                <MyCreationsWorkspace
+                  refreshSignal={creationsRefreshSignal}
+                  onInspectDocument={(doc) => setInspectedDocument(doc)}
+                  onEditImage={handleEditImageAction}
+                  onRequestDelete={requestDeleteAssets}
+                  onRenamed={applyLocalRenameResult}
+                  onImageRegenerated={(img) => {
+                    setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
+                    setCreationsRefreshSignal((n) => n + 1);
+                  }}
+                  onDocumentRegenerated={(doc) => {
+                    setStudioDocuments((prev) => [
+                      doc,
+                      ...prev.filter((d) => d.id !== doc.id),
+                    ]);
+                    setStudioDocsRefreshSignal((n) => n + 1);
+                    setCreationsRefreshSignal((n) => n + 1);
+                  }}
+                  onNotify={(tone, message) => showNotice(tone, message)}
+                  onRequestGuestConversion={(reason) => openGuestConversion(reason)}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : workspaceView === 'astro' ? (
+            <ErrorBoundary variant="section" sectionName="OMNI ASTRO">
+              <Suspense fallback={<StudioLoadingFallback label="Opening OMNI ASTRO…" />}>
+                <OmniAstroWorkspace
+                  isGuest={isGuestUser}
+                  onReturnHome={handleReturnHome}
+                  onRequestSignIn={() => openGuestUpgradeAuthScreen('studios', 'register')}
+                  onReportGenerated={() => {
+                    setStudioDocsRefreshSignal((n) => n + 1);
+                    setCreationsRefreshSignal((n) => n + 1);
+                  }}
+                />
+              </Suspense>
             </ErrorBoundary>
           ) : (
             <>
@@ -3785,7 +4059,11 @@ export default function App() {
                   isGuest={isGuestUser}
                   quickPrompts={QUICK_START_PROMPTS}
                   activeProject={activeProject}
+                  onCompleteProject={handleCompleteProject}
+                  onReopenProject={handleReopenProject}
+                  onOpenProjectHistory={(projectId) => setProjectHistoryId(projectId)}
                   attachedDocuments={activeDocuments}
+                  sessionArtifacts={activeSession?.artifacts}
                   autonomousTasks={dashboardSnapshot?.tasks ?? []}
                   savedCloudArtifactIds={savedCloudArtifactIds}
                   onInspectDocument={(doc) => setInspectedDocument(doc)}
@@ -3818,6 +4096,15 @@ export default function App() {
                   }}
                   onTriggerWelcomeImageStudio={() => {
                     handleSelectWorkspaceView('images');
+                  }}
+                  onOpenAudioStudio={() => {
+                    handleSelectWorkspaceView('audio');
+                  }}
+                  onOpen3dStudio={() => {
+                    handleSelectWorkspaceView('scenes3d');
+                  }}
+                  onOpenAstroStudio={() => {
+                    handleSelectWorkspaceView('astro');
                   }}
               onSelectQuickPrompt={(prompt) => {
                 if (isGuestUser) {
@@ -4032,6 +4319,8 @@ export default function App() {
                   tab,
                 });
               }}
+              isAnalyzingDoc={isAnalyzingDoc}
+              onAnalyzeDocumentFile={(file) => void handleQuickAnalyzeDocument(file)}
             />
           </ErrorBoundary>
             </>
@@ -4057,11 +4346,13 @@ export default function App() {
         </main>
       </div>
 
+      {isDashboardOpen && (
       <ErrorBoundary
         variant="modal"
         sectionName="Automation dashboard"
         onDismiss={() => setIsDashboardOpen(false)}
       >
+        <Suspense fallback={null}>
         <AutomationDashboardModal
           key={`dash_${dashboardTabKey}_${isDashboardOpen ? 'open' : 'closed'}`}
           isOpen={isDashboardOpen}
@@ -4259,8 +4550,12 @@ export default function App() {
             await refreshDashboard();
           }}
         />
+        </Suspense>
       </ErrorBoundary>
+      )}
 
+      {authModalState.isOpen && (
+      <Suspense fallback={null}>
       <OperatorAuthModal
         isOpen={authModalState.isOpen}
         authStatus={authStatus}
@@ -4349,7 +4644,11 @@ export default function App() {
         guestUsage={guestUsage}
         onRequestUpgrade={(mode) => openGuestUpgradeAuthScreen('general', mode)}
       />
+      </Suspense>
+      )}
 
+      {guestConversionModal.isOpen && (
+      <Suspense fallback={null}>
       <GuestConversionModal
         isOpen={guestConversionModal.isOpen}
         reason={guestConversionModal.reason}
@@ -4365,7 +4664,11 @@ export default function App() {
           openGuestUpgradeAuthScreen(guestConversionModal.reason, 'login')
         }
       />
+      </Suspense>
+      )}
 
+      {Boolean(inspectedDocument) && (
+      <Suspense fallback={null}>
       <DocumentStudioModal
         isOpen={Boolean(inspectedDocument)}
         documentRecord={inspectedDocument}
@@ -4409,7 +4712,11 @@ export default function App() {
         }}
         onNotify={(tone, msg) => showNotice(tone, msg)}
       />
+      </Suspense>
+      )}
 
+      {deleteConfirmItems.length > 0 && (
+      <Suspense fallback={null}>
       <DeleteConfirmationModal
         isOpen={deleteConfirmItems.length > 0}
         items={deleteConfirmItems}
@@ -4423,7 +4730,11 @@ export default function App() {
         }}
         onConfirm={() => void confirmDeleteAssets()}
       />
+      </Suspense>
+      )}
 
+      {isSettingsOpen && (
+      <Suspense fallback={null}>
       <UserSettingsModal
         open={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -4437,9 +4748,50 @@ export default function App() {
         saveError={themeSaveError}
         onUpdatePreference={handleUpdateThemePreference}
       />
+      </Suspense>
+      )}
 
+      {isAboutOpen && (
+      <Suspense fallback={null}>
       <AboutOmniAgentModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
+      </Suspense>
+      )}
 
+      {projectHistoryId && (
+      <Suspense fallback={null}>
+      <ProjectHistoryModal
+        project={projects.find((p) => p.id === projectHistoryId) ?? null}
+        sessions={sessions}
+        isBusy={isLoading}
+        onClose={() => setProjectHistoryId(null)}
+        onNewChatInProject={(projId) => {
+          setProjectHistoryId(null);
+          handleNewChat(projId);
+          setWorkspaceView('chat');
+        }}
+        onSelectSession={(sessionId) => {
+          setProjectHistoryId(null);
+          handleSelectSession(sessionId);
+          setWorkspaceView('chat');
+        }}
+        onAddDocuments={(projId, tab) => {
+          setDocModalState({ isOpen: true, target: projId, tab });
+        }}
+        onCompleteProject={handleCompleteProject}
+        onReopenProject={handleReopenProject}
+        onUpdateProjectSummary={handleUpdateProjectSummary}
+        onDeleteProject={handleDeleteProject}
+        onPreviewDocument={(doc) => {
+          setDocModalState({ isOpen: true, target: projectHistoryId, tab: 'device' });
+          showNotice('info', `Opened "${doc.name}" in Project files.`);
+        }}
+        onInspectDocument={(doc) => setInspectedDocument(doc)}
+      />
+      </Suspense>
+      )}
+
+      {docModalState.isOpen && (
+      <Suspense fallback={null}>
       <DocumentLibraryModal
         key={`${docModalState.isOpen ? 'open' : 'closed'}_${docModalState.tab}_${docModalState.target}`}
         isOpen={docModalState.isOpen}
@@ -4455,13 +4807,21 @@ export default function App() {
           setCloudLibrary((prev) => prev.filter((d) => d.id !== docId))
         }
       />
+      </Suspense>
+      )}
 
+      {Boolean(previewDoc) && (
+      <Suspense fallback={null}>
       <DocumentPreviewModal
         document={previewDoc}
         onClose={() => setPreviewDoc(null)}
         onRemove={handleRemoveActiveDocument}
       />
+      </Suspense>
+      )}
 
+      {isVoiceModalOpen && (
+      <Suspense fallback={null}>
       <VoiceConversationModal
         isOpen={isVoiceModalOpen}
         roleId={roleId}
@@ -4489,6 +4849,20 @@ export default function App() {
             return upsertSessionMessages(prev, targetSessionId, updated, targetProjectId);
           });
         }}
+      />
+      </Suspense>
+      )}
+      <OmniAssistantWidget
+        context={
+          (isDashboardOpen
+            ? 'dashboard'
+            : isSettingsOpen
+              ? 'settings'
+              : workspaceView) as OmniAssistantContextId
+        }
+        isGuest={isGuestUser}
+        isOpen={isAssistantOpen}
+        onOpenChange={setIsAssistantOpen}
       />
     </div>
   );
@@ -4563,7 +4937,18 @@ export default function App() {
           onAuthenticated={handleGateAuthenticated}
           onOpenAbout={() => setIsAboutOpen(true)}
         />
-        <AboutOmniAgentModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
+        {isAboutOpen && (
+          <Suspense fallback={null}>
+            <AboutOmniAgentModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
+          </Suspense>
+        )}
+        <OmniAssistantWidget
+          context="launch"
+          isGuest
+          isOpen={isAssistantOpen}
+          onOpenChange={setIsAssistantOpen}
+          showFloatingButton
+        />
       </>
     );
   }

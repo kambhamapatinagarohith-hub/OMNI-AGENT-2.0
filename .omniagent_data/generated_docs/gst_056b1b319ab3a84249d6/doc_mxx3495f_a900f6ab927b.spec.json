@@ -1,0 +1,143 @@
+{
+  "title": "OMNI ASTRO — Indian Vedic Astrology (Jyotisha)",
+  "subtitle": "OMNI ASTRO · Universal Global Astrology Intelligence Engine",
+  "category": "report",
+  "summary": "Exported OMNI ASTRO — Indian Vedic Astrology (Jyotisha) preserving cultural terminology, independent calculation outputs, and responsible-use disclosures.",
+  "markdownContent": "# Indian Vedic Astrology (Jyotisha) — OMNI ASTRO Report\n\n- **Region:** South Asian Astrology\n- **Support Level:** Calculated Engine\n- **Language:** English (English)\n- **Geography & Period:** India & South Asia · Vedic period (c. 1000 BCE) through classical Siddhantic era\n- **Methodology:** Sidereal ecliptic zodiac with Lahiri (Chitrapaksha) ayanamsha, 27 lunar Nakshatras, Panchanga, and Vimshottari Dasha.\n- **Input Date:** 1995-05-15 · 10:30 (Asia/Kolkata)\n\n## Calculation Results\n- **Ayanamsha:** 23.79° (lahiri)\n- **Moon Nakshatra:** Anuradha (Pada 1)\n- **Panchanga:** Krishna Pratipada · Parigha · Balava\n- **Ascendant (Lagna):** Chandra Lagna reference (add latitude & longitude for exact Lagna)\n\n| Graha | Rashi | Degree | Nakshatra | Sub-Lord | House |\n| --- | --- | --- | --- | --- | --- |\n| Sun | Taurus (Vrishabha) | 0.13° | Krittika P2 | Rahu | — |\n| Moon | Scorpio (Vrishchika) | 4.95° | Anuradha P1 | Saturn | — |\n| Mercury | Taurus (Vrishabha) | 21.28° | Rohini P4 | Venus | — |\n| Venus | Aries (Mesha) | 4.14° | Ashwini P2 | Moon | — |\n| Mars | Leo (Simha) | 1.75° | Magha P1 | Venus | — |\n| Jupiter (R) | Scorpio (Vrishchika) | 18.87° | Jyeshtha P1 | Ketu | — |\n| Saturn | Aquarius (Kumbha) | 28.77° | Purva Bhadrapada P3 | Venus | — |\n| Rahu (Mean North Node) (R) | Libra (Tula) | 10.87° | Swati P2 | Saturn | — |\n| Ketu (Mean South Node) (R) | Aries (Mesha) | 10.87° | Ashwini P4 | Saturn | — |\n\n### Vimshottari Mahadasha\n- **Saturn:** 1995–2012\n- **Mercury:** 2012–2029 (Current)\n- **Ketu:** 2029–2036\n- **Venus:** 2036–2056\n- **Sun:** 2056–2062\n- **Moon:** 2062–2072\n- **Mars:** 2072–2079\n- **Rahu:** 2079–2097\n- **Jupiter:** 2097–2113\n\n*Computed with OMNI ASTRO analytical Meeus/VSOP-derived ephemeris (approx. ±0.01° Sun, ±0.25° Moon, ±0.5°–1° classical planets). Not Swiss Ephemeris sub-arcsecond output.*\n\n## Responsible-Use Notice\nAstrological traditions are cultural, historical, and symbolic systems. OMNI ASTRO does not present interpretations as scientifically established predictions or make deterministic claims about death, serious illness, accidents, or guaranteed financial outcomes.",
+  "sheets": [
+    {
+      "name": "Primary Data",
+      "headers": [
+        "Graha",
+        "Rashi",
+        "Degree",
+        "Nakshatra",
+        "Sub-Lord",
+        "House"
+      ],
+      "rows": [
+        [
+          "Sun",
+          "Taurus (Vrishabha)",
+          "0.13°",
+          "Krittika P2",
+          "Rahu",
+          "—"
+        ],
+        [
+          "Moon",
+          "Scorpio (Vrishchika)",
+          "4.95°",
+          "Anuradha P1",
+          "Saturn",
+          "—"
+        ],
+        [
+          "Mercury",
+          "Taurus (Vrishabha)",
+          "21.28°",
+          "Rohini P4",
+          "Venus",
+          "—"
+        ],
+        [
+          "Venus",
+          "Aries (Mesha)",
+          "4.14°",
+          "Ashwini P2",
+          "Moon",
+          "—"
+        ],
+        [
+          "Mars",
+          "Leo (Simha)",
+          "1.75°",
+          "Magha P1",
+          "Venus",
+          "—"
+        ],
+        [
+          "Jupiter (R)",
+          "Scorpio (Vrishchika)",
+          "18.87°",
+          "Jyeshtha P1",
+          "Ketu",
+          "—"
+        ],
+        [
+          "Saturn",
+          "Aquarius (Kumbha)",
+          "28.77°",
+          "Purva Bhadrapada P3",
+          "Venus",
+          "—"
+        ],
+        [
+          "Rahu (Mean North Node) (R)",
+          "Libra (Tula)",
+          "10.87°",
+          "Swati P2",
+          "Saturn",
+          "—"
+        ],
+        [
+          "Ketu (Mean South Node) (R)",
+          "Aries (Mesha)",
+          "10.87°",
+          "Ashwini P4",
+          "Saturn",
+          "—"
+        ]
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "title": "OMNI ASTRO — Indian Vedic Astrology (Jyotisha)",
+      "subtitle": "OMNI ASTRO · Universal Global Astrology Intelligence Engine",
+      "bullets": [
+        "Exported OMNI ASTRO — Indian Vedic Astrology (Jyotisha) preserving cultural terminology, independent calculation outputs, and responsible-use disclosures."
+      ]
+    },
+    {
+      "title": "Indian Vedic Astrology (Jyotisha) — OMNI ASTRO Report",
+      "bullets": [
+        "Region: South Asian Astrology",
+        "Support Level: Calculated Engine",
+        "Language: English (English)",
+        "Geography & Period: India & South Asia · Vedic period (c. 1000 BCE) through classical Siddhantic era",
+        "Methodology: Sidereal ecliptic zodiac with Lahiri (Chitrapaksha) ayanamsha, 27 lunar Nakshatras, Panchanga, and Vimshottari Dasha.",
+        "Input Date: 1995-05-15 · 10:30 (Asia/Kolkata)"
+      ]
+    },
+    {
+      "title": "Calculation Results",
+      "bullets": [
+        "Ayanamsha: 23.79° (lahiri)",
+        "Moon Nakshatra: Anuradha (Pada 1)",
+        "Panchanga: Krishna Pratipada · Parigha · Balava",
+        "Ascendant (Lagna): Chandra Lagna reference (add latitude & longitude for exact Lagna)",
+        "Graha: Sun · Rashi: Taurus (Vrishabha) · Degree: 0.13° · Nakshatra: Krittika P2 · Sub-Lord: Rahu · House: —",
+        "Graha: Moon · Rashi: Scorpio (Vrishchika) · Degree: 4.95° · Nakshatra: Anuradha P1 · Sub-Lord: Saturn · House: —"
+      ]
+    },
+    {
+      "title": "Vimshottari Mahadasha",
+      "bullets": [
+        "Saturn: 1995–2012",
+        "Mercury: 2012–2029 (Current)",
+        "Ketu: 2029–2036",
+        "Venus: 2036–2056",
+        "Sun: 2056–2062",
+        "Moon: 2062–2072"
+      ]
+    },
+    {
+      "title": "Responsible-Use Notice",
+      "bullets": [
+        "Astrological traditions are cultural, historical, and symbolic systems. OMNI ASTRO does not present interpretations as scientifically established predictions or make deterministic "
+      ]
+    }
+  ],
+  "version": 1
+}

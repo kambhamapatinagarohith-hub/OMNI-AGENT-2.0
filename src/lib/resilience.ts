@@ -624,8 +624,9 @@ export class CircuitBreaker {
 
 export function createModelCircuitBreakers(): Map<string, CircuitBreaker> {
   return new Map<string, CircuitBreaker>([
-    ['gemini-4-hydrogen', new CircuitBreaker({ name: 'gemini-4-hydrogen', failureThreshold: 3, cooldownMs: 30_000 })],
-    ['gemini-3.5-flash-lite', new CircuitBreaker({ name: 'gemini-3.5-flash-lite', failureThreshold: 3, cooldownMs: 25_000 })],
+    ['gemini-helium', new CircuitBreaker({ name: 'gemini-helium', failureThreshold: 3, cooldownMs: 15_000 })],
+    ['gemini-3.5-flash-lite', new CircuitBreaker({ name: 'gemini-3.5-flash-lite', failureThreshold: 3, cooldownMs: 15_000 })],
+    ['gemini-4-hydrogen', new CircuitBreaker({ name: 'gemini-4-hydrogen', failureThreshold: 3, cooldownMs: 20_000 })],
   ]);
 }
 
@@ -694,4 +695,174 @@ export function selectActiveExecutionSteps(
     bypassedModels: [...bypassedSet],
   };
 }
+
+export const PRIMARY_GOOGLE_FAST_POOLS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+] as const;
+
+export function isGoogleFastPool(model: string): boolean {
+  return (PRIMARY_GOOGLE_FAST_POOLS as readonly string[]).includes(model);
+}
+
+export function withTimedAttempt<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error(`Timed out after ${timeoutMs}ms (${label})`), { status: 504 }));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+export interface ModelCooldownEntry {
+  model: string;
+  untilMs: number;
+  remainingMs: number;
+  reason: string;
+  consecutiveTrips: number;
+}
+
+export interface ModelCooldownSnapshot {
+  primaryProvider: 'Google Gemini';
+  activeFastPools: readonly string[];
+  cooledDownModels: ModelCooldownEntry[];
+  totalAutoRecoveries: number;
+  totalTrips: number;
+}
+
+/**
+ * Shared real-time Google Gemini pool cooldown & self-healing registry.
+ * Prevents quota-limited or slow pools from stalling user requests across ALL routes
+ * while automatically re-admitting them once their cooldown expires.
+ */
+export class ModelCooldownRegistry {
+  private readonly entries = new Map<
+    string,
+    { untilMs: number; reason: string; trips: number }
+  >();
+  private totalAutoRecoveries = 0;
+  private totalTrips = 0;
+
+  isInCooldown(model: string, nowMs = Date.now()): boolean {
+    const entry = this.entries.get(model);
+    if (!entry) return false;
+    if (nowMs >= entry.untilMs) {
+      this.entries.delete(model);
+      this.totalAutoRecoveries += 1;
+      return false;
+    }
+    return true;
+  }
+
+  markSuccess(model: string): void {
+    if (this.entries.delete(model)) {
+      this.totalAutoRecoveries += 1;
+    }
+  }
+
+  markFailure(model: string, err: unknown, nowMs = Date.now()): boolean {
+    const e = err as {
+      status?: number;
+      statusCode?: number;
+      code?: number;
+      message?: string;
+      retryAfterMs?: number;
+    };
+    const status = e?.status ?? e?.statusCode ?? e?.code;
+    const msg = err instanceof Error ? err.message : String(e?.message ?? err ?? '');
+    const isQuotaOrTimeout =
+      status === 429 ||
+      status === 504 ||
+      /429|RESOURCE_EXHAUSTED|quota|Timed out|DEADLINE_EXCEEDED/i.test(msg);
+    const isTransient =
+      status === 503 ||
+      status === 500 ||
+      /503|UNAVAILABLE|fetch failed|ECONNRESET/i.test(msg);
+    if (!isQuotaOrTimeout && !isTransient) return false;
+
+    const fastPool = isGoogleFastPool(model);
+    const defaultMs = isQuotaOrTimeout
+      ? fastPool
+        ? 30_000
+        : 10 * 60_000
+      : fastPool
+        ? 15_000
+        : 90_000;
+    const retryAfterBounded =
+      typeof e?.retryAfterMs === 'number' &&
+      Number.isFinite(e.retryAfterMs) &&
+      e.retryAfterMs > 0
+        ? Math.min(30 * 60_000, Math.max(10_000, e.retryAfterMs))
+        : defaultMs;
+
+    const prev = this.entries.get(model);
+    const reason =
+      status === 429 || /429|RESOURCE_EXHAUSTED|quota/i.test(msg)
+        ? 'quota_429'
+        : status === 504 || /Timed out|DEADLINE_EXCEEDED/i.test(msg)
+          ? 'timeout_504'
+          : 'transient_503';
+    this.entries.set(model, {
+      untilMs: nowMs + retryAfterBounded,
+      reason,
+      trips: (prev?.trips ?? 0) + 1,
+    });
+    this.totalTrips += 1;
+    return true;
+  }
+
+  selectHealthyGoogleCandidates(
+    preferredCandidates: string[],
+    nowMs = Date.now()
+  ): string[] {
+    const deduped = [
+      ...preferredCandidates,
+      ...PRIMARY_GOOGLE_FAST_POOLS,
+    ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx);
+    const healthy = deduped.filter((m) => !this.isInCooldown(m, nowMs));
+    return healthy.length > 0 ? healthy : [...PRIMARY_GOOGLE_FAST_POOLS];
+  }
+
+  getSnapshot(nowMs = Date.now()): ModelCooldownSnapshot {
+    const cooledDownModels: ModelCooldownEntry[] = [];
+    for (const [model, entry] of this.entries.entries()) {
+      if (nowMs >= entry.untilMs) {
+        this.entries.delete(model);
+        this.totalAutoRecoveries += 1;
+        continue;
+      }
+      cooledDownModels.push({
+        model,
+        untilMs: entry.untilMs,
+        remainingMs: Math.max(0, entry.untilMs - nowMs),
+        reason: entry.reason,
+        consecutiveTrips: entry.trips,
+      });
+    }
+    return {
+      primaryProvider: 'Google Gemini',
+      activeFastPools: PRIMARY_GOOGLE_FAST_POOLS,
+      cooledDownModels,
+      totalAutoRecoveries: this.totalAutoRecoveries,
+      totalTrips: this.totalTrips,
+    };
+  }
+}
+
+export const sharedModelCooldowns = new ModelCooldownRegistry();
+
 

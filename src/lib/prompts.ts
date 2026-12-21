@@ -6,24 +6,49 @@ export interface QuickPrompt {
   prompt: string;
 }
 
-export type AllowedModelId = 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+export type AllowedModelId =
+  | 'gemini-4-hydrogen'
+  | 'gemini-helium'
+  | 'gemini-4-neon'
+  | 'gemini-4-carbon'
+  | 'gemini-3.5-flash-lite';
 
 export interface ModelOption {
   id: AllowedModelId;
   label: string;
+  shortLabel?: string;
   summary: string;
+  tier?: 'fast' | 'balanced' | 'complex' | 'deep';
 }
 
 export const CHATBOT_MODELS: ModelOption[] = [
   {
-    id: 'gemini-4-hydrogen',
-    label: 'Balanced · gemini-4-hydrogen',
-    summary: 'General reasoning, enterprise architecture, coding, and tool workflows',
+    id: 'gemini-helium',
+    label: 'Balanced · Helium',
+    shortLabel: 'Helium',
+    summary: 'General reasoning, document analysis, coding, and everyday chat',
+    tier: 'balanced',
   },
   {
     id: 'gemini-3.5-flash-lite',
-    label: 'Fast · gemini-3.5-flash-lite',
-    summary: 'Low-latency answers and quick edits',
+    label: 'Fast · Flash Lite',
+    shortLabel: 'Flash Lite',
+    summary: 'Ultra-low-latency replies and quick edits',
+    tier: 'fast',
+  },
+  {
+    id: 'gemini-4-neon',
+    label: 'Complex · Neon',
+    shortLabel: 'Neon',
+    summary: 'Complex interactive engineering and multi-step workflows',
+    tier: 'complex',
+  },
+  {
+    id: 'gemini-4-carbon',
+    label: 'Deep · Carbon',
+    shortLabel: 'Carbon',
+    summary: 'Deep reasoning, architecture design, and rigorous analysis',
+    tier: 'deep',
   },
 ];
 
@@ -221,10 +246,21 @@ Built-in tools & connected OMNI Studios natively available to you:
 **Studio Connection Rule (CRITICAL):** Document Studio, Image Studio, and My Creations ARE directly connected to this chat via tool calls. **NEVER** claim that image or document generation tools are missing or not exposed to you. Whenever a user asks you to create, export, edit, convert, draw, render, design, or inspect an image or document file, invoke the corresponding studio tool immediately and report the genuine result (or any real provider/limit error returned by the tool).`;
 
 export function resolveAllowedModel(requested?: string): AllowedModelId {
-  if (requested === 'gemini-3.5-flash-lite' || requested === 'gemini-3.1-flash-lite') {
-    return 'gemini-3.5-flash-lite';
+  switch (requested) {
+    case 'gemini-3.5-flash-lite':
+    case 'gemini-3.1-flash-lite':
+      return 'gemini-3.5-flash-lite';
+    case 'gemini-4-carbon':
+      return 'gemini-4-carbon';
+    case 'gemini-4-neon':
+      return 'gemini-4-neon';
+    case 'gemini-4-hydrogen':
+      return 'gemini-4-hydrogen';
+    case 'gemini-helium':
+      return 'gemini-helium';
+    default:
+      return 'gemini-helium';
   }
-  return 'gemini-4-hydrogen';
 }
 
 export function resolveChatbotRole(roleId?: string): ChatbotRole {

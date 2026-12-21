@@ -220,11 +220,46 @@ export function resolveAdaptiveThinkingPlan(params: {
   };
 }
 
+const SMALL_GENERAL_GREETING_RE =
+  /^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|how\s+are\s+you|what'?s\s+up|thanks?(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you|ok(?:ay)?|cool|great|nice|got\s+it|yes|no|sure|bye|goodbye|who\s+are\s+you|what\s+can\s+you\s+do|help)[!?. ,\s]*$/i;
+
+const MULTI_AGENT_OR_HEAVY_RE =
+  /\b(architect|architecture|distributed|microservices|root[- ]cause|rca|debug|troubleshoot|benchmark|migration|reconcil|integration|oauth|saml|xslt|apex|soql|abap|s\/4hana|workday|oracle\s+fusion|salesforce|dynamics\s+365|servicenow|compare\b.*\band\b|versus|\bvs\.?\b|trade[- ]?offs?|end[- ]to[- ]end|runbook|fdd|tdd|brd|uat|pdf|docx|xlsx|pptx|spreadsheet|slide\s+deck|presentation|generate\s+(?:an?\s+)?image|create\s+(?:an?\s+)?image|draw|render|database\s+schema|firestore\s+rules|step[- ]by[- ]step)\b/i;
+
+/**
+ * Identifies typical small messages and everyday general questions that should bypass
+ * Master Orchestration and respond directly via Google's ultra-fast Flash Lite pool.
+ */
+export function isSmallGeneralMessage(
+  prompt: string,
+  options?: {
+    hasDocuments?: boolean;
+    isCrossPlatform?: boolean;
+    isDeliverableRequest?: boolean;
+    thinkingMode?: ThinkingMode;
+  }
+): boolean {
+  if (options?.hasDocuments || options?.isCrossPlatform || options?.isDeliverableRequest) {
+    return false;
+  }
+  if (options?.thinkingMode === 'deep') {
+    return false;
+  }
+  const trimmed = (prompt || '').trim();
+  if (!trimmed) return true;
+  if (SMALL_GENERAL_GREETING_RE.test(trimmed)) return true;
+  if (trimmed.length > 140) return false;
+  if (MULTI_AGENT_OR_HEAVY_RE.test(trimmed)) return false;
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  return wordCount <= 16;
+}
+
 /**
  * Selects the fastest model for Auto/Fast modes without degrading accuracy on complex work.
- * Routes purely economy + simple + single-agent queries (with no attached documents) to
- * gemini-3.5-flash-lite unless its circuit breaker is open, while preserving gemini-4-hydrogen
- * for balanced/advanced/deep reasoning, document analysis, multi-agent orchestration, or explicit selection.
+ * Routes simple, general, fast-mode, or cooled-down requests (including default gemini-helium
+ * and economy/balanced simple queries) straight to gemini-3.5-flash-lite unless its circuit
+ * breaker is open, while preserving higher tiers for deep reasoning, documents, deliverables,
+ * cross-platform orchestration, or explicit Deep mode.
  */
 export function resolveOptimalModelForAutoMode(params: {
   requestedModel: AllowedModelId;
@@ -236,6 +271,8 @@ export function resolveOptimalModelForAutoMode(params: {
   isCrossPlatform?: boolean;
   isDeliverableRequest?: boolean;
   isFlashLiteBreakerOpen?: boolean;
+  isRequestedModelInCooldown?: boolean;
+  isSmallGeneral?: boolean;
 }): AllowedModelId {
   if (params.requestedModel === 'gemini-3.5-flash-lite') {
     return params.isFlashLiteBreakerOpen ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
@@ -246,14 +283,30 @@ export function resolveOptimalModelForAutoMode(params: {
   if (params.isFlashLiteBreakerOpen) {
     return params.requestedModel;
   }
-  if (
-    params.requestedModel === 'gemini-4-hydrogen' &&
-    params.itmsMode === 'economy' &&
+  if (params.isRequestedModelInCooldown) {
+    return 'gemini-3.5-flash-lite';
+  }
+  const canUseFastPool =
     !params.needsMultiAgent &&
     !params.hasDocuments &&
     !params.isCrossPlatform &&
-    !params.isDeliverableRequest &&
-    (params.thinkingMode === 'fast' || params.complexity === 'simple')
+    !params.isDeliverableRequest;
+
+  if (canUseFastPool && (params.isSmallGeneral || params.thinkingMode === 'fast')) {
+    return 'gemini-3.5-flash-lite';
+  }
+  if (
+    canUseFastPool &&
+    params.requestedModel === 'gemini-helium' &&
+    params.complexity !== 'deep'
+  ) {
+    return 'gemini-3.5-flash-lite';
+  }
+  if (
+    params.requestedModel === 'gemini-4-hydrogen' &&
+    params.itmsMode === 'economy' &&
+    canUseFastPool &&
+    params.complexity === 'simple'
   ) {
     return 'gemini-3.5-flash-lite';
   }

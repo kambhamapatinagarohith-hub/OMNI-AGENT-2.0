@@ -33,6 +33,24 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-three', test: /[\\/]node_modules[\\/]three[\\/]/ },
+              { name: 'vendor-d3', test: /[\\/]node_modules[\\/]d3(-[a-z]+)?[\\/]/ },
+              { name: 'vendor-firebase', test: /[\\/]node_modules[\\/]firebase[\\/]/ },
+              {
+                name: 'vendor-markdown',
+                test: /[\\/]node_modules[\\/](react-markdown|remark-gfm|unified|micromark|mdast|hast|unist)[\\/]/,
+              },
+              { name: 'vendor-icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

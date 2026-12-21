@@ -159,6 +159,13 @@
           "type": "boolean",
           "description": "Whether the conversation is pinned in the sidebar."
         },
+        "projectId": {
+          "type": "string",
+          "description": "Optional associated project identifier (or null).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "messageCount": {
           "type": "integer",
           "description": "Total number of messages across the conversation and its message chunks."
@@ -490,6 +497,164 @@
         "assignedAt",
         "updatedAt"
       ]
+    },
+    "UserProject": {
+      "title": "UserProject",
+      "description": "Durable user-scoped project history record storing lifecycle status and compact references to all project asset types.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "documents": {
+          "type": "array",
+          "description": "Bounded list (max 20) of uploaded project document references."
+        },
+        "generatedDocuments": {
+          "type": "array",
+          "description": "Bounded list (max 20) of generated document references from project chats."
+        },
+        "images": {
+          "type": "array",
+          "description": "Bounded list (max 25) of image attachment references from project chats."
+        },
+        "artifacts": {
+          "type": "array",
+          "description": "Bounded list (max 25) of workflow artifact references from project chats."
+        },
+        "completedAtIso": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "status",
+        "documents",
+        "generatedDocuments",
+        "images",
+        "artifacts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AstroBirthProfile": {
+      "title": "AstroBirthProfile",
+      "description": "Private, user-isolated birth profile stored for reusable OMNI ASTRO calculations across traditions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "birthDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "birthTime": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "birthPlace": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "calendarSystem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "preferredTradition": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "label",
+        "birthDate",
+        "calendarSystem",
+        "preferredTradition",
+        "preferredLanguage",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -516,6 +681,14 @@
     "/users/{uid}/conversations/{conversationId}/message_chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/ConversationMessageChunk" },
       "description": "Chunked unlimited conversation message history guarded by Master Gate checks on parent /users/{uid} and /conversations/{conversationId}."
+    },
+    "/users/{uid}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/UserProject" },
+      "description": "User-owned project history and asset snapshots guarded by Master Gate check on parent /users/{uid}."
+    },
+    "/users/{uid}/astro_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/AstroBirthProfile" },
+      "description": "Private user-isolated OMNI ASTRO birth profiles guarded by Master Gate check on parent /users/{uid}."
     },
     "/registration_events/{eventId}": {
       "schema": { "$ref": "#/entities/RegistrationEvent" },

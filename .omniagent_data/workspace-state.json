@@ -5,6 +5,586 @@
   "memories": [],
   "auditLogs": [
     {
+      "actor": "guest#0edc4e",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_056b1b319ab3a84249d6",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_056b1b319ab3a84249d6).",
+      "id": "aud_8e899bb665ee",
+      "timestamp": "2026-12-21T09:40:44.656Z",
+      "prevHash": "ce8625bb3e966b97cc8525ebe544a4ecbd7922d7fbb1abcf727404d1b9efdfd6",
+      "entryHash": "78c21b636dbcb78254cc609e725cfe9855921f81ef44dbae9a24d1750a1ab058"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/astro/report/doc_mxx33pmb_135b223906a9/download",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/astro/report/doc_mxx33pmb_135b223906a9/download",
+      "id": "aud_3330b9e8e5f3",
+      "timestamp": "2026-12-21T09:40:23.442Z",
+      "prevHash": "5891c786c18b6cd0e93e8e17b5f3249150d62547072681e8bf9f5e756a968f00",
+      "entryHash": "ce8625bb3e966b97cc8525ebe544a4ecbd7922d7fbb1abcf727404d1b9efdfd6"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/astro/report/doc_mxx33p9e_2da9d8d76e26/download",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/astro/report/doc_mxx33p9e_2da9d8d76e26/download",
+      "id": "aud_691e888c20a7",
+      "timestamp": "2026-12-21T09:40:22.979Z",
+      "prevHash": "696e00f4af689deca96d9fb395673d1f5941ffc4f8d72c4387d3a8735b0cc7ac",
+      "entryHash": "5891c786c18b6cd0e93e8e17b5f3249150d62547072681e8bf9f5e756a968f00"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/astro/report/doc_mxx33owi_41b3949d5a87/download",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/astro/report/doc_mxx33owi_41b3949d5a87/download",
+      "id": "aud_9c5dd0c114cb",
+      "timestamp": "2026-12-21T09:40:22.516Z",
+      "prevHash": "a4410a66946130fe26f444a36d120b529f11a7514c6bf6f5aeca0586f76fb320",
+      "entryHash": "696e00f4af689deca96d9fb395673d1f5941ffc4f8d72c4387d3a8735b0cc7ac"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/astro/report/doc_mxx33ojh_dd23dbf6eb08/download",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/astro/report/doc_mxx33ojh_dd23dbf6eb08/download",
+      "id": "aud_7bcd048bcd6b",
+      "timestamp": "2026-12-21T09:40:22.049Z",
+      "prevHash": "46fd84802a493642bb3821afb50208d126c3c7df99bb4563f1b347dadbf5d435",
+      "entryHash": "a4410a66946130fe26f444a36d120b529f11a7514c6bf6f5aeca0586f76fb320"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/astro/report/doc_mxx33o6c_5211a38a9df4/download",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/astro/report/doc_mxx33o6c_5211a38a9df4/download",
+      "id": "aud_8dc3a0e6fcb6",
+      "timestamp": "2026-12-21T09:40:21.578Z",
+      "prevHash": "eb82ab8f39eaebef6b50a19114357937349d26a0ee716f65f413c4258ef8be37",
+      "entryHash": "46fd84802a493642bb3821afb50208d126c3c7df99bb4563f1b347dadbf5d435"
+    },
+    {
+      "actor": "guest#f7af9a",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_39de8e066c7120d1f1f5",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_39de8e066c7120d1f1f5).",
+      "id": "aud_274df96f4744",
+      "timestamp": "2026-12-21T09:40:20.955Z",
+      "prevHash": "5fa2bc1179404474997241394b0699d49e7d86b79ef5e0272ae9a5ed09fdb10b",
+      "entryHash": "eb82ab8f39eaebef6b50a19114357937349d26a0ee716f65f413c4258ef8be37"
+    },
+    {
+      "actor": "guest#68d3fd",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_080cf05ea4db604cc2d1",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_080cf05ea4db604cc2d1).",
+      "id": "aud_5e24852a4156",
+      "timestamp": "2026-12-21T09:40:20.787Z",
+      "prevHash": "fcfce6807b7ef449438d786761dd38e71de2fb8d1155ec5ed745aa920e0a5044",
+      "entryHash": "5fa2bc1179404474997241394b0699d49e7d86b79ef5e0272ae9a5ed09fdb10b"
+    },
+    {
+      "actor": "guest#c4178a",
+      "action": "security.guest_restricted",
+      "category": "security",
+      "resource": "GET /api/documents/doc_mxx30c5m_ad9ff775cb76/download",
+      "outcome": "blocked",
+      "detail": "Guest session blocked from restricted capability \"document_studio\" (GET /api/documents/doc_mxx30c5m_ad9ff775cb76/download).",
+      "id": "aud_1a35726228a1",
+      "timestamp": "2026-12-21T09:37:45.889Z",
+      "prevHash": "f3f5280d0821721dc67365303f1d0e3ae08c1bb22f522fdb3599d0c782daa755",
+      "entryHash": "fcfce6807b7ef449438d786761dd38e71de2fb8d1155ec5ed745aa920e0a5044"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/documents/doc_mxx30c5m_ad9ff775cb76/download",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/documents/doc_mxx30c5m_ad9ff775cb76/download",
+      "id": "aud_1d4b05134c56",
+      "timestamp": "2026-12-21T09:37:45.837Z",
+      "prevHash": "6b926da23720eb798962df403bc778d5efe2d5c0233ae062947ab42c0a3afdb0",
+      "entryHash": "f3f5280d0821721dc67365303f1d0e3ae08c1bb22f522fdb3599d0c782daa755"
+    },
+    {
+      "actor": "guest#c4178a",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_713a77aa9a0f26a3e097",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_713a77aa9a0f26a3e097).",
+      "id": "aud_8ea1802f1cfc",
+      "timestamp": "2026-12-21T09:37:41.183Z",
+      "prevHash": "f31c5c3af6808d140a3f79213662cb75696e87322d469476614c9ca50a2d1995",
+      "entryHash": "6b926da23720eb798962df403bc778d5efe2d5c0233ae062947ab42c0a3afdb0"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_post",
+      "category": "security",
+      "resource": "/api/astro/report",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to POST /api/astro/report",
+      "id": "aud_0d32897915dc",
+      "timestamp": "2026-12-21T09:37:28.425Z",
+      "prevHash": "605b7b30a55734f6275715025a312809327953de1d9274cafe3599cc90cecd20",
+      "entryHash": "f31c5c3af6808d140a3f79213662cb75696e87322d469476614c9ca50a2d1995"
+    },
+    {
+      "actor": "guest#bff8d8",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_290b0b4de446254b4b1b",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_290b0b4de446254b4b1b).",
+      "id": "aud_7fd0992334a3",
+      "timestamp": "2026-12-21T09:37:28.358Z",
+      "prevHash": "69bfc50e734ef840606c732c5408c9c2390a7d1f206cd3b6554a95de53a50127",
+      "entryHash": "605b7b30a55734f6275715025a312809327953de1d9274cafe3599cc90cecd20"
+    },
+    {
+      "actor": "guest#b96a6a",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_347ab3319fabc50694f8",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_347ab3319fabc50694f8).",
+      "id": "aud_3b6c0810c352",
+      "timestamp": "2026-12-21T08:37:43.363Z",
+      "prevHash": "ee4c4c4545087f012499b3ce95e7b6de7930bed68c5c23b8a836374f19fb165f",
+      "entryHash": "69bfc50e734ef840606c732c5408c9c2390a7d1f206cd3b6554a95de53a50127"
+    },
+    {
+      "actor": "guest#44933a",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_5d87ed7817f4a023f71a",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_5d87ed7817f4a023f71a).",
+      "id": "aud_6d868f5d7db9",
+      "timestamp": "2026-12-21T08:30:22.268Z",
+      "prevHash": "9ab5aadf889b274b2c3e90f7175e154b33274e00a00f9ee1d8cf2566e6808d95",
+      "entryHash": "ee4c4c4545087f012499b3ce95e7b6de7930bed68c5c23b8a836374f19fb165f"
+    },
+    {
+      "actor": "guest#4a9e79",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_08debe5615dea15d1782",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_08debe5615dea15d1782).",
+      "id": "aud_041b835b9470",
+      "timestamp": "2026-12-21T08:29:47.269Z",
+      "prevHash": "a9450ccfa7268e9a162a6bea47ba2140bd5af924fcdb9da663a0efa6c64af812",
+      "entryHash": "9ab5aadf889b274b2c3e90f7175e154b33274e00a00f9ee1d8cf2566e6808d95"
+    },
+    {
+      "actor": "guest#c25fd9",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_2ecafcaf1d78df55f152",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_2ecafcaf1d78df55f152).",
+      "id": "aud_fffeb52b68ed",
+      "timestamp": "2026-12-21T08:28:53.568Z",
+      "prevHash": "9e1dac4d0c93e13908eabd2a68e95aaa2eae076aa1d0ff2fd12b08e61ea737b9",
+      "entryHash": "a9450ccfa7268e9a162a6bea47ba2140bd5af924fcdb9da663a0efa6c64af812"
+    },
+    {
+      "actor": "guest#fb9dce",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_83ad15305eb19dd0dce3",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_83ad15305eb19dd0dce3).",
+      "id": "aud_7599b1f10e2d",
+      "timestamp": "2026-12-21T08:27:56.381Z",
+      "prevHash": "84f43b8a1c760ae5133949542d10ed93e413f4c3efe6218632c7d9500a502c25",
+      "entryHash": "9e1dac4d0c93e13908eabd2a68e95aaa2eae076aa1d0ff2fd12b08e61ea737b9"
+    },
+    {
+      "actor": "guest#71834b",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_8dac0f8c0bcea335d193",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_8dac0f8c0bcea335d193).",
+      "id": "aud_971bd7e29f33",
+      "timestamp": "2026-12-21T08:26:58.538Z",
+      "prevHash": "819a6161840bb32f47721643705287aa142cd8aa75a8eb3dfa963844a14e85a6",
+      "entryHash": "84f43b8a1c760ae5133949542d10ed93e413f4c3efe6218632c7d9500a502c25"
+    },
+    {
+      "actor": "guest#c9b634",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_ed12b07d423f63b081a1",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_ed12b07d423f63b081a1).",
+      "id": "aud_933e10959101",
+      "timestamp": "2026-12-21T08:24:02.456Z",
+      "prevHash": "0c4bb3ff31624be95bde05621580e1b24f339aa05aff8d7f0afe2350674a1d00",
+      "entryHash": "819a6161840bb32f47721643705287aa142cd8aa75a8eb3dfa963844a14e85a6"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/projects",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/projects",
+      "id": "aud_7a1abd06a698",
+      "timestamp": "2026-12-21T08:22:45.628Z",
+      "prevHash": "ae6d9dd8b9e423a50a148d529acb63ad3f85ceb13be954666a2da5cd42cfdb22",
+      "entryHash": "0c4bb3ff31624be95bde05621580e1b24f339aa05aff8d7f0afe2350674a1d00"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/astro/catalog",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/astro/catalog",
+      "id": "aud_2e9adcac2de5",
+      "timestamp": "2026-12-21T08:22:45.581Z",
+      "prevHash": "43fd2f5ef0530f471250f8011313b4c8d90190300c189d564044b6cbb546eee7",
+      "entryHash": "ae6d9dd8b9e423a50a148d529acb63ad3f85ceb13be954666a2da5cd42cfdb22"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_post",
+      "category": "security",
+      "resource": "/api/chat/stream",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to POST /api/chat/stream",
+      "id": "aud_b996d7c31650",
+      "timestamp": "2026-12-20T10:55:11.585Z",
+      "prevHash": "6ba468658f7e0fce48349eaf83fd583682eb3aa4f76c9c3ec19227c9533ce9eb",
+      "entryHash": "43fd2f5ef0530f471250f8011313b4c8d90190300c189d564044b6cbb546eee7"
+    },
+    {
+      "actor": "guest#2080b0",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_76148d7046952609dde1",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_76148d7046952609dde1).",
+      "id": "aud_df1da0dcc2b3",
+      "timestamp": "2026-12-20T10:20:23.708Z",
+      "prevHash": "f2724d1175446235663336f50941e2d81d72244c65b9b9f452660443cb5b644c",
+      "entryHash": "6ba468658f7e0fce48349eaf83fd583682eb3aa4f76c9c3ec19227c9533ce9eb"
+    },
+    {
+      "actor": "guest#b91e4d",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_061b6d290f18d17655e4",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_061b6d290f18d17655e4).",
+      "id": "aud_e609bc066dd3",
+      "timestamp": "2026-12-20T10:06:22.155Z",
+      "prevHash": "7ca386e7c9a2992d71f3e8a5d049d9156a730ef53035f7e77f8966d01fcd83e3",
+      "entryHash": "f2724d1175446235663336f50941e2d81d72244c65b9b9f452660443cb5b644c"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_post",
+      "category": "security",
+      "resource": "/api/auth/heartbeat",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to POST /api/auth/heartbeat",
+      "id": "aud_f30541efc5b1",
+      "timestamp": "2026-12-20T10:05:51.036Z",
+      "prevHash": "385fad8c893f617f181908c6339e49e8f015d3a0cacc895bcb9f747a74cb1944",
+      "entryHash": "7ca386e7c9a2992d71f3e8a5d049d9156a730ef53035f7e77f8966d01fcd83e3"
+    },
+    {
+      "actor": "guest#5ff513",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_6b30dd4d42d54f4e3844",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_6b30dd4d42d54f4e3844).",
+      "id": "aud_314084817287",
+      "timestamp": "2026-12-20T10:05:28.411Z",
+      "prevHash": "62bdeae82ded1a58c41a122df3bc446a8832c395881945acd47553ec82297c74",
+      "entryHash": "385fad8c893f617f181908c6339e49e8f015d3a0cacc895bcb9f747a74cb1944"
+    },
+    {
+      "actor": "guest#dca441",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_021e7fcbca1fc7f6f7b2",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_021e7fcbca1fc7f6f7b2).",
+      "id": "aud_5b13946d0015",
+      "timestamp": "2026-12-20T09:43:07.564Z",
+      "prevHash": "3f467b69f3c72cdc7df18dc87c9259720eb83b864fc0f9037d7cd09ee881067e",
+      "entryHash": "62bdeae82ded1a58c41a122df3bc446a8832c395881945acd47553ec82297c74"
+    },
+    {
+      "actor": "guest#76d830",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_ef39774851ca8cc39651",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_ef39774851ca8cc39651).",
+      "id": "aud_6e2e7b42d79f",
+      "timestamp": "2026-12-20T09:34:57.375Z",
+      "prevHash": "451436f07c9f4a6455bed876f4bf9c47815fb27fa7eddb50ac60b8455c711fd5",
+      "entryHash": "3f467b69f3c72cdc7df18dc87c9259720eb83b864fc0f9037d7cd09ee881067e"
+    },
+    {
+      "actor": "guest#19663f",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_5eac96ca5d1ce1f45ca2",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_5eac96ca5d1ce1f45ca2).",
+      "id": "aud_811a2f142e97",
+      "timestamp": "2026-12-20T09:24:59.243Z",
+      "prevHash": "2f940410560aba07658d1b7365b0705697f9e2504eae5be8556bcaa2c7a6c2c8",
+      "entryHash": "451436f07c9f4a6455bed876f4bf9c47815fb27fa7eddb50ac60b8455c711fd5"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_post",
+      "category": "security",
+      "resource": "/api/auth/heartbeat",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to POST /api/auth/heartbeat",
+      "id": "aud_82edbd881f07",
+      "timestamp": "2026-12-20T09:23:18.766Z",
+      "prevHash": "6e2e23d652f6f5deab9025e7a08ff4fd7a5f7101a2f041ce7f1568765b5e12e0",
+      "entryHash": "2f940410560aba07658d1b7365b0705697f9e2504eae5be8556bcaa2c7a6c2c8"
+    },
+    {
+      "actor": "guest#c05ff5",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_6e69979a14ee5282ea98",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_6e69979a14ee5282ea98).",
+      "id": "aud_2b161ee220ff",
+      "timestamp": "2026-12-19T09:07:04.697Z",
+      "prevHash": "791d187073697f10cf45f7171d1ed93c0bf47bc4280cfbc3a50a010e8fcf77a8",
+      "entryHash": "6e2e23d652f6f5deab9025e7a08ff4fd7a5f7101a2f041ce7f1568765b5e12e0"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/auth/profile",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/auth/profile",
+      "id": "aud_0686d9f6e2fe",
+      "timestamp": "2026-12-19T09:05:21.732Z",
+      "prevHash": "077d458916499b51458fdd261166cf4bce7d62f5c3d504037d67430e3e12189b",
+      "entryHash": "791d187073697f10cf45f7171d1ed93c0bf47bc4280cfbc3a50a010e8fcf77a8"
+    },
+    {
+      "actor": "guest#1db34d",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_23f853b009870cd350a8",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_23f853b009870cd350a8).",
+      "id": "aud_0021a8c29857",
+      "timestamp": "2026-12-19T08:58:03.621Z",
+      "prevHash": "db16cfb591fc398335c57bebb899918dc05cd9bd40b8148110dc3d1c4f3f689f",
+      "entryHash": "077d458916499b51458fdd261166cf4bce7d62f5c3d504037d67430e3e12189b"
+    },
+    {
+      "actor": "guest#87e653",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_78242bff539e59bfd552",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_78242bff539e59bfd552).",
+      "id": "aud_42a224133c07",
+      "timestamp": "2026-12-19T08:57:23.973Z",
+      "prevHash": "455229959681ac5dac43e28d4584947f1e1b042427c60b01fd7508a92032c72e",
+      "entryHash": "db16cfb591fc398335c57bebb899918dc05cd9bd40b8148110dc3d1c4f3f689f"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/admin/registration-health",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/admin/registration-health",
+      "id": "aud_629889f213b8",
+      "timestamp": "2026-12-19T08:54:21.950Z",
+      "prevHash": "273697bd3a0b177349f2a21195a557f0833d8b76e00cbecfc8642266fa86ee39",
+      "entryHash": "455229959681ac5dac43e28d4584947f1e1b042427c60b01fd7508a92032c72e"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/admin/analytics",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/admin/analytics",
+      "id": "aud_0684cc5d226f",
+      "timestamp": "2026-12-19T08:54:21.921Z",
+      "prevHash": "366e74545591fe359349ba803baf12d0168d3871815aef23aaa722d41e2fab73",
+      "entryHash": "273697bd3a0b177349f2a21195a557f0833d8b76e00cbecfc8642266fa86ee39"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/admin/registration-health",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/admin/registration-health",
+      "id": "aud_119f822ff5c9",
+      "timestamp": "2026-12-19T08:54:21.769Z",
+      "prevHash": "f408f1d61d944fb71532c03f297e4c330d250d0f93aba297e3cb1a1760162cc1",
+      "entryHash": "366e74545591fe359349ba803baf12d0168d3871815aef23aaa722d41e2fab73"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/admin/analytics",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/admin/analytics",
+      "id": "aud_57e44f6c35c0",
+      "timestamp": "2026-12-19T08:54:21.732Z",
+      "prevHash": "7a90f5b4269295053f0f82f7f589c8b24a765f05ee4a30024b37e4c1b9c63ce1",
+      "entryHash": "f408f1d61d944fb71532c03f297e4c330d250d0f93aba297e3cb1a1760162cc1"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/system/diagnostics",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/system/diagnostics",
+      "id": "aud_8e2bf49c136b",
+      "timestamp": "2026-12-19T08:54:20.909Z",
+      "prevHash": "d7e27278c790e9621252e69086ccd68337e6ac5caca6409d7e95e050c460c7b5",
+      "entryHash": "7a90f5b4269295053f0f82f7f589c8b24a765f05ee4a30024b37e4c1b9c63ce1"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/autonomous/dashboard",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/autonomous/dashboard",
+      "id": "aud_65ed7e50c517",
+      "timestamp": "2026-12-19T08:54:20.872Z",
+      "prevHash": "2d2891b235d405a76c7b63c8c8c5a6789d775f0abef5c010aa1d6ff8980f42f6",
+      "entryHash": "d7e27278c790e9621252e69086ccd68337e6ac5caca6409d7e95e050c460c7b5"
+    },
+    {
+      "actor": "guest#d9a0a8",
+      "action": "auth.guest_session_resumed",
+      "category": "security",
+      "resource": "gst_c4bde2f9c2f6fee9db80",
+      "outcome": "allowed",
+      "detail": "Resumed isolated guest session (gst_c4bde2f9c2f6fee9db80).",
+      "id": "aud_cf77148ccc00",
+      "timestamp": "2026-12-19T08:50:28.838Z",
+      "prevHash": "4ac6f0b78d0535a67f82975cc236158e4f811f1d68b599784a0fedf5f3144623",
+      "entryHash": "2d2891b235d405a76c7b63c8c8c5a6789d775f0abef5c010aa1d6ff8980f42f6"
+    },
+    {
+      "actor": "guest#d9a0a8",
+      "action": "auth.guest_session_resumed",
+      "category": "security",
+      "resource": "gst_c4bde2f9c2f6fee9db80",
+      "outcome": "allowed",
+      "detail": "Resumed isolated guest session (gst_c4bde2f9c2f6fee9db80).",
+      "id": "aud_0239ef0c10ec",
+      "timestamp": "2026-12-19T08:50:12.909Z",
+      "prevHash": "4f161ffb30f8cd522c3d27cbd11b19d286fc6c423b8277f90309bdaabf97e455",
+      "entryHash": "4ac6f0b78d0535a67f82975cc236158e4f811f1d68b599784a0fedf5f3144623"
+    },
+    {
+      "actor": "kambhamapatinagarohith@gmail.com#9527d5",
+      "originalIdentity": "kambhamapatinagarohith@gmail.com",
+      "originalRole": "admin",
+      "activeRole": "admin",
+      "isAssumedContext": false,
+      "action": "auth.super_admin_login",
+      "category": "security",
+      "resource": "adm_1cf6d92ba363c29f",
+      "outcome": "allowed",
+      "detail": "Super Admin authenticated via isolated gateway (adm_1cf6d92ba363c29f, preset: 24h, device: Chrome on Windows).",
+      "id": "aud_f6dbb7bff4e5",
+      "timestamp": "2026-12-19T08:48:44.785Z",
+      "prevHash": "f195e25023c820998beaec14570bc5f6dee9791aafde80ce1bed37560bd20f43",
+      "entryHash": "4f161ffb30f8cd522c3d27cbd11b19d286fc6c423b8277f90309bdaabf97e455"
+    },
+    {
+      "actor": "unauthenticated",
+      "action": "security.rejected_post",
+      "category": "security",
+      "resource": "/api/auth/heartbeat",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to POST /api/auth/heartbeat",
+      "id": "aud_c151bfefb8fc",
+      "timestamp": "2026-12-19T08:47:18.225Z",
+      "prevHash": "7664a8ea4b263c0a975134d65b453f05fd5a1a2943857e4cd7a69aecdbfd6efd",
+      "entryHash": "f195e25023c820998beaec14570bc5f6dee9791aafde80ce1bed37560bd20f43"
+    },
+    {
+      "actor": "guest#d9a0a8",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_c4bde2f9c2f6fee9db80",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_c4bde2f9c2f6fee9db80).",
+      "id": "aud_b77ced06c34f",
+      "timestamp": "2026-12-19T08:46:54.055Z",
+      "prevHash": "7c55f0e96621a55b7a2e7cfe04e29b0d29e43d2b4d6d5492a8b08f9c89fb84e3",
+      "entryHash": "7664a8ea4b263c0a975134d65b453f05fd5a1a2943857e4cd7a69aecdbfd6efd"
+    },
+    {
+      "actor": "guest#8def1f",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_098304b04ac235dcd24e",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_098304b04ac235dcd24e).",
+      "id": "aud_df771babf3ea",
+      "timestamp": "2026-12-19T08:38:31.205Z",
+      "prevHash": "10df061acdca8f8058f59455756c28eb2a5cecbe7c4fb41c7123be8a4b785deb",
+      "entryHash": "7c55f0e96621a55b7a2e7cfe04e29b0d29e43d2b4d6d5492a8b08f9c89fb84e3"
+    },
+    {
+      "actor": "guest#08df52",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_51da6099c4839d9917d2",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_51da6099c4839d9917d2).",
+      "id": "aud_a6a2b02b068b",
+      "timestamp": "2026-12-19T08:25:06.686Z",
+      "prevHash": "f93dc7b6fa17c61993ec43c0a30206029b841d4484fdc26136bcdaea01c5f1ea",
+      "entryHash": "10df061acdca8f8058f59455756c28eb2a5cecbe7c4fb41c7123be8a4b785deb"
+    },
+    {
       "actor": "guest#80dc94",
       "action": "auth.guest_session_started",
       "category": "security",
@@ -6333,10 +6913,6 @@
     {
       "sessionId": "e28f432756c37886150fcac8",
       "expiresAt": "2027-01-07T01:37:46.611Z"
-    },
-    {
-      "sessionId": "da567c2e9ea3f8420e34f7e4",
-      "expiresAt": "2026-12-18T22:46:25.839Z"
     }
   ],
   "sessions": [],
@@ -12823,10 +13399,10 @@
       "authProvider": "local",
       "hasLocalPassword": false,
       "createdAt": "2026-12-08T19:41:02.856Z",
-      "updatedAt": "2026-12-18T04:45:54.987Z",
-      "lastLoginAt": "2026-12-18T04:45:54.987Z",
-      "lastActiveAt": "2026-12-18T04:45:54.987Z",
-      "totalSessions": 2,
+      "updatedAt": "2026-12-19T08:48:44.768Z",
+      "lastLoginAt": "2026-12-19T08:48:44.768Z",
+      "lastActiveAt": "2026-12-19T08:48:44.768Z",
+      "totalSessions": 3,
       "protectedReason": "Authoritative permanent Super Admin identity",
       "remediatedFromUserId": "usr_a71a41ec987f7c81"
     }
@@ -12876,7 +13452,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "workday_recruiting",
@@ -12900,7 +13476,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "workday_compensation",
@@ -12926,7 +13502,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "workday_integrations",
@@ -12953,7 +13529,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "workday_reporting",
@@ -12979,7 +13555,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "sap_agent",
@@ -13005,7 +13581,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "oracle_fusion_agent",
@@ -13032,7 +13608,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "dynamics_365_agent",
@@ -13057,7 +13633,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "salesforce_agent",
@@ -13083,7 +13659,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "servicenow_agent",
@@ -13108,7 +13684,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "coding_agent",
@@ -13136,7 +13712,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "ai_ml_research_agent",
@@ -13162,7 +13738,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "data_analytics_agent",
@@ -13190,7 +13766,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "technical_troubleshooting_agent",
@@ -13216,7 +13792,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "documentation_report_agent",
@@ -13246,7 +13822,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "general_knowledge_agent",
@@ -13274,7 +13850,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "orchestrator",
@@ -13293,7 +13869,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "research_analysis",
@@ -13313,7 +13889,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "workday_intelligence",
@@ -13334,7 +13910,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "document_intelligence",
@@ -13353,7 +13929,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "data_analysis",
@@ -13373,7 +13949,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "report_generation",
@@ -13397,7 +13973,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "workflow_execution",
@@ -13420,7 +13996,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     },
     {
       "agentId": "quality_verification",
@@ -13439,7 +14015,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-18T19:55:21.886Z"
+      "updatedAt": "2026-12-21T09:40:15.904Z"
     }
   ],
   "agentExecutionLogs": [

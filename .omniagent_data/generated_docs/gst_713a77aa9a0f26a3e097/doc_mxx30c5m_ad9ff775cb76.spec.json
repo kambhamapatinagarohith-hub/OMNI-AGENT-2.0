@@ -1,0 +1,105 @@
+{
+  "title": "OMNI ASTRO — Test",
+  "subtitle": "An Executive Analytical Report on Sun in Taurus",
+  "category": "report",
+  "summary": "An executive analytical report focusing on the astrological placement of the Sun in Taurus, balancing historical frameworks with modern psychological astrology.",
+  "markdownContent": "## Executive Summary\n\nThis analytical report provides a comprehensive examination of the astrological placement **Sun in Taurus**, integrating historical-vs-modern distinctions, traditional calculation figures, and cultural terminology. Our goal is to offer a structured, nuanced interpretation suitable for professional and developmental applications.\n\n### Core Placement Overview\n* **Sign:** Taurus (Fixed Earth)\n* **Ruling Planet:** Venus\n* **Modality:** Fixed\n* **Element:** Earth\n\n## Key Findings\n\n1. **Pragmatic Grounding:** The Sun in Taurus emphasizes stability, material security, and tangible results.\n2. **Historical vs. Modern Alignment:** While traditional texts focus on endurance and resource accumulation, modern psychological frameworks highlight emotional grounding, sensory awareness, and sustainable growth.\n3. **Cultural Nuances:** Across various traditions, Taurus represents the fertile earth and the harvest, symbolizing patience and steady productivity.\n\n## Quantitative Analysis\n\nBelow is the energetic distribution breakdown associated with the Taurus Sun archetype across key behavioral and motivational domains.\n\n| Domain | Weight (%) | Description |\n| :--- | :--- | :--- |\n| Material Security | 35% | Focus on financial stability and asset preservation |\n| Sensory Engagement | 25% | Appreciation for arts, gastronomy, and physical comfort |\n| Persistence | 25% | Unwavering dedication to long-term projects |\n| Adaptability | 15% | Resistance to abrupt change balanced by deep resilience |\n\n## Strategic Recommendations\n\n* **Leverage Strengths:** Utilize the natural steadfastness of Taurus for long-term project planning and execution.\n* **Mitigate Rigidity:** Actively practice flexibility when encountering unexpected market or situational shifts.\n* **Emphasize Sustainability:** Focus on durable, high-integrity outcomes rather than rapid, short-term gains.\n\n## Action Plan\n\n1. **Phase 1 (Assessment):** Evaluate current resource allocation and long-term security metrics.\n2. **Phase 2 (Integration):** Implement structured routines that honor the need for stability while encouraging measured innovation.\n3. **Phase 3 (Review):** Conduct quarterly progress assessments to ensure balance between persistence and adaptability.\n\n## Responsible-Use Notice\n\nThis astrological report is provided for informational, self-reflection, and entertainment purposes only. It should not be used as a substitute for professional financial, legal, medical, or psychological advice. Always exercise your own independent judgment in decision-making.",
+  "sheets": [
+    {
+      "name": "Taurus Energy Distribution",
+      "headers": [
+        "Domain",
+        "Weight (%)",
+        "Focus Area"
+      ],
+      "rows": [
+        [
+          "Material Security",
+          35,
+          "Financial stability and asset preservation"
+        ],
+        [
+          "Sensory Engagement",
+          25,
+          "Appreciation for physical comfort and arts"
+        ],
+        [
+          "Persistence",
+          25,
+          "Dedication to long-term projects"
+        ],
+        [
+          "Adaptability",
+          15,
+          "Managing sudden shifts through resilience"
+        ]
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "title": "OMNI ASTRO — Test",
+      "bullets": [
+        "Focus on Sun in Taurus placement",
+        "Integration of historical and modern frameworks",
+        "Professional analytical overview"
+      ],
+      "speakerNotes": "Welcome to the OMNI ASTRO analytical report on the Sun in Taurus."
+    },
+    {
+      "title": "Key Astrological Characteristics",
+      "bullets": [
+        "Modality: Fixed Earth",
+        "Ruling Planet: Venus",
+        "Core Attributes: Stability, persistence, and sensory appreciation"
+      ],
+      "speakerNotes": "Taurus is defined by its fixed earth nature, emphasizing endurance and grounding."
+    },
+    {
+      "title": "Quantitative Domain Breakdown",
+      "bullets": [
+        "Material Security: 35%",
+        "Sensory Engagement: 25%",
+        "Persistence: 25%",
+        "Adaptability: 15%"
+      ],
+      "speakerNotes": "Our quantitative model highlights material security and persistence as primary drivers."
+    },
+    {
+      "title": "Strategic Recommendations",
+      "bullets": [
+        "Leverage natural steadfastness for planning",
+        "Actively cultivate flexibility",
+        "Prioritize sustainable, long-term outcomes"
+      ],
+      "speakerNotes": "We recommend balancing innate resilience with conscious adaptability."
+    },
+    {
+      "title": "Responsible-Use Notice",
+      "bullets": [
+        "For informational and reflection purposes only",
+        "Not a substitute for professional advice",
+        "Exercise independent judgment"
+      ],
+      "speakerNotes": "Please note our responsible use notice regarding professional advice."
+    }
+  ],
+  "chart": {
+    "title": "Taurus Energy Distribution",
+    "chartType": "bar",
+    "labels": [
+      "Material Security",
+      "Sensory Engagement",
+      "Persistence",
+      "Adaptability"
+    ],
+    "values": [
+      35,
+      25,
+      25,
+      15
+    ],
+    "unit": "%"
+  },
+  "version": 1
+}

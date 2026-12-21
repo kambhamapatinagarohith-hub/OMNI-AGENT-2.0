@@ -3,6 +3,7 @@ import {
   ArrowUp,
   AudioLines,
   Bot,
+  FileSearch,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
@@ -52,6 +53,8 @@ interface ComposerProps {
   editingSourceImage?: ChatImageAttachment | null;
   onClearEditingSourceImage?: () => void;
   onOpenDocumentPicker?: (tab: 'device' | 'cloud') => void;
+  isAnalyzingDoc?: boolean;
+  onAnalyzeDocumentFile?: (file: File) => void;
 }
 
 export function Composer({
@@ -80,9 +83,12 @@ export function Composer({
   editingSourceImage = null,
   onClearEditingSourceImage,
   onOpenDocumentPicker,
+  isAnalyzingDoc = false,
+  onAnalyzeDocumentFile,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const analyzeDocInputRef = useRef<HTMLInputElement | null>(null);
 
   const canSend =
     !isGuest &&
@@ -132,17 +138,17 @@ export function Composer({
         isCompactLandscape ? 'px-3.5 py-1.5 sm:px-6 sm:py-2' : 'px-3.5 py-3 sm:px-6 sm:py-4 lg:px-10'
       }`}
     >
-      <div className="mx-auto max-w-4xl xl:max-w-[60rem]">
+      <div className="mx-auto max-w-3xl xl:max-w-[54rem]">
         {/* Primary Operating Mode Switch: Chat / Automation + Image Studio toggle */}
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 text-xs ${
+          className={`flex items-center justify-between gap-2 text-xs ${
             isCompactLandscape ? 'mb-1.5' : 'mb-2.5'
           }`}
         >
           <div
             role="group"
             aria-label="Operating mode"
-            className="grid h-9 w-full grid-cols-2 items-center gap-0.5 rounded-xl border border-slate-200/80 bg-white/85 p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_2px_8px_-4px_rgba(15,23,42,0.08)] backdrop-blur-md sm:inline-flex sm:h-8 sm:w-auto shrink-0 dark:border-sky-400/18 dark:bg-[#0b1633]/85"
+            className="grid h-9 flex-1 grid-cols-2 items-center gap-0.5 rounded-xl border border-slate-200/80 bg-white/85 p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_2px_8px_-4px_rgba(15,23,42,0.08)] backdrop-blur-md sm:inline-flex sm:h-8 sm:flex-none shrink-0 dark:border-sky-400/18 dark:bg-[#0b1633]/85"
           >
             <button
               type="button"
@@ -190,30 +196,28 @@ export function Composer({
           </div>
 
           {executionMode === 'chat' && onChangeComposerMediaMode && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={isLoading}
-                data-testid="composer-image-studio-btn"
-                aria-pressed={isImageStudioActive}
-                onClick={() => {
-                  if (isGuest) {
-                    onRequestGuestConversion?.('image_studio');
-                    return;
-                  }
-                  onChangeComposerMediaMode(isImageStudioActive ? 'text' : 'image');
-                }}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap backdrop-blur-md ${
-                  isImageStudioActive && !isGuest
-                    ? 'border-[#2563eb]/60 bg-[#eff6ff]/95 text-[#1d4ed8] shadow-[0_2px_10px_-4px_rgba(37,99,235,0.28)] dark:border-sky-400/60 dark:bg-[#122654]/90 dark:text-sky-200'
-                    : 'border-slate-200/80 bg-white/85 text-[#334155] hover:border-[#6366f1]/45 hover:bg-white dark:border-sky-400/18 dark:bg-[#0b1633]/85 dark:text-slate-200 dark:hover:bg-[#15244d]'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{isImageStudioActive && !isGuest ? 'Image Studio On' : 'Create / Edit Image'}</span>
-                {isGuest && <Lock className="h-3 w-3 opacity-65 shrink-0" aria-hidden="true" />}
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={isLoading}
+              data-testid="composer-image-studio-btn"
+              aria-pressed={isImageStudioActive}
+              onClick={() => {
+                if (isGuest) {
+                  onRequestGuestConversion?.('image_studio');
+                  return;
+                }
+                onChangeComposerMediaMode(isImageStudioActive ? 'text' : 'image');
+              }}
+              className={`inline-flex h-9 sm:h-8 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap backdrop-blur-md ${
+                isImageStudioActive && !isGuest
+                  ? 'border-[#2563eb]/60 bg-[#eff6ff]/95 text-[#1d4ed8] shadow-[0_2px_10px_-4px_rgba(37,99,235,0.28)] dark:border-sky-400/60 dark:bg-[#122654]/90 dark:text-sky-200'
+                  : 'border-slate-200/80 bg-white/85 text-[#334155] hover:border-[#6366f1]/45 hover:bg-white dark:border-sky-400/18 dark:bg-[#0b1633]/85 dark:text-slate-200 dark:hover:bg-[#15244d]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{isImageStudioActive && !isGuest ? 'Image Studio On' : 'Create / Edit Image'}</span>
+              {isGuest && <Lock className="h-3 w-3 opacity-65 shrink-0" aria-hidden="true" />}
+            </button>
           )}
         </div>
 
@@ -363,6 +367,45 @@ export function Composer({
                 >
                   <Paperclip className="h-4 w-4" aria-hidden="true" />
                 </button>
+              )}
+              {onAnalyzeDocumentFile && (
+                <>
+                  <input
+                    ref={analyzeDocInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.xlsx,.pptx,.csv,.txt,.md"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) onAnalyzeDocumentFile(file);
+                    }}
+                    className="hidden"
+                    data-testid="composer-analyze-doc-input"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLoading || isAnalyzingDoc}
+                    onClick={() => {
+                      if (isGuest) {
+                        onRequestGuestConversion?.('file_operations');
+                        return;
+                      }
+                      analyzeDocInputRef.current?.click();
+                    }}
+                    data-testid="composer-analyze-doc-btn"
+                    aria-label="Quick analyze PDF, Word, Excel, or PowerPoint"
+                    title="Quick analyze PDF, DOCX, XLSX, or PPTX"
+                    className={`inline-flex items-center justify-center rounded-xl border border-transparent text-[#52607a] transition-colors hover:border-[#cfd8ec] hover:bg-[#eef2ff] hover:text-[#1e295b] disabled:opacity-50 dark:text-slate-300 dark:hover:border-[#24396b] dark:hover:bg-[#15244d] dark:hover:text-white ${
+                      isCompactLandscape ? 'h-8 w-8' : 'h-9 w-9'
+                    }`}
+                  >
+                    {isAnalyzingDoc ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-[#4f46e5]" aria-hidden="true" />
+                    ) : (
+                      <FileSearch className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </>
               )}
               {onUploadImages && (
                 <>

@@ -17,6 +17,7 @@ import {
   type Part,
 } from '@google/genai';
 import { evaluateExpression } from './src/lib/calculator.ts';
+import { attachStudioWebSockets, registerStudioRoutes } from './src/lib/studioServerRoutes.ts';
 import {
   analyzeConversationalTone,
   buildPersonalityDirective,
@@ -102,6 +103,17 @@ import {
 } from './src/lib/scheduler.ts';
 import { ServerWorkspaceStore } from './src/lib/serverStore.ts';
 import {
+  ASTRO_LANGUAGES,
+  ASTRO_RESPONSIBLE_USE_NOTICE,
+  ASTRO_TRADITIONS,
+  buildAstroComparison,
+  buildAstroInterpretationPrompt,
+  executeAstroCalculation,
+  routeAstroRequest,
+  type AstroBirthInput,
+  type AstroInterpretationFocus,
+} from './src/lib/astro/index.ts';
+import {
   AiRecoveryCoordinator,
   isRecoverableAiFailure,
   type RecoverablePromptContentTurn,
@@ -119,6 +131,7 @@ import {
 import {
   detectEnterpriseDomain,
   extractGroundingSources,
+  isSmallGeneralMessage,
   resolveAdaptiveThinkingPlan,
   resolveOptimalModelForAutoMode,
   resolveThinkingMode,
@@ -136,6 +149,8 @@ import {
   estimateRequestScale,
   selectActiveExecutionSteps,
   sharedModelCircuitBreakers,
+  sharedModelCooldowns,
+  withTimedAttempt,
 } from './src/lib/resilience.ts';
 import {
   generateTrackingId,
@@ -274,10 +289,14 @@ import {
 import {
   ConfinedDocumentStore,
   generateUniversalDocumentsFromPrompt,
+  normalizeStructuredDocumentSpec,
   performDocumentAction,
+  renderStructuredDocumentToBuffer,
+  validateGeneratedDocumentBuffer,
   type DocumentOwnerContext,
 } from './src/lib/universalDocumentEngine.ts';
 import {
+  buildDocumentFileName,
   DOCUMENT_FORMAT_META,
   normalizeUniversalFormat,
   UNIVERSAL_DOCUMENT_FORMATS,
@@ -1942,39 +1961,44 @@ async function startServer() {
         });
       }
 
-      const probeTimeoutMs = Math.max(3_000, Math.min(15_000, options?.timeoutMs ?? 7_500));
+      const probeTimeoutMs = Math.max(3_000, Math.min(12_000, options?.timeoutMs ?? 9_000));
       const ai = createGeminiClient();
-      const targets: Array<{ model: AllowedModelId; thinkingLevel: ThinkingLevel }> = [
-        { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+      // Probe high-quota fast pools only — never burn gemini-helium's 20/day free-tier quota
+      // on synthetic background health checks (which triggers HTTP 429 retry stalls / 504 timeouts).
+      const targets: Array<{
+        model: string;
+        breakerKey: AllowedModelId;
+        thinkingLevel: 'minimal' | 'low';
+        timeoutMs: number;
+      }> = [
+        { model: 'gemini-3.5-flash-lite', breakerKey: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: probeTimeoutMs },
+        { model: 'gemini-3.1-flash-lite', breakerKey: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: probeTimeoutMs },
       ];
 
       const poolResults: ProviderPoolProbeResult[] = await Promise.all(
         targets.map(async (target) => {
           const t0 = Date.now();
-          const ac = new AbortController();
-          let timedOut = false;
-          const timer = setTimeout(() => {
-            timedOut = true;
-            ac.abort();
-          }, probeTimeoutMs);
           try {
-            const resp = await ai.models.generateContent({
-              model: target.model,
-              contents: 'Reply with OK',
-              config: {
-                abortSignal: ac.signal,
-                maxOutputTokens: target.model === 'gemini-4-hydrogen' ? 64 : 16,
-                thinkingConfig: { thinkingLevel: target.thinkingLevel },
-              },
-            });
-            clearTimeout(timer);
+            const resp = await withTimedAttempt(
+              ai.interactions.create({
+                model: target.model,
+                input: 'Reply with OK',
+                generation_config: { thinking_level: target.thinkingLevel },
+                store: false,
+              }),
+              target.timeoutMs,
+              target.model
+            );
             const latencyMs = Date.now() - t0;
-            const textOk = Boolean(resp.text && resp.text.trim().length > 0);
-            if (!textOk) {
+            const outText =
+              typeof (resp as { output_text?: string })?.output_text === 'string'
+                ? (resp as { output_text: string }).output_text.trim()
+                : '';
+            if (!outText) {
               throw new Error('Upstream returned empty probe payload');
             }
-            sharedModelCircuitBreakers.get(target.model)?.recordSuccess();
+            sharedModelCooldowns.markSuccess(target.model);
+            sharedModelCircuitBreakers.get(target.breakerKey)?.recordSuccess();
             return {
               model: target.model,
               ok: true,
@@ -1983,30 +2007,24 @@ async function startServer() {
               detail: `Reachable in ${latencyMs}ms`,
             };
           } catch (err) {
-            clearTimeout(timer);
             const latencyMs = Date.now() - t0;
-            const normalizedErr = timedOut
-              ? Object.assign(new Error(`Timed out after ${probeTimeoutMs}ms`), { status: 504 })
-              : err;
-            const reason = classifyAiFailureReason(normalizedErr);
-            const httpStatus = extractHttpStatusCode(normalizedErr);
+            const reason = classifyAiFailureReason(err);
+            const httpStatus = extractHttpStatusCode(err);
             if (
               reason === 'rate_limit_429' ||
               reason === 'service_unavailable_503' ||
               reason === 'timeout_504' ||
               reason === 'network_drop'
             ) {
-              sharedModelCircuitBreakers.get(target.model)?.recordFailure(Date.now(), reason);
+              sharedModelCooldowns.markFailure(target.model, err);
+              sharedModelCircuitBreakers.get(target.breakerKey)?.recordFailure(Date.now(), reason);
             }
             return {
               model: target.model,
               ok: false,
               latencyMs,
               httpStatus,
-              detail: sanitizeDiagnosticText(
-                timedOut ? `Timed out after ${probeTimeoutMs}ms` : extractErrorMessage(normalizedErr),
-                120
-              ),
+              detail: sanitizeDiagnosticText(extractErrorMessage(err), 120),
             };
           }
         })
@@ -2014,17 +2032,32 @@ async function startServer() {
 
       const healthyPools = poolResults.filter((r) => r.ok);
       const unhealthyPools = poolResults.filter((r) => !r.ok);
-      const primaryPool = poolResults.find((r) => r.model === 'gemini-4-hydrogen');
-      const fallbackPool = poolResults.find((r) => r.model === 'gemini-3.5-flash-lite');
+      const primaryPool = poolResults.find((r) => r.model === 'gemini-3.5-flash-lite');
+      const secondaryPool = poolResults.find((r) => r.model === 'gemini-3.1-flash-lite');
+      const hasAuthFailure = unhealthyPools.some((r) => r.httpStatus === 401 || r.httpStatus === 403);
+      const fastHealthyPool = healthyPools.find((r) => r.latencyMs < 5_000);
 
       if (healthyPools.length === targets.length) {
         const bestLatency = Math.min(...healthyPools.map((r) => r.latencyMs));
         return systemMonitor.recordProviderProbe({
           status: 'healthy',
           latencyMs: primaryPool?.latencyMs ?? bestLatency,
-          model: 'gemini-4-hydrogen + gemini-3.5-flash-lite',
+          model: 'gemini-3.5-flash-lite + gemini-3.1-flash-lite',
           poolResults,
-          message: `All ${targets.length} model pools verified (${targets.map((t, idx) => `${t.model}: ${poolResults[idx].latencyMs}ms`).join(', ')}).`,
+          message: `Google Gemini primary pools operational (${targets.map((t, idx) => `${t.model}: ${poolResults[idx].latencyMs}ms`).join(', ')}).`,
+        });
+      }
+
+      if (fastHealthyPool && !hasAuthFailure) {
+        const degradedDesc = unhealthyPools
+          .map((r) => `${r.model}${r.httpStatus ? ` (${r.httpStatus})` : ''}`)
+          .join(', ');
+        return systemMonitor.recordProviderProbe({
+          status: 'healthy',
+          latencyMs: fastHealthyPool.latencyMs,
+          model: fastHealthyPool.model,
+          poolResults,
+          message: `Google Gemini operational on ${fastHealthyPool.model} (${fastHealthyPool.latencyMs}ms); ${degradedDesc} auto-recovering in background.`,
         });
       }
 
@@ -2036,10 +2069,12 @@ async function startServer() {
           .join(', ');
         return systemMonitor.recordProviderProbe({
           status: 'degraded',
-          latencyMs: fallbackPool?.ok ? fallbackPool.latencyMs : healthyLatency,
+          latencyMs: secondaryPool?.ok ? secondaryPool.latencyMs : healthyLatency,
           model: activeHealthyModel,
           poolResults,
-          message: `Fallback active on ${activeHealthyModel} (${healthyLatency}ms); ${degradedDesc} experiencing upstream degradation.`,
+          message: hasAuthFailure
+            ? `Auth issue on ${degradedDesc}; serving on ${activeHealthyModel} (${healthyLatency}ms).`
+            : `Auto-failover active on ${activeHealthyModel} (${healthyLatency}ms); ${degradedDesc} recovering automatically.`,
         });
       }
 
@@ -2072,8 +2107,14 @@ async function startServer() {
           const state = cb.getSnapshot(nowMs).state;
           return state === 'open' || state === 'half_open';
         });
-        if (hasOpenOrHalfOpenBreaker && nowMs - lastBackgroundProbeMs >= 20_000) {
-          await probeGeminiProviderHealth({ timeoutMs: 6_500 }).catch(() => undefined);
+        const isNotOperational = systemMonitor.getPublicHealth().operationalState !== 'operational';
+        // Self-heal rapidly (every 15s) whenever any breaker is open/half-open or status is not operational;
+        // routine healthy verification every 90s keeps all bars verified GREEN.
+        const needsSelfHealProbe =
+          (hasOpenOrHalfOpenBreaker || isNotOperational) && nowMs - lastBackgroundProbeMs >= 15_000;
+        const needsRoutineProbe = nowMs - lastBackgroundProbeMs >= 90_000;
+        if (needsSelfHealProbe || needsRoutineProbe) {
+          await probeGeminiProviderHealth({ timeoutMs: 9_000 }).catch(() => undefined);
         }
         await runAiRecoveryBatch();
       },
@@ -2705,6 +2746,8 @@ async function startServer() {
     const summary = systemMonitor.getPublicHealth(buildPublicHealthContext());
     res.json({
       ...summary,
+      primaryProvider: 'Google Gemini',
+      selfHealing: sharedModelCooldowns.getSnapshot(),
       service: 'omniagent',
       requestId,
       worker: backgroundWorker.getStatus(),
@@ -4901,6 +4944,367 @@ async function startServer() {
     const outcome = workspaceStore.deleteConversationForUser(id, email);
     if (outcome.forbidden) {
       res.status(403).json({ error: 'Forbidden: you cannot delete another user’s conversation.' });
+      return;
+    }
+    res.json({ deleted: outcome.deleted, id });
+  });
+
+  // -------------------- Project History & Full Asset Persistence --------------------
+  app.get('/api/projects', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const tenantId = getCallerTenantId(req);
+    const rawLimit = Number(req.query.limit ?? 200);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.round(rawLimit))) : 200;
+    const projects = workspaceStore.listProjectsForUser(email, limit, tenantId);
+    res.json({ projects, count: projects.length });
+  });
+
+  app.get('/api/projects/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const tenantId = getCallerTenantId(req);
+    const id = String(req.params.id ?? '').trim();
+    const record = workspaceStore.getProjectForUser(id, email, tenantId);
+    if (!record) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    res.json({ project: record });
+  });
+
+  app.put('/api/projects/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const tenantId = getCallerTenantId(req);
+    const id = String(req.params.id ?? '').trim();
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const result = workspaceStore.upsertProjectForUser({
+      id,
+      ownerEmail: email,
+      tenantId,
+      raw: body,
+    });
+    if ('error' in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      project: result.record,
+      confirmed: result.confirmed,
+      persistedAt: result.persistedAt,
+    });
+  });
+
+  app.delete('/api/projects/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const tenantId = getCallerTenantId(req);
+    const id = String(req.params.id ?? '').trim();
+    const anyForUser = workspaceStore.getProjectForUser(id, email);
+    if (anyForUser && normalizeTenantId(anyForUser.tenantId) !== tenantId) {
+      res.status(403).json({ error: 'Forbidden: project belongs to a different workspace tenant.' });
+      return;
+    }
+    const outcome = workspaceStore.deleteProjectForUser(id, email);
+    if (outcome.forbidden) {
+      res.status(403).json({ error: 'Forbidden: you cannot delete another user’s project.' });
+      return;
+    }
+    res.json({ deleted: outcome.deleted, id });
+  });
+
+  // -------------------- OMNI ASTRO: Universal Global Astrology Intelligence Engine --------------------
+  // Zero personal birth data is ever logged on these endpoints.
+  app.get('/api/astro/catalog', requireWorkspaceAuth, (_req: Request, res: Response) => {
+    res.json({
+      traditions: ASTRO_TRADITIONS,
+      languages: ASTRO_LANGUAGES,
+      responsibleUseNotice: ASTRO_RESPONSIBLE_USE_NOTICE,
+    });
+  });
+
+  app.post('/api/astro/calculate', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      traditionId?: string;
+      prompt?: string;
+      birthInput?: AstroBirthInput;
+    };
+    try {
+      const birthInput: AstroBirthInput =
+        body.birthInput && typeof body.birthInput === 'object'
+          ? body.birthInput
+          : { birthDate: '' };
+      const routed = routeAstroRequest({
+        traditionId: typeof body.traditionId === 'string' ? body.traditionId : undefined,
+        prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+        operation: 'calculate',
+        birthInput,
+      });
+      res.json({
+        ok: routed.calculation.ok,
+        calculation: routed.calculation,
+        trace: routed.trace,
+      });
+    } catch {
+      res.status(400).json({ error: 'Unable to calculate chart for the supplied parameters.' });
+    }
+  });
+
+  app.post('/api/astro/compare', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      traditionAId?: string;
+      traditionBId?: string;
+      birthInput?: AstroBirthInput;
+    };
+    try {
+      const birthInput: AstroBirthInput =
+        body.birthInput && typeof body.birthInput === 'object'
+          ? body.birthInput
+          : { birthDate: '' };
+      const calcA = executeAstroCalculation(body.traditionAId || 'indian_vedic', birthInput);
+      const calcB = executeAstroCalculation(body.traditionBId || 'western_tropical', birthInput);
+      res.json(buildAstroComparison(calcA, calcB));
+    } catch {
+      res.status(400).json({ error: 'Unable to compare the selected astrology traditions.' });
+    }
+  });
+
+  app.post('/api/astro/interpret', requireWorkspaceAuth, async (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      traditionId?: string;
+      compareWithTraditionId?: string;
+      birthInput?: AstroBirthInput;
+      languageCode?: string;
+      focus?: AstroInterpretationFocus;
+      userQuestion?: string;
+    };
+    const birthInput: AstroBirthInput =
+      body.birthInput && typeof body.birthInput === 'object'
+        ? body.birthInput
+        : { birthDate: '' };
+
+    const routed = routeAstroRequest({
+      traditionId: typeof body.traditionId === 'string' ? body.traditionId : undefined,
+      compareWithTraditionId:
+        typeof body.compareWithTraditionId === 'string' && body.compareWithTraditionId.trim()
+          ? body.compareWithTraditionId.trim()
+          : undefined,
+      operation: body.compareWithTraditionId ? 'compare' : 'interpret',
+      focus: body.focus,
+      prompt: typeof body.userQuestion === 'string' ? body.userQuestion : undefined,
+      birthInput,
+    });
+
+    const prompt = buildAstroInterpretationPrompt({
+      result: routed.calculation,
+      languageCode: body.languageCode,
+      focus: body.focus,
+      comparison: routed.comparison,
+      userQuestion: body.userQuestion,
+    });
+
+    // Fast primary Google Gemini provider ladder with strict timeout and zero PII logging
+    const candidates: string[] = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+    let text = '';
+    let modelUsed: string = candidates[0];
+    let fallbackUsed = false;
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
+      try {
+        const ai = createGeminiClient();
+        const resp = await withTimedAttempt(
+          ai.models.generateContent({
+            model: candidate,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: {
+              temperature: 0.45,
+              maxOutputTokens: 1600,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            },
+          }),
+          12_000,
+          candidate
+        );
+        const extracted = resp?.text?.trim();
+        if (extracted) {
+          text = extracted;
+          modelUsed = candidate;
+          fallbackUsed = i > 0;
+          break;
+        }
+      } catch {
+        fallbackUsed = true;
+      }
+    }
+
+    if (!text) {
+      const trad = routed.calculation.tradition;
+      const kbSummary = routed.calculation.knowledge
+        .map((k) => `- **${k.title}** (${k.evidenceClass}): ${k.content} _Source: ${k.provenance}_`)
+        .join('\n');
+      text = `## ${trad.name}\n\n${trad.summary}\n\n### Methodology & Framework\n${trad.methodology}\n\n### Provenance-Tagged Reference Notes\n${kbSummary || '- Reference context is available in the Knowledge tab.'}\n\n### Responsible-Use Note\n${ASTRO_RESPONSIBLE_USE_NOTICE}\n\n_Note: Live AI narrative synthesis is temporarily busy; your verified astronomical/calendrical calculation above is complete and unaffected._`;
+      modelUsed = 'deterministic_fallback';
+      fallbackUsed = true;
+    }
+
+    res.json({
+      interpretation: text,
+      modelUsed,
+      fallbackUsed,
+      calculation: routed.calculation,
+      comparison: routed.comparison,
+      trace: routed.trace,
+    });
+  });
+
+  app.post('/api/astro/report', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      title?: string;
+      format?: 'md' | 'pdf' | 'docx' | 'html' | 'txt';
+      markdownContent?: string;
+    };
+    const title = (typeof body.title === 'string' && body.title.trim()
+      ? body.title.trim()
+      : 'OMNI ASTRO Report'
+    ).slice(0, 120);
+    const allowedFormats = new Set(['md', 'pdf', 'docx', 'html', 'txt']);
+    const format = (allowedFormats.has(String(body.format))
+      ? String(body.format)
+      : 'pdf') as 'md' | 'pdf' | 'docx' | 'html' | 'txt';
+    const content = typeof body.markdownContent === 'string' ? body.markdownContent.slice(0, 32_000) : '';
+    if (!content.trim()) {
+      res.status(400).json({ error: 'Report content is required.' });
+      return;
+    }
+
+    try {
+      const owner = resolveDocumentOwnerContext({
+        userId: user.id ?? user.email,
+        email: user.email ?? '',
+        isGuest: user.identityClass === 'guest' || user.role === 'guest',
+        identityClass: user.identityClass,
+        tenantId: user.tenantId,
+      });
+      const spec = normalizeStructuredDocumentSpec(
+        {
+          title,
+          subtitle: 'OMNI ASTRO · Universal Global Astrology Intelligence Engine',
+          category: 'report',
+          summary: `Exported ${title} preserving cultural terminology, independent calculation outputs, and responsible-use disclosures.`,
+          markdownContent: content,
+        },
+        title,
+        'report'
+      );
+      const buffer = renderStructuredDocumentToBuffer(spec, format);
+      const provisionalName = buildDocumentFileName(spec.title, format, spec.variantLabel);
+      const qa = validateGeneratedDocumentBuffer(format, buffer, provisionalName);
+      const saved = documentStore.saveDocument({
+        spec,
+        format,
+        buffer,
+        verified: qa.verified,
+        verificationSummary: qa.summary,
+        owner,
+        groupId: `astro_${Date.now().toString(36)}`,
+        sourcePrompt: `[OMNI ASTRO REPORT] ${title}`,
+        sourceStudio: 'document_studio',
+      });
+      res.status(201).json({
+        document: {
+          id: saved.id,
+          title: saved.title,
+          fileName: saved.fileName,
+          format: saved.format,
+          downloadUrl: `/api/astro/report/${encodeURIComponent(saved.id)}/download`,
+          sizeBytes: saved.sizeBytes,
+        },
+      });
+    } catch {
+      res.status(500).json({ error: 'Could not generate OMNI ASTRO report.' });
+    }
+  });
+
+  app.get('/api/astro/report/:docId/download', requireWorkspaceAuth, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const user = authed.workspaceUser;
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const docId = String(req.params.docId ?? '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,100}$/.test(docId)) {
+      res.status(400).json({ error: 'Invalid report identifier.' });
+      return;
+    }
+    const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+    const owned = documentStore.getOwnedDocument({
+      docId,
+      requesterId: user.id ?? user.email,
+      requesterEmail: user.email ?? '',
+      isGuest,
+    });
+    if (!owned.ok) {
+      res.status(owned.status).json({ error: owned.error });
+      return;
+    }
+    if (!owned.entry.sourcePrompt?.startsWith('[OMNI ASTRO REPORT]')) {
+      res.status(403).json({ error: 'This download endpoint is restricted to OMNI ASTRO reports.' });
+      return;
+    }
+    const safeName = owned.entry.fileName.replace(/["\\\r\n]/g, '_');
+    res.setHeader('Content-Type', owned.entry.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('X-Document-Filename', safeName);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    if (owned.entry.format === 'html') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    }
+    res.send(owned.buffer);
+  });
+
+  app.get('/api/astro/profiles', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const tenantId = getCallerTenantId(req);
+    res.json({ profiles: workspaceStore.listAstroProfilesForUser(email, tenantId) });
+  });
+
+  app.put('/api/astro/profiles/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const tenantId = getCallerTenantId(req);
+    const id = String(req.params.id ?? '').trim();
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const result = workspaceStore.upsertAstroProfileForUser({
+      id,
+      ownerEmail: email,
+      tenantId,
+      raw: body,
+    });
+    if ('error' in result) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ profile: result.profile, confirmed: result.confirmed });
+  });
+
+  app.delete('/api/astro/profiles/:id', requireWorkspaceAuth, requireRegisteredUser, (req: Request, res: Response) => {
+    const authed = req as AuthedRequest;
+    const email = authed.workspaceUser?.email ?? '';
+    const id = String(req.params.id ?? '').trim();
+    const outcome = workspaceStore.deleteAstroProfileForUser(id, email);
+    if (outcome.forbidden) {
+      res.status(403).json({ error: 'Forbidden: you cannot delete another user’s astrology profile.' });
       return;
     }
     res.json({ deleted: outcome.deleted, id });
@@ -8994,6 +9398,12 @@ async function startServer() {
         messageCount: contents.length,
         thinkingMode: requestedThinkingMode,
       }).complexity;
+      const isSmallGeneral = isSmallGeneralMessage(latestPrompt, {
+        hasDocuments: attachedDocs.length > 0,
+        isCrossPlatform: specialistDecision.isCrossPlatform,
+        isDeliverableRequest: preClass.signals.isDeliverableRequest,
+        thinkingMode: requestedThinkingMode,
+      });
       const plannedStartModel: AllowedModelId = isGuestChat
         ? 'gemini-3.5-flash-lite'
         : resolveOptimalModelForAutoMode({
@@ -9007,11 +9417,13 @@ async function startServer() {
             isDeliverableRequest: preClass.signals.isDeliverableRequest,
             isFlashLiteBreakerOpen:
               sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
+            isRequestedModelInCooldown: sharedModelCooldowns.isInCooldown(initialRequestedModel),
+            isSmallGeneral,
           });
       activeModel = plannedStartModel;
 
       const ragResult: RagQueryResult =
-        !isGuestChat && preClass.shouldRetrieveRag
+        !isGuestChat && !isSmallGeneral && preClass.shouldRetrieveRag
           ? runCachedRagQuery({
               query: latestPrompt,
               role: callerRole,
@@ -9172,10 +9584,18 @@ async function startServer() {
         thinkingMode: requestedThinkingMode,
       });
       if (requestedThinkingMode === 'auto') {
-        thinkingPlan = {
-          ...thinkingPlan,
-          thinkingLevelName: preparedExec.classification.recommendedThinkingLevel,
-        };
+        thinkingPlan = isSmallGeneral && activeModel === 'gemini-3.5-flash-lite'
+          ? {
+              ...thinkingPlan,
+              thinkingLevelName: 'MINIMAL',
+              useSearchGrounding: false,
+              firstChunkTimeoutMs: 7000,
+              modeLabel: 'Instant · MINIMAL',
+            }
+          : {
+              ...thinkingPlan,
+              thinkingLevelName: preparedExec.classification.recommendedThinkingLevel,
+            };
       }
       let allowSearchGrounding = thinkingPlan.useSearchGrounding;
       let systemInstruction = preparedExec.systemInstruction;
@@ -9256,10 +9676,12 @@ async function startServer() {
           supportsStreaming: false,
           scale: scale.scale,
         });
-        const { steps: activeLadder } = selectActiveExecutionSteps(
+        const { steps: breakerLadder } = selectActiveExecutionSteps(
           rawLadder,
           sharedModelCircuitBreakers
         );
+        const nonCooledLadder = breakerLadder.filter((s) => !sharedModelCooldowns.isInCooldown(s.model));
+        const activeLadder = nonCooledLadder.length > 0 ? nonCooledLadder : breakerLadder;
         const queueUserKey = callerEmail || callerActor || 'chat_anon';
 
         const MAX_TOTAL_RETRIES_PER_REQUEST = 4;
@@ -9361,6 +9783,7 @@ async function startServer() {
             callOpts?.externalSignal?.removeEventListener('abort', onNodeAbort);
             activeAbortController = null;
 
+            sharedModelCooldowns.markSuccess(step.model);
             sharedModelCircuitBreakers.get(step.model)?.recordSuccess();
             systemMonitor.recordAiAttempt({
               succeeded: true,
@@ -9444,6 +9867,7 @@ async function startServer() {
               reason === 'timeout_504' ||
               reason === 'network_drop'
             ) {
+              sharedModelCooldowns.markFailure(step.model, lastErr);
               sharedModelCircuitBreakers.get(step.model)?.recordFailure(Date.now(), reason);
             }
 
@@ -9529,19 +9953,20 @@ async function startServer() {
       };
 
       const activeCollabIds = new Set(preparedExec.multiAgent.activeCollaborators.map((c) => c.id));
-      const effectiveRoutingDecision: AgentRoutingDecision = isGuestChat
-        ? {
-            ...specialistDecision,
-            collaboratingAgents: [],
-            executionLevel: 1,
-          }
-        : {
-            ...specialistDecision,
-            collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
-              activeCollabIds.has(c.id)
-            ),
-            executionLevel: activeCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
-          };
+      const effectiveRoutingDecision: AgentRoutingDecision =
+        isGuestChat || isSmallGeneral
+          ? {
+              ...specialistDecision,
+              collaboratingAgents: [],
+              executionLevel: 1,
+            }
+          : {
+              ...specialistDecision,
+              collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
+                activeCollabIds.has(c.id)
+              ),
+              executionLevel: activeCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
+            };
       orchestrationRecorded = true;
       const orchestrationResult = await masterOrchestrator.orchestrate({
         requestId,
@@ -9731,7 +10156,7 @@ async function startServer() {
 
           const synthModels: AllowedModelId[] =
             activeModel === 'gemini-3.5-flash-lite'
-              ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+              ? ['gemini-3.5-flash-lite', 'gemini-helium']
               : [activeModel, 'gemini-3.5-flash-lite'];
           let synthRes: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
           let synthModelUsed: AllowedModelId = activeModel;
@@ -10248,6 +10673,12 @@ async function startServer() {
       messageCount: contents.length,
       thinkingMode: requestedThinkingMode,
     }).complexity;
+    const streamIsSmallGeneral = isSmallGeneralMessage(latestPrompt, {
+      hasDocuments: attachedDocs.length > 0,
+      isCrossPlatform: specialistDecision.isCrossPlatform,
+      isDeliverableRequest: streamPreClass.signals.isDeliverableRequest,
+      thinkingMode: requestedThinkingMode,
+    });
     const plannedStreamStartModel: AllowedModelId = params.isGuest
       ? 'gemini-3.5-flash-lite'
       : resolveOptimalModelForAutoMode({
@@ -10261,11 +10692,13 @@ async function startServer() {
           isDeliverableRequest: streamPreClass.signals.isDeliverableRequest,
           isFlashLiteBreakerOpen:
             sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
+          isRequestedModelInCooldown: sharedModelCooldowns.isInCooldown(initialRequestedModel),
+          isSmallGeneral: streamIsSmallGeneral,
         });
     activeModel = plannedStreamStartModel;
 
     const ragResult: RagQueryResult =
-      !params.isGuest && streamPreClass.shouldRetrieveRag
+      !params.isGuest && !streamIsSmallGeneral && streamPreClass.shouldRetrieveRag
         ? runCachedRagQuery({
             query: latestPrompt,
             role: params.callerRole,
@@ -10329,10 +10762,18 @@ async function startServer() {
       thinkingMode: requestedThinkingMode,
     });
     if (requestedThinkingMode === 'auto') {
-      thinkingPlan = {
-        ...thinkingPlan,
-        thinkingLevelName: streamPreparedExec.classification.recommendedThinkingLevel,
-      };
+      thinkingPlan = streamIsSmallGeneral && activeModel === 'gemini-3.5-flash-lite'
+        ? {
+            ...thinkingPlan,
+            thinkingLevelName: 'MINIMAL',
+            useSearchGrounding: false,
+            firstChunkTimeoutMs: 7000,
+            modeLabel: 'Instant · MINIMAL',
+          }
+        : {
+            ...thinkingPlan,
+            thinkingLevelName: streamPreparedExec.classification.recommendedThinkingLevel,
+          };
     }
     let allowSearchGrounding = thinkingPlan.useSearchGrounding;
     let systemInstruction = streamPreparedExec.systemInstruction;
@@ -10345,19 +10786,20 @@ async function startServer() {
     const streamActiveCollabIds = new Set(
       streamPreparedExec.multiAgent.activeCollaborators.map((c) => c.id)
     );
-    const streamRoutingDecision: AgentRoutingDecision = params.isGuest
-      ? {
-          ...specialistDecision,
-          collaboratingAgents: [],
-          executionLevel: 1,
-        }
-      : {
-          ...specialistDecision,
-          collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
-            streamActiveCollabIds.has(c.id)
-          ),
-          executionLevel: streamActiveCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
-        };
+    const streamRoutingDecision: AgentRoutingDecision =
+      params.isGuest || streamIsSmallGeneral
+        ? {
+            ...specialistDecision,
+            collaboratingAgents: [],
+            executionLevel: 1,
+          }
+        : {
+            ...specialistDecision,
+            collaboratingAgents: specialistDecision.collaboratingAgents.filter((c) =>
+              streamActiveCollabIds.has(c.id)
+            ),
+            executionLevel: streamActiveCollabIds.size === 0 ? 1 : specialistDecision.executionLevel,
+          };
 
     const streamUserId = params.requesterId ?? (streamCallerEmail || params.callerActor || 'stream_user');
     const streamRequester = {
@@ -10799,10 +11241,14 @@ async function startServer() {
         supportsStreaming: true,
         scale: scale.scale,
       });
-      const { steps: activeLadder } = selectActiveExecutionSteps(
+      const { steps: streamBreakerLadder } = selectActiveExecutionSteps(
         rawLadder,
         sharedModelCircuitBreakers
       );
+      const nonCooledStreamLadder = streamBreakerLadder.filter(
+        (s) => !sharedModelCooldowns.isInCooldown(s.model)
+      );
+      const activeLadder = nonCooledStreamLadder.length > 0 ? nonCooledStreamLadder : streamBreakerLadder;
 
       const MAX_TOTAL_RETRIES_PER_REQUEST = 4;
       let lastError: unknown;
@@ -10876,6 +11322,7 @@ async function startServer() {
         const stepAttemptStartMs = Date.now();
         try {
           await executeLadderStep(step, attemptContents, attemptTimeoutMs, attemptIdleTimeoutMs);
+          sharedModelCooldowns.markSuccess(step.model);
           sharedModelCircuitBreakers.get(step.model)?.recordSuccess();
           systemMonitor.recordAiAttempt({
             succeeded: true,
@@ -10926,6 +11373,7 @@ async function startServer() {
             reason === 'timeout_504' ||
             reason === 'network_drop'
           ) {
+            sharedModelCooldowns.markFailure(step.model, lastError);
             sharedModelCircuitBreakers.get(step.model)?.recordFailure(Date.now(), reason);
           }
 
@@ -11209,7 +11657,11 @@ async function startServer() {
       externalSignal: params.signal,
       onProgress: (ev) => {
         if (!isDisconnected()) {
-          onEvent({ type: 'status', message: ev.message });
+          const message =
+            streamIsSmallGeneral && /Master Orchestrator/i.test(ev.message)
+              ? 'Replying…'
+              : ev.message;
+          onEvent({ type: 'status', message });
         }
       },
       executeSpecialistCall: async (callInput) => {
@@ -11481,7 +11933,7 @@ async function startServer() {
         let synthModelUsed: AllowedModelId = activeModel;
         const synthModels: AllowedModelId[] =
           activeModel === 'gemini-3.5-flash-lite'
-            ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+            ? ['gemini-3.5-flash-lite', 'gemini-helium']
             : [activeModel, 'gemini-3.5-flash-lite'];
         let synthLastErr: unknown;
 
@@ -13204,6 +13656,13 @@ async function startServer() {
     });
   });
 
+  // Register OMNI 2.0 Studio Routes (Multi-model Chat, Doc Analysis, Audio Transcription, Cloud SQL CRUD)
+  registerStudioRoutes(app, {
+    verifyWorkspaceToken: (token: string) => workspaceStore.verifySessionToken(token),
+    requireWorkspaceAuth,
+    isAllowedOrigin: isAllowedWebSocketOrigin,
+  });
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -13212,10 +13671,27 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        immutable: true,
+        maxAge: '365d',
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('Build output not found.');
@@ -13224,6 +13700,11 @@ async function startServer() {
   }
 
   const httpServer = http.createServer(app);
+
+  attachStudioWebSockets(httpServer, {
+    verifyWorkspaceToken: (token: string) => workspaceStore.verifySessionToken(token),
+    isAllowedOrigin: isAllowedWebSocketOrigin,
+  });
 
   httpServer.on('error', (err) => {
     console.error('HTTP server error:', extractErrorMessage(err));
@@ -13254,7 +13735,12 @@ async function startServer() {
         request.url ?? '/',
         `http://${request.headers.host ?? 'localhost'}`
       );
-      if (requestUrl.pathname !== '/live' && requestUrl.pathname !== '/ws') {
+      if (
+        requestUrl.pathname !== '/live' &&
+        requestUrl.pathname !== '/ws' &&
+        requestUrl.pathname !== '/ws/live-translate' &&
+        requestUrl.pathname !== '/ws/live-transcribe'
+      ) {
         // Leave Vite HMR sockets untouched in dev if ever opened; otherwise close cleanly
         if (isProd) {
           socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');

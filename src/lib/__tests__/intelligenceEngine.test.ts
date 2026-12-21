@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   classifyPromptComplexity,
   extractGroundingSources,
+  isSmallGeneralMessage,
   resolveAdaptiveThinkingPlan,
+  resolveOptimalModelForAutoMode,
   resolveThinkingMode,
   shouldEnableSearchGrounding,
 } from '../intelligenceEngine.ts';
@@ -102,4 +104,43 @@ test('extractGroundingSources validates URLs, deduplicates, and caps output clea
   assert.equal(sources.length, 2);
   assert.deepEqual(sources[0], { title: 'Example A', url: 'https://example.com/a' });
   assert.deepEqual(sources[1], { title: 'docs.python.org', url: 'https://docs.python.org/3/' });
+});
+
+test('isSmallGeneralMessage separates quick everyday chats from heavy orchestration tasks', () => {
+  assert.equal(isSmallGeneralMessage('Hi'), true);
+  assert.equal(isSmallGeneralMessage('How are you?'), true);
+  assert.equal(isSmallGeneralMessage('What is a REST API in 2 lines?'), true);
+  assert.equal(
+    isSmallGeneralMessage(
+      'Architect an end-to-end distributed microservices integration between Workday HCM and SAP S/4HANA'
+    ),
+    false
+  );
+  assert.equal(isSmallGeneralMessage('Summarize this', { hasDocuments: true }), false);
+  assert.equal(isSmallGeneralMessage('Hi', { thinkingMode: 'deep' }), false);
+
+  assert.equal(
+    resolveOptimalModelForAutoMode({
+      requestedModel: 'gemini-helium',
+      thinkingMode: 'auto',
+      itmsMode: 'balanced',
+      complexity: 'analytical',
+      needsMultiAgent: false,
+      hasDocuments: false,
+      isSmallGeneral: true,
+    }),
+    'gemini-3.5-flash-lite'
+  );
+  assert.equal(
+    resolveOptimalModelForAutoMode({
+      requestedModel: 'gemini-4-hydrogen',
+      thinkingMode: 'auto',
+      itmsMode: 'advanced',
+      complexity: 'deep',
+      needsMultiAgent: true,
+      hasDocuments: false,
+      isRequestedModelInCooldown: true,
+    }),
+    'gemini-3.5-flash-lite'
+  );
 });

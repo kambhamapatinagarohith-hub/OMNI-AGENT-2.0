@@ -318,13 +318,13 @@ test('Test 7 & Test 8 & Metadata Integrity: Logout/re-login queue isolation, off
 
     // Critical metadata-only rejection check: if disk file is missing, reconcile must NEVER report saved
     const createdDoc = listAfterRetry.creations[0]!.documentRecord!;
-    const rawIndexFile = path.join(tmpDir, 'docs', 'docs-index.json');
+    const rawIndexFile = path.join(docStore.docsRootDir, 'docs-index.json');
     const parsedIndex = JSON.parse(fs.readFileSync(rawIndexFile, 'utf8')) as Array<{
       id: string;
       relativeFilePath: string;
     }>;
     const matchedIdx = parsedIndex.find((r) => r.id === createdDoc.id)!;
-    fs.unlinkSync(path.join(tmpDir, 'docs', matchedIdx.relativeFilePath));
+    fs.unlinkSync(path.join(docStore.docsRootDir, matchedIdx.relativeFilePath));
 
     // Reconstruct store to clear any cached checks and verify verifyAndPersistCreation returns 422
     const verifyDocStore = new ConfinedDocumentStore(path.join(tmpDir, 'docs'));
@@ -387,6 +387,7 @@ test('Tests 9-11: Strict multi-user & guest isolation, clean asset deletion with
       id: 'conv_a_1',
       ownerEmail: userA.requesterEmail,
       ownerId: userA.requesterId,
+      tenantId: ownerA.tenantId,
       raw: {
         id: 'conv_a_1',
         title: 'User A Chat',
@@ -447,7 +448,7 @@ test('Tests 9-11: Strict multi-user & guest isolation, clean asset deletion with
     assert.equal(delRes.storageCleaned, true);
     assert.equal(manager.listUnifiedCreations(userA).counts.all, 0);
 
-    const convAfterDel = workspaceStore.getConversationForUser('conv_a_1', userA.requesterEmail, userA.requesterId);
+    const convAfterDel = workspaceStore.getConversationForUser('conv_a_1', userA.requesterEmail, ownerA.tenantId);
     assert.ok(convAfterDel, 'Conversation must stay intact after asset deletion');
     assert.equal(convAfterDel?.messages.length, 2);
     assert.equal(convAfterDel?.messages[0]?.generatedDocuments?.length ?? 0, 0);

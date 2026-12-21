@@ -2,23 +2,32 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Bot,
+  Box,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Cloud,
   FilePlus2,
   FileText,
+  FolderCheck,
   FolderKanban,
   FolderPlus,
   HardDrive,
+  History,
+  Home,
   Image as ImageIcon,
   Info,
+  Languages,
   Layers,
   Lock,
   MessageSquare,
   MessageSquarePlus,
+  Orbit,
+  Paperclip,
   Pin,
   PinOff,
   Plus,
+  RotateCcw,
   Settings,
   Trash2,
   X,
@@ -31,6 +40,9 @@ import {
 import { readDeviceFiles } from '../lib/documentClient';
 import type { GuestConversionReason } from '../lib/guestAccess';
 import {
+  collectProjectAssets,
+  collectSessionAssets,
+  partitionProjects,
   partitionSessions,
   type ChatSession,
   type ProjectItem,
@@ -46,10 +58,11 @@ interface SidebarProps {
   isGuest?: boolean;
   isOpenMobile: boolean;
   useDrawerSidebar?: boolean;
-  workspaceView?: 'chat' | 'documents' | 'images' | 'creations';
-  onChangeWorkspaceView?: (view: 'chat' | 'documents' | 'images' | 'creations') => void;
+  workspaceView?: 'chat' | 'documents' | 'images' | 'audio' | 'scenes3d' | 'creations' | 'astro';
+  onChangeWorkspaceView?: (view: 'chat' | 'documents' | 'images' | 'audio' | 'scenes3d' | 'creations' | 'astro') => void;
   onRequestGuestConversion?: (reason: GuestConversionReason) => void;
   onCloseMobile: () => void;
+  onGoHome?: () => void;
   onNewChat: (projectId?: string | null) => void;
   onSelectSession: (sessionId: string) => void;
   onTogglePinSession: (sessionId: string) => void;
@@ -60,6 +73,9 @@ interface SidebarProps {
   onClearStagedProjectDocs: () => void;
   onOpenProjectDocPicker: (mode: 'staged' | string, tab: 'device' | 'cloud') => void;
   onCreateProject: (name: string, documents?: AttachedDocument[]) => void;
+  onCompleteProject?: (projectId: string) => void;
+  onReopenProject?: (projectId: string) => void;
+  onOpenProjectHistory?: (projectId: string) => void;
   onDeleteProject: (projectId: string) => void;
   onOpenAbout?: () => void;
   onOpenSettings?: () => void;
@@ -87,6 +103,7 @@ export function Sidebar({
   onChangeWorkspaceView,
   onRequestGuestConversion,
   onCloseMobile,
+  onGoHome,
   onNewChat,
   onSelectSession,
   onTogglePinSession,
@@ -97,6 +114,9 @@ export function Sidebar({
   onClearStagedProjectDocs,
   onOpenProjectDocPicker,
   onCreateProject,
+  onCompleteProject,
+  onReopenProject,
+  onOpenProjectHistory,
   onDeleteProject,
   onOpenAbout,
   onOpenSettings,
@@ -108,6 +128,7 @@ export function Sidebar({
   const deviceInputRef = useRef<HTMLInputElement | null>(null);
 
   const { pinnedChats, recentChats } = partitionSessions(sessions);
+  const { activeProjects, recentProjects } = partitionProjects(projects);
 
   const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
 
@@ -148,6 +169,19 @@ export function Sidebar({
     const assignedProjectName = session.projectId
       ? projectNameById.get(session.projectId) ?? null
       : null;
+    const assetSummary = collectSessionAssets(session);
+    const totalFilesAndDocs = assetSummary.uploadCount + assetSummary.docCount;
+    const assetTooltipParts: string[] = [];
+    if (assetSummary.uploadCount > 0) {
+      assetTooltipParts.push(`${assetSummary.uploadCount} uploaded ${assetSummary.uploadCount === 1 ? 'file' : 'files'}`);
+    }
+    if (assetSummary.docCount > 0) {
+      assetTooltipParts.push(`${assetSummary.docCount} ${assetSummary.docCount === 1 ? 'document' : 'documents'}`);
+    }
+    if (assetSummary.imageCount > 0) {
+      assetTooltipParts.push(`${assetSummary.imageCount} ${assetSummary.imageCount === 1 ? 'image' : 'images'}`);
+    }
+    const assetTooltip = assetTooltipParts.length > 0 ? `Saved assets: ${assetTooltipParts.join(', ')}` : undefined;
 
     return (
       <li
@@ -244,6 +278,26 @@ export function Sidebar({
                   </span>
                 </>
               )}
+              {assetSummary.totalCount > 0 && (
+                <span
+                  title={assetTooltip}
+                  data-testid={`chat-row-assets-${session.id}`}
+                  className="ml-auto inline-flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-[#3730a3] dark:text-indigo-300"
+                >
+                  {totalFilesAndDocs > 0 && (
+                    <span className="inline-flex items-center gap-0.5">
+                      <Paperclip className="h-2.5 w-2.5" aria-hidden="true" />
+                      {totalFilesAndDocs}
+                    </span>
+                  )}
+                  {assetSummary.imageCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5">
+                      <ImageIcon className="h-2.5 w-2.5" aria-hidden="true" />
+                      {assetSummary.imageCount}
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
           </button>
 
@@ -314,23 +368,38 @@ export function Sidebar({
       <div className="flex items-center justify-between border-b border-slate-200/70 px-3.5 py-3 dark:border-sky-400/12">
         <button
           type="button"
+          data-testid="sidebar-home-btn"
           onClick={() => {
-            if (isGuest) {
+            if (onGoHome) {
+              onGoHome();
+            } else {
               onChangeWorkspaceView?.('chat');
-            } else if (!isBusy) {
-              onNewChat(null);
             }
             onCloseMobile();
           }}
-          title="Return to home"
-          aria-label="OMNI home"
-          className="group flex min-w-0 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-all duration-150 ease-out hover:bg-[#e5ecfb]/70 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:hover:bg-[#14224a]/70"
+          title="Return to home page"
+          aria-label="Return to home page"
+          className={`group flex min-w-0 flex-1 items-center gap-3 rounded-xl px-1.5 py-1 text-left transition-all duration-150 ease-out active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+            workspaceView !== 'chat'
+              ? 'bg-indigo-50/90 text-[#1d4ed8] ring-1 ring-indigo-200/80 hover:bg-indigo-100/80 dark:bg-[#132554]/85 dark:text-sky-200 dark:ring-sky-400/30 dark:hover:bg-[#18306b]'
+              : 'hover:bg-[#e5ecfb]/70 dark:hover:bg-[#14224a]/70'
+          }`}
         >
           <span className="omni-logo-badge omni-logo-sheen inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-1">
             <OmniAgentLogo className="h-full w-full drop-shadow-[0_2px_8px_rgba(37,99,235,0.42)] transition-transform duration-150 ease-out group-hover:scale-105" />
           </span>
           <span className="font-display text-[15px] font-extrabold uppercase tracking-[0.22em] text-[#141b3a] transition-colors duration-150 group-hover:text-[#1d4ed8] whitespace-nowrap shrink-0 dark:text-white dark:group-hover:text-sky-200">
             OMNI
+          </span>
+          <span
+            className={`ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-150 ${
+              workspaceView !== 'chat'
+                ? 'bg-white text-[#1d4ed8] shadow-xs dark:bg-[#1e3a7a] dark:text-sky-200'
+                : 'text-slate-400 opacity-0 group-hover:opacity-100 dark:text-slate-400'
+            }`}
+            aria-hidden="true"
+          >
+            <Home className="h-3.5 w-3.5" />
           </span>
         </button>
         <button
@@ -414,29 +483,79 @@ export function Sidebar({
                 <span className="whitespace-nowrap">Image Studio</span>
                 {isGuest && <Lock className="h-2.5 w-2.5 shrink-0 opacity-65" aria-hidden="true" />}
               </button>
-            </div>
-            <button
-              type="button"
-              data-testid="sidebar-creations-btn"
-              onClick={() => {
-                if (isGuest) {
-                  onRequestGuestConversion?.('my_creations');
+              <button
+                type="button"
+                data-testid="sidebar-audio-studio-btn"
+                onClick={() => {
+                  onChangeWorkspaceView('audio');
                   onCloseMobile();
-                  return;
-                }
-                onChangeWorkspaceView('creations');
-                onCloseMobile();
-              }}
-              className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
-                workspaceView === 'creations' && !isGuest
-                  ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-[#172b5f] dark:text-sky-200'
-                  : 'text-[#3f4c66] hover:bg-[#e5ebf7]/75 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#122046]/80 dark:hover:text-white'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>My Creations</span>
-              {isGuest && <Lock className="h-2.5 w-2.5 shrink-0 opacity-65" aria-hidden="true" />}
-            </button>
+                }}
+                className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-semibold transition-all ${
+                  workspaceView === 'audio'
+                    ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.1)] dark:bg-[#172b5f] dark:text-sky-200'
+                    : 'text-[#3f4c66] hover:bg-white/60 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#13224a]/80 dark:hover:text-white'
+                }`}
+              >
+                <Languages className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">Audio &amp; Live</span>
+              </button>
+              <button
+                type="button"
+                data-testid="sidebar-3d-studio-btn"
+                onClick={() => {
+                  onChangeWorkspaceView('scenes3d');
+                  onCloseMobile();
+                }}
+                className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-semibold transition-all ${
+                  workspaceView === 'scenes3d'
+                    ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.1)] dark:bg-[#172b5f] dark:text-sky-200'
+                    : 'text-[#3f4c66] hover:bg-white/60 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#13224a]/80 dark:hover:text-white'
+                }`}
+              >
+                <Box className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">3D Studio</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                data-testid="sidebar-astro-studio-btn"
+                onClick={() => {
+                  onChangeWorkspaceView('astro');
+                  onCloseMobile();
+                }}
+                className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition-all ${
+                  workspaceView === 'astro'
+                    ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-[#172b5f] dark:text-sky-200'
+                    : 'text-[#3f4c66] hover:bg-[#e5ebf7]/75 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#122046]/80 dark:hover:text-white'
+                }`}
+              >
+                <Orbit className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">OMNI Astro</span>
+              </button>
+              <button
+                type="button"
+                data-testid="sidebar-creations-btn"
+                onClick={() => {
+                  if (isGuest) {
+                    onRequestGuestConversion?.('my_creations');
+                    onCloseMobile();
+                    return;
+                  }
+                  onChangeWorkspaceView('creations');
+                  onCloseMobile();
+                }}
+                className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition-all ${
+                  workspaceView === 'creations' && !isGuest
+                    ? 'bg-white text-[#1d4ed8] shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:bg-[#172b5f] dark:text-sky-200'
+                    : 'text-[#3f4c66] hover:bg-[#e5ebf7]/75 hover:text-[#141b3a] dark:text-slate-300 dark:hover:bg-[#122046]/80 dark:hover:text-white'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">My Creations</span>
+                {isGuest && <Lock className="h-2.5 w-2.5 shrink-0 opacity-65" aria-hidden="true" />}
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -506,9 +625,9 @@ export function Sidebar({
                   >
                     Projects
                   </h2>
-                  {projects.length > 0 && (
+                  {activeProjects.length > 0 && (
                     <span className="text-[11px] text-slate-400 font-mono tabular-nums">
-                      · {projects.length}
+                      · {activeProjects.length}
                     </span>
                   )}
                 </div>
@@ -623,17 +742,18 @@ export function Sidebar({
                 </form>
               )}
 
-              {projects.length === 0 ? (
+              {activeProjects.length === 0 ? (
                 <p className="px-2 py-1.5 text-[11px] text-slate-500/85 dark:text-slate-400/80">
-                  Group related chats into projects.
+                  {projects.length > 0
+                    ? 'All projects are saved in Project history below.'
+                    : 'Group related chats into projects.'}
                 </p>
               ) : (
                 <ul className="space-y-1" aria-label="Projects list">
-                  {projects.map((project) => {
-                    const projectSessions = sessions.filter(
-                      (s) => s.projectId === project.id && (s.messages.length > 0 || s.pinned)
-                    );
-                    const docCount = project.documents?.length ?? 0;
+                  {activeProjects.map((project) => {
+                    const projectAssets = collectProjectAssets(project, sessions);
+                    const projectSessions = projectAssets.linkedSessions;
+                    const docCount = projectAssets.uploadCount + projectAssets.docCount;
                     const isExpanded = Boolean(expandedProjectIds[project.id]);
 
                     return (
@@ -658,11 +778,34 @@ export function Sidebar({
                               {project.name}
                             </span>
                             <span className="shrink-0 whitespace-nowrap text-[11px] text-[#64738e] font-mono tabular-nums dark:text-slate-400">
-                              ({projectSessions.length}{docCount > 0 ? ` · ${docCount}d` : ''})
+                              ({projectSessions.length}{docCount > 0 ? ` · ${docCount}f` : ''})
                             </span>
                           </button>
 
                           <div className="flex items-center gap-0.5 shrink-0">
+                            {onOpenProjectHistory && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProjectHistory(project.id)}
+                                aria-label={`View assets and history for project '${project.name}'`}
+                                title="Project assets & history"
+                                className="rounded p-1 text-[#52607a] transition-colors hover:bg-[#eef2ff] hover:text-[#3730a3] dark:text-slate-400 dark:hover:bg-[#16254f] dark:hover:text-indigo-200"
+                              >
+                                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            {onCompleteProject && (
+                              <button
+                                type="button"
+                                data-testid={`complete-project-btn-${project.id}`}
+                                onClick={() => onCompleteProject(project.id)}
+                                aria-label={`Mark project '${project.name}' completed and save to history`}
+                                title="Complete & save to history"
+                                className="rounded p-1 text-[#52607a] transition-colors hover:bg-emerald-50 hover:text-emerald-700 dark:text-slate-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => onOpenProjectDocPicker(project.id, 'device')}
@@ -698,7 +841,23 @@ export function Sidebar({
                         </div>
 
                         {isExpanded && (
-                          <div className="border-t border-[#e5ebf7] px-2 py-1.5 dark:border-[#1d2d57]">
+                          <div className="space-y-1.5 border-t border-[#e5ebf7] px-2 py-1.5 dark:border-[#1d2d57]">
+                            {projectAssets.totalAssetCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenProjectHistory?.(project.id)}
+                                className="flex w-full items-center justify-between gap-2 rounded-md bg-[#f2f5fc] px-2 py-1 text-[10.5px] font-medium text-[#3730a3] transition-colors hover:bg-[#e7edff] dark:bg-[#13224a] dark:text-indigo-200 dark:hover:bg-[#1a2e61]"
+                              >
+                                <span className="inline-flex items-center gap-1">
+                                  <Layers className="h-3 w-3" aria-hidden="true" />
+                                  Saved assets ({projectAssets.totalAssetCount})
+                                </span>
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[10px]">
+                                  {docCount > 0 && <span>{docCount} doc</span>}
+                                  {projectAssets.imageCount > 0 && <span>{projectAssets.imageCount} img</span>}
+                                </span>
+                              </button>
+                            )}
                             {projectSessions.length === 0 ? (
                               <p className="px-1 py-1 text-[11px] text-[#64738e] dark:text-slate-400">
                                 No chats in this project yet.
@@ -729,6 +888,159 @@ export function Sidebar({
                             )}
                           </div>
                         )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {/* Project history (mirrors Recent chats with status & full asset counts) */}
+            <section aria-labelledby="sidebar-project-history-heading" data-testid="sidebar-project-history-section">
+              <div className="mb-1.5 flex items-center justify-between px-2">
+                <div className="flex items-center gap-1.5">
+                  <h2
+                    id="sidebar-project-history-heading"
+                    className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400"
+                  >
+                    Project history
+                  </h2>
+                  {recentProjects.length > 0 && (
+                    <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                      · {recentProjects.length}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {recentProjects.length === 0 ? (
+                <p className="px-2 py-1.5 text-[11px] text-slate-500/85 dark:text-slate-400/80">
+                  Completed and previous projects with all saved assets appear here.
+                </p>
+              ) : (
+                <ul className="space-y-0.5" aria-label="Project history list">
+                  {recentProjects.map((project) => {
+                    const summary = collectProjectAssets(project, sessions);
+                    const totalFilesAndDocs = summary.uploadCount + summary.docCount;
+                    const isCompleted = project.status === 'completed';
+                    const dateStr = formatShortDate(
+                      project.completedAt ?? project.updatedAt ?? project.createdAt
+                    );
+                    const tooltipParts: string[] = [];
+                    if (summary.uploadCount > 0) tooltipParts.push(`${summary.uploadCount} uploads`);
+                    if (summary.docCount > 0) tooltipParts.push(`${summary.docCount} docs`);
+                    if (summary.imageCount > 0) tooltipParts.push(`${summary.imageCount} images`);
+                    const assetTooltip =
+                      tooltipParts.length > 0 ? `Saved assets: ${tooltipParts.join(', ')}` : undefined;
+
+                    return (
+                      <li
+                        key={`hist-${project.id}`}
+                        data-testid={`project-history-row-${project.id}`}
+                        className="group rounded-xl px-2.5 py-2 transition-all duration-150 hover:bg-[#e5ebf7]/70 dark:hover:bg-[#111f42]/70"
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onOpenProjectHistory?.(project.id);
+                              onCloseMobile();
+                            }}
+                            className="min-w-0 flex-1 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5]"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              {isCompleted ? (
+                                <FolderCheck
+                                  className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <FolderKanban
+                                  className="h-3.5 w-3.5 shrink-0 text-[#4f46e5]/85 dark:text-indigo-400/85"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span
+                                title={project.name}
+                                className="truncate text-xs font-medium text-[#2b364f] group-hover:text-[#141b3a] dark:text-slate-200 dark:group-hover:text-white"
+                              >
+                                {project.name}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex items-center gap-1.5 pl-5 text-[11px] text-[#64738e] font-mono tabular-nums dark:text-slate-400">
+                              <span>{dateStr}</span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={`font-sans text-[10px] font-semibold ${
+                                  isCompleted
+                                    ? 'text-emerald-700 dark:text-emerald-300'
+                                    : 'text-[#3730a3] dark:text-indigo-300'
+                                }`}
+                              >
+                                {isCompleted ? 'Completed' : 'Active'}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>{summary.chatCount}c</span>
+                              {summary.totalAssetCount > 0 && (
+                                <span
+                                  title={assetTooltip}
+                                  data-testid={`project-history-assets-${project.id}`}
+                                  className="ml-auto inline-flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-[#3730a3] dark:text-indigo-300"
+                                >
+                                  {totalFilesAndDocs > 0 && (
+                                    <span className="inline-flex items-center gap-0.5">
+                                      <Paperclip className="h-2.5 w-2.5" aria-hidden="true" />
+                                      {totalFilesAndDocs}
+                                    </span>
+                                  )}
+                                  {summary.imageCount > 0 && (
+                                    <span className="inline-flex items-center gap-0.5">
+                                      <ImageIcon className="h-2.5 w-2.5" aria-hidden="true" />
+                                      {summary.imageCount}
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity duration-150 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+                            {isCompleted ? (
+                              onReopenProject && (
+                                <button
+                                  type="button"
+                                  onClick={() => onReopenProject(project.id)}
+                                  aria-label={`Reopen project '${project.name}'`}
+                                  title="Reopen project"
+                                  className="rounded p-1 text-slate-400 transition-colors hover:bg-indigo-50 hover:text-[#3730a3] dark:hover:bg-[#132952] dark:hover:text-indigo-200"
+                                >
+                                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                              )
+                            ) : (
+                              onCompleteProject && (
+                                <button
+                                  type="button"
+                                  onClick={() => onCompleteProject(project.id)}
+                                  aria-label={`Complete project '${project.name}'`}
+                                  title="Mark completed"
+                                  className="rounded p-1 text-slate-400 transition-colors hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                              )
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteProject(project.id)}
+                              aria-label={`Delete project '${project.name}'`}
+                              title="Delete project"
+                              className="rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-700 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
                       </li>
                     );
                   })}

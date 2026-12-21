@@ -1,4 +1,5 @@
-import type { ChatMessage } from '../types/chat';
+import type { ChatImageAttachment, ChatMessage } from '../types/chat';
+import type { GeneratedDocumentRecord } from './documentEngineShared';
 import {
   stripLargeBinaryForStorage,
   type AttachedDocument,
@@ -43,6 +44,7 @@ export interface ChatSession {
   linkedTaskId?: string;
   executionState?: 'idle' | 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'interrupted';
   agentActivities?: ChatSessionAgentActivity[];
+  attachedDocuments?: AttachedDocument[];
   artifacts?: ChatSessionArtifactRef[];
   diagnosticError?: string;
   completedAt?: string;
@@ -52,11 +54,36 @@ export interface ChatSession {
   partiallyHydrated?: boolean;
 }
 
+export type ProjectStatus = 'active' | 'completed';
+
 export interface ProjectItem {
   id: string;
   name: string;
+  status?: ProjectStatus;
+  summary?: string;
   createdAt: string;
+  updatedAt?: string;
+  completedAt?: string;
   documents?: AttachedDocument[];
+  generatedDocuments?: GeneratedDocumentRecord[];
+  images?: ChatImageAttachment[];
+  artifacts?: ChatSessionArtifactRef[];
+}
+
+export interface ProjectAssetSummary {
+  uploadedDocuments: AttachedDocument[];
+  generatedDocuments: GeneratedDocumentRecord[];
+  images: ChatImageAttachment[];
+  artifacts: ChatSessionArtifactRef[];
+  linkedSessions: ChatSession[];
+  uploadCount: number;
+  docCount: number;
+  generatedDocCount: number;
+  imageCount: number;
+  artifactCount: number;
+  chatCount: number;
+  totalCount: number;
+  totalAssetCount: number;
 }
 
 function generateId(prefix: string): string {
@@ -161,6 +188,144 @@ export function deleteSession(sessions: ChatSession[], sessionId: string): ChatS
   return sessions.filter((s) => s.id !== sessionId);
 }
 
+export function addDocumentsToSession(
+  sessions: ChatSession[],
+  sessionId: string,
+  docsToAdd: AttachedDocument[]
+): ChatSession[] {
+  if (docsToAdd.length === 0) return sessions;
+  const compactIncoming = docsToAdd.map(stripLargeBinaryForStorage);
+  return sessions.map((s) => {
+    if (s.id !== sessionId) return s;
+    const existing = s.attachedDocuments ?? [];
+    const byId = new Map(existing.map((d) => [d.id, d]));
+    for (const d of compactIncoming) {
+      byId.set(d.id, d);
+    }
+    return {
+      ...s,
+      attachedDocuments: [...byId.values()],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+}
+
+export function removeDocumentFromSession(
+  sessions: ChatSession[],
+  sessionId: string,
+  documentId: string
+): ChatSession[] {
+  return sessions.map((s) => {
+    if (s.id !== sessionId) return s;
+    return {
+      ...s,
+      attachedDocuments: (s.attachedDocuments ?? []).filter((d) => d.id !== documentId),
+      updatedAt: new Date().toISOString(),
+    };
+  });
+}
+
+export interface SessionAssetSummary {
+  uploadedDocuments: AttachedDocument[];
+  generatedDocuments: GeneratedDocumentRecord[];
+  images: ChatImageAttachment[];
+  artifacts: ChatSessionArtifactRef[];
+  totalCount: number;
+  uploadCount: number;
+  docCount: number;
+  imageCount: number;
+}
+
+export function collectSessionAssets(session: ChatSession | null | undefined): SessionAssetSummary {
+  if (!session) {
+    return {
+      uploadedDocuments: [],
+      generatedDocuments: [],
+      images: [],
+      artifacts: [],
+      totalCount: 0,
+      uploadCount: 0,
+      docCount: 0,
+      imageCount: 0,
+    };
+  }
+
+  const uploadedById = new Map<string, AttachedDocument>();
+  for (const doc of session.attachedDocuments ?? []) {
+    if (doc && typeof doc.id === 'string' && doc.id) {
+      uploadedById.set(doc.id, doc);
+    }
+  }
+  const generatedById = new Map<string, GeneratedDocumentRecord>();
+  const imagesById = new Map<string, ChatImageAttachment>();
+
+  for (const msg of session.messages ?? []) {
+    for (const doc of msg.attachedDocuments ?? []) {
+      if (doc && typeof doc.id === 'string' && doc.id && !uploadedById.has(doc.id)) {
+        uploadedById.set(doc.id, doc);
+      }
+    }
+    for (const doc of msg.generatedDocuments ?? []) {
+      if (doc && typeof doc.id === 'string' && doc.id) {
+        generatedById.set(doc.id, doc);
+      }
+    }
+    for (const img of msg.images ?? []) {
+      if (img && typeof img.id === 'string' && img.id) {
+        imagesById.set(img.id, img);
+      }
+    }
+  }
+
+  const seenArtifactKeys = new Set<string>();
+  for (const d of generatedById.values()) {
+    seenArtifactKeys.add(d.id);
+    if (d.fileName) seenArtifactKeys.add(d.fileName.toLowerCase());
+  }
+  const artifacts: ChatSessionArtifactRef[] = [];
+  for (const art of session.artifacts ?? []) {
+    if (!art || !art.id) continue;
+    if (seenArtifactKeys.has(art.id) || (art.fileName && seenArtifactKeys.has(art.fileName.toLowerCase()))) {
+      continue;
+    }
+    seenArtifactKeys.add(art.id);
+    artifacts.push(art);
+  }
+
+  const uploadedDocuments = [...uploadedById.values()];
+  const generatedDocuments = [...generatedById.values()];
+  const images = [...imagesById.values()];
+  const uploadCount = uploadedDocuments.length;
+  const docCount = generatedDocuments.length + artifacts.length;
+  const imageCount = images.length;
+
+  return {
+    uploadedDocuments,
+    generatedDocuments,
+    images,
+    artifacts,
+    uploadCount,
+    docCount,
+    imageCount,
+    totalCount: uploadCount + docCount + imageCount,
+  };
+}
+
+export function buildConversationSyncFingerprint(session: ChatSession): string {
+  const lastMsg = session.messages[session.messages.length - 1];
+  let totalImages = 0;
+  let totalGenDocs = 0;
+  let totalMsgAttached = 0;
+  for (const m of session.messages) {
+    totalImages += m.images?.length ?? 0;
+    totalGenDocs += m.generatedDocuments?.length ?? 0;
+    totalMsgAttached += m.attachedDocuments?.length ?? 0;
+  }
+  const sessionAttached = session.attachedDocuments?.length ?? 0;
+  const sessionArtifacts = session.artifacts?.length ?? 0;
+  return `${session.updatedAt}|${session.messages.length}|${lastMsg?.text.length ?? 0}|i:${totalImages}|g:${totalGenDocs}|ma:${totalMsgAttached}|sa:${sessionAttached}|ar:${sessionArtifacts}|${session.title}|${session.pinned}|${session.projectId ?? ''}`;
+}
+
 export function partitionSessions(sessions: ChatSession[]): {
   pinnedChats: ChatSession[];
   recentChats: ChatSession[];
@@ -173,6 +338,144 @@ export function partitionSessions(sessions: ChatSession[]): {
     pinnedChats: sorted.filter((s) => s.pinned),
     recentChats: sorted.filter((s) => !s.pinned),
   };
+}
+
+export function collectProjectAssets(
+  project: ProjectItem | null | undefined,
+  sessions: ChatSession[] = []
+): ProjectAssetSummary {
+  if (!project) {
+    return {
+      uploadedDocuments: [],
+      generatedDocuments: [],
+      images: [],
+      artifacts: [],
+      linkedSessions: [],
+      uploadCount: 0,
+      docCount: 0,
+      generatedDocCount: 0,
+      imageCount: 0,
+      artifactCount: 0,
+      chatCount: 0,
+      totalCount: 0,
+      totalAssetCount: 0,
+    };
+  }
+
+  const uploadedById = new Map<string, AttachedDocument>();
+  for (const doc of project.documents ?? []) {
+    if (doc && typeof doc.id === 'string' && doc.id) uploadedById.set(doc.id, doc);
+  }
+  const generatedById = new Map<string, GeneratedDocumentRecord>();
+  for (const doc of project.generatedDocuments ?? []) {
+    if (doc && typeof doc.id === 'string' && doc.id) generatedById.set(doc.id, doc);
+  }
+  const imagesById = new Map<string, ChatImageAttachment>();
+  for (const img of project.images ?? []) {
+    if (img && typeof img.id === 'string' && img.id) imagesById.set(img.id, img);
+  }
+  const artifactsByKey = new Map<string, ChatSessionArtifactRef>();
+  for (const art of project.artifacts ?? []) {
+    if (art && typeof art.id === 'string' && art.id) artifactsByKey.set(art.id, art);
+  }
+
+  const linkedSessions = sessions
+    .filter((s) => s.projectId === project.id)
+    .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+
+  for (const session of linkedSessions) {
+    const sAssets = collectSessionAssets(session);
+    for (const d of sAssets.uploadedDocuments) {
+      if (!uploadedById.has(d.id)) uploadedById.set(d.id, d);
+    }
+    for (const g of sAssets.generatedDocuments) {
+      if (!generatedById.has(g.id)) generatedById.set(g.id, g);
+    }
+    for (const img of sAssets.images) {
+      if (!imagesById.has(img.id)) imagesById.set(img.id, img);
+    }
+    for (const art of sAssets.artifacts) {
+      if (!artifactsByKey.has(art.id)) artifactsByKey.set(art.id, art);
+    }
+  }
+
+  const seenGenNames = new Set(
+    [...generatedById.values()].map((g) => g.fileName?.toLowerCase()).filter(Boolean)
+  );
+  const artifacts = [...artifactsByKey.values()].filter(
+    (a) => !generatedById.has(a.id) && !(a.fileName && seenGenNames.has(a.fileName.toLowerCase()))
+  );
+
+  const uploadedDocuments = [...uploadedById.values()];
+  const generatedDocuments = [...generatedById.values()];
+  const images = [...imagesById.values()];
+  const uploadCount = uploadedDocuments.length;
+  const docCount = generatedDocuments.length;
+  const imageCount = images.length;
+  const artifactCount = artifacts.length;
+
+  return {
+    uploadedDocuments,
+    generatedDocuments,
+    images,
+    artifacts,
+    linkedSessions,
+    uploadCount,
+    docCount,
+    generatedDocCount: docCount,
+    imageCount,
+    artifactCount,
+    chatCount: linkedSessions.length,
+    totalCount: uploadCount + docCount + imageCount + artifactCount,
+    totalAssetCount: uploadCount + docCount + imageCount + artifactCount,
+  };
+}
+
+export function snapshotProjectAssets(
+  project: ProjectItem,
+  sessions: ChatSession[]
+): ProjectItem {
+  const assets = collectProjectAssets(project, sessions);
+  return {
+    ...project,
+    status: project.status === 'completed' ? 'completed' : 'active',
+    updatedAt: project.updatedAt ?? project.createdAt,
+    documents: assets.uploadedDocuments.map(stripLargeBinaryForStorage),
+    generatedDocuments: assets.generatedDocuments,
+    images: assets.images,
+    artifacts: assets.artifacts,
+  };
+}
+
+export function partitionProjects(projects: ProjectItem[]): {
+  activeProjects: ProjectItem[];
+  recentProjects: ProjectItem[];
+} {
+  const sortNewest = (a: ProjectItem, b: ProjectItem) =>
+    (Date.parse(b.completedAt ?? b.updatedAt ?? b.createdAt) || 0) -
+    (Date.parse(a.completedAt ?? a.updatedAt ?? a.createdAt) || 0);
+  const activeProjects = projects
+    .filter((p) => (p.status ?? 'active') !== 'completed')
+    .sort(sortNewest);
+  const recentProjects = projects
+    .filter((p) => p.status === 'completed')
+    .sort(sortNewest);
+  return { activeProjects, recentProjects };
+}
+
+export function buildProjectSyncFingerprint(project: ProjectItem): string {
+  return [
+    project.id,
+    project.name,
+    project.status ?? 'active',
+    project.updatedAt ?? project.createdAt,
+    project.completedAt ?? '',
+    (project.summary ?? '').length,
+    project.documents?.length ?? 0,
+    project.generatedDocuments?.length ?? 0,
+    project.images?.length ?? 0,
+    project.artifacts?.length ?? 0,
+  ].join('|');
 }
 
 export function createProject(
@@ -193,11 +496,17 @@ export function createProject(
     }
     return { projects, project: duplicate };
   }
+  const now = new Date().toISOString();
   const project: ProjectItem = {
     id: generateId('proj'),
     name: trimmed,
-    createdAt: new Date().toISOString(),
+    status: 'active',
+    createdAt: now,
+    updatedAt: now,
     documents: initialDocuments.length > 0 ? [...initialDocuments] : [],
+    generatedDocuments: [],
+    images: [],
+    artifacts: [],
   };
   return { projects: [project, ...projects], project };
 }
@@ -208,13 +517,16 @@ export function addDocumentsToProject(
   docsToAdd: AttachedDocument[]
 ): ProjectItem[] {
   if (docsToAdd.length === 0) return projects;
+  const now = new Date().toISOString();
   return projects.map((p) => {
     if (p.id !== projectId) return p;
     const existing = p.documents ?? [];
     const existingIds = new Set(existing.map((d) => d.id));
     const fresh = docsToAdd.filter((d) => !existingIds.has(d.id));
+    if (fresh.length === 0) return p;
     return {
       ...p,
+      updatedAt: now,
       documents: [...existing, ...fresh],
     };
   });
@@ -225,14 +537,68 @@ export function removeDocumentFromProject(
   projectId: string,
   documentId: string
 ): ProjectItem[] {
+  const now = new Date().toISOString();
   return projects.map((p) =>
     p.id === projectId
       ? {
           ...p,
+          updatedAt: now,
           documents: (p.documents ?? []).filter((d) => d.id !== documentId),
         }
       : p
   );
+}
+
+export function completeProject(
+  projects: ProjectItem[],
+  sessions: ChatSession[],
+  projectId: string,
+  summary?: string
+): ProjectItem[] {
+  const now = new Date().toISOString();
+  return projects.map((p) => {
+    if (p.id !== projectId) return p;
+    const snapped = snapshotProjectAssets(p, sessions);
+    return {
+      ...snapped,
+      status: 'completed',
+      summary: summary !== undefined ? summary.trim().slice(0, 2000) : snapped.summary,
+      updatedAt: now,
+      completedAt: now,
+    };
+  });
+}
+
+export function reopenProject(projects: ProjectItem[], projectId: string): ProjectItem[] {
+  const now = new Date().toISOString();
+  return projects.map((p) =>
+    p.id === projectId
+      ? {
+          ...p,
+          status: 'active',
+          completedAt: undefined,
+          updatedAt: now,
+        }
+      : p
+  );
+}
+
+export function updateProjectMeta(
+  projects: ProjectItem[],
+  projectId: string,
+  patch: { name?: string; summary?: string }
+): ProjectItem[] {
+  const now = new Date().toISOString();
+  return projects.map((p) => {
+    if (p.id !== projectId) return p;
+    const nextName = patch.name?.trim().replace(/\s+/g, ' ');
+    return {
+      ...p,
+      ...(nextName ? { name: nextName.slice(0, 140) } : {}),
+      ...(patch.summary !== undefined ? { summary: patch.summary.trim().slice(0, 2000) } : {}),
+      updatedAt: now,
+    };
+  });
 }
 
 export function deleteProject(
@@ -326,7 +692,19 @@ export function loadSessionsFromStorage(userScope?: string): ChatSession[] {
   }
 }
 
+function compactAttachedDocForLocalStorage(doc: AttachedDocument, maxTextChars = 2_000): AttachedDocument {
+  const stripped = stripLargeBinaryForStorage(doc);
+  if (!stripped.textContent || stripped.textContent.length <= maxTextChars) return stripped;
+  return {
+    ...stripped,
+    textContent: stripped.textContent.slice(0, maxTextChars),
+  };
+}
+
 function stripHeavyMessageMetadata(msg: ChatMessage): ChatMessage {
+  const compactAttached = msg.attachedDocuments?.length
+    ? msg.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 0))
+    : undefined;
   return {
     id: msg.id,
     role: msg.role,
@@ -335,25 +713,45 @@ function stripHeavyMessageMetadata(msg: ChatMessage): ChatMessage {
     ...(msg.editedAt ? { editedAt: msg.editedAt } : {}),
     ...(msg.isError ? { isError: msg.isError } : {}),
     ...(msg.autonomousTaskId ? { autonomousTaskId: msg.autonomousTaskId } : {}),
+    // Always preserve references to images, generated documents, and uploaded files in chat history
+    ...(msg.images && msg.images.length > 0 ? { images: msg.images } : {}),
+    ...(msg.generatedDocuments && msg.generatedDocuments.length > 0
+      ? { generatedDocuments: msg.generatedDocuments }
+      : {}),
+    ...(compactAttached ? { attachedDocuments: compactAttached } : {}),
   };
 }
 
 export function saveSessionsToStorage(sessions: ChatSession[], userScope?: string): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   const key = resolveScopedKey(SESSIONS_STORAGE_KEY, userScope);
+  const sanitizedSessions = sessions.map((s) => ({
+    ...s,
+    ...(s.attachedDocuments && s.attachedDocuments.length > 0
+      ? { attachedDocuments: s.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 16_000)) }
+      : {}),
+    messages: s.messages.map((m) =>
+      m.attachedDocuments && m.attachedDocuments.length > 0
+        ? { ...m, attachedDocuments: m.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 4_000)) }
+        : m
+    ),
+  }));
   try {
-    window.localStorage.setItem(key, JSON.stringify(sessions));
+    window.localStorage.setItem(key, JSON.stringify(sanitizedSessions));
     return;
   } catch {
-    // Tier 1 fallback: strip bulky trace/citation metadata from older chats while keeping full text
+    // Tier 1 fallback: strip bulky trace/citation metadata from older chats while keeping full text & asset references
   }
 
   const activeId = loadActiveSessionId(userScope);
-  const tier1 = sessions.map((s) =>
+  const tier1 = sanitizedSessions.map((s) =>
     s.id === activeId
       ? s
       : {
           ...s,
+          ...(s.attachedDocuments && s.attachedDocuments.length > 0
+            ? { attachedDocuments: s.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 0)) }
+            : {}),
           messages: s.messages.map(stripHeavyMessageMetadata),
           agentActivities: undefined,
         }
@@ -362,17 +760,32 @@ export function saveSessionsToStorage(sessions: ChatSession[], userScope?: strin
     window.localStorage.setItem(key, JSON.stringify(tier1));
     return;
   } catch {
-    // Tier 2 fallback: keep recent 150 messages on active session and recent 20 messages + summary flag on older sessions
+    // Tier 2 fallback: keep recent 150 messages on active session and recent 20 messages + asset-bearing messages on older sessions
   }
 
   const tier2 = tier1.slice(0, 60).map((s) => {
     const keepCount = s.id === activeId ? 150 : 20;
     if (s.messages.length <= keepCount) return s;
+    const recent = s.messages.slice(-keepCount);
+    const recentIds = new Set(recent.map((m) => m.id));
+    const earlierAssetMsgs =
+      s.id === activeId
+        ? []
+        : s.messages
+            .slice(0, -keepCount)
+            .filter(
+              (m) =>
+                !recentIds.has(m.id) &&
+                ((m.images && m.images.length > 0) ||
+                  (m.generatedDocuments && m.generatedDocuments.length > 0) ||
+                  (m.attachedDocuments && m.attachedDocuments.length > 0))
+            )
+            .slice(-15);
     return {
       ...s,
       totalMessageCount: Math.max(s.totalMessageCount ?? s.messages.length, s.messages.length),
       partiallyHydrated: true,
-      messages: s.messages.slice(-keepCount).map((m) =>
+      messages: [...earlierAssetMsgs, ...recent].map((m) =>
         s.id === activeId
           ? m
           : { ...m, text: m.text.length > 4_000 ? `${m.text.slice(0, 4_000)}…` : m.text }
@@ -383,7 +796,7 @@ export function saveSessionsToStorage(sessions: ChatSession[], userScope?: strin
     window.localStorage.setItem(key, JSON.stringify(tier2));
     return;
   } catch {
-    // Tier 3 final safety net: save active session window + compact headers so current chat is never lost
+    // Tier 3 final safety net: save active session window + compact headers so current chat & assets are never lost
   }
 
   try {
@@ -439,10 +852,32 @@ export function loadProjectsFromStorage(userScope?: string): ProjectItem[] {
       )
       .map((p) => ({
         ...p,
+        status: p.status === 'completed' ? 'completed' : 'active',
+        updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : p.createdAt,
+        completedAt: typeof p.completedAt === 'string' ? p.completedAt : undefined,
+        summary: typeof p.summary === 'string' ? p.summary : undefined,
         documents: Array.isArray(p.documents)
           ? p.documents.filter(
               (d): d is AttachedDocument =>
                 Boolean(d) && typeof d.id === 'string' && typeof d.name === 'string'
+            )
+          : [],
+        generatedDocuments: Array.isArray(p.generatedDocuments)
+          ? p.generatedDocuments.filter(
+              (g): g is GeneratedDocumentRecord =>
+                Boolean(g) && typeof g.id === 'string' && typeof g.fileName === 'string'
+            )
+          : [],
+        images: Array.isArray(p.images)
+          ? p.images.filter(
+              (img): img is ChatImageAttachment =>
+                Boolean(img) && typeof img.id === 'string' && typeof img.url === 'string'
+            )
+          : [],
+        artifacts: Array.isArray(p.artifacts)
+          ? p.artifacts.filter(
+              (a): a is ChatSessionArtifactRef =>
+                Boolean(a) && typeof a.id === 'string' && typeof a.fileName === 'string'
             )
           : [],
       }));
@@ -456,23 +891,43 @@ export function saveProjectsToStorage(projects: ProjectItem[], userScope?: strin
   const key = resolveScopedKey(PROJECTS_STORAGE_KEY, userScope);
   const compactProjects = projects.map((p) => ({
     ...p,
-    documents: (p.documents ?? []).map(stripLargeBinaryForStorage),
+    status: p.status === 'completed' ? 'completed' : 'active',
+    updatedAt: p.updatedAt ?? p.createdAt,
+    documents: (p.documents ?? []).map((d) => compactAttachedDocForLocalStorage(d, 16_000)),
+    generatedDocuments: p.generatedDocuments ?? [],
+    images: p.images ?? [],
+    artifacts: p.artifacts ?? [],
   }));
   try {
     window.localStorage.setItem(key, JSON.stringify(compactProjects));
+    return;
   } catch {
-    const trimmed = compactProjects.map((p) => ({
-      ...p,
-      documents: (p.documents ?? []).map((d) => ({
-        ...d,
-        textContent: d.textContent ? d.textContent.slice(0, 6000) : undefined,
-      })),
-    }));
-    try {
-      window.localStorage.setItem(key, JSON.stringify(trimmed));
-    } catch {
-      // Ignore storage quota overflow gracefully
-    }
+    // Tier 1 fallback: shrink document text previews while retaining every asset reference
+  }
+  const tier1 = compactProjects.map((p) => ({
+    ...p,
+    documents: (p.documents ?? []).map((d) => compactAttachedDocForLocalStorage(d, 2_000)),
+    images: (p.images ?? []).map((img) =>
+      img.url.startsWith('data:') && img.url.length > 60_000
+        ? { ...img, url: img.url }
+        : img
+    ),
+  }));
+  try {
+    window.localStorage.setItem(key, JSON.stringify(tier1));
+    return;
+  } catch {
+    // Tier 2 fallback: drop inline document text & huge inline base64 previews while preserving metadata
+  }
+  const tier2 = tier1.map((p) => ({
+    ...p,
+    documents: (p.documents ?? []).map((d) => compactAttachedDocForLocalStorage(d, 0)),
+    images: (p.images ?? []).filter((img) => !img.url.startsWith('data:') || img.url.length <= 24_000),
+  }));
+  try {
+    window.localStorage.setItem(key, JSON.stringify(tier2));
+  } catch {
+    // Server workspace storage + Firestore still retain full project asset history
   }
 }
 
@@ -507,10 +962,32 @@ export function searchSessions(
     const matchingMsg = session.messages.find((m) =>
       m.text.toLowerCase().includes(normalized)
     );
-    if (!titleMatches && !matchingMsg) continue;
+    const assets = collectSessionAssets(session);
+    const matchingAssetName =
+      assets.uploadedDocuments.find(
+        (d) =>
+          d.name.toLowerCase().includes(normalized) ||
+          d.formatLabel.toLowerCase().includes(normalized)
+      )?.name ??
+      assets.generatedDocuments.find(
+        (d) =>
+          d.title.toLowerCase().includes(normalized) ||
+          d.fileName.toLowerCase().includes(normalized) ||
+          d.format.toLowerCase().includes(normalized)
+      )?.fileName ??
+      assets.images.find(
+        (img) =>
+          (img.title?.toLowerCase().includes(normalized) ?? false) ||
+          (img.fileName?.toLowerCase().includes(normalized) ?? false) ||
+          (img.prompt?.toLowerCase().includes(normalized) ?? false)
+      )?.fileName ??
+      assets.artifacts.find((a) => a.fileName.toLowerCase().includes(normalized))?.fileName ??
+      null;
+    if (!titleMatches && !matchingMsg && !matchingAssetName) continue;
     const raw =
-      matchingMsg?.text?.trim().replace(/\s+/g, ' ') ??
-      session.messages[session.messages.length - 1]?.text?.trim().replace(/\s+/g, ' ') ??
+      matchingMsg?.text?.trim().replace(/\s+/g, ' ') ||
+      (matchingAssetName ? `Asset: ${matchingAssetName}` : '') ||
+      session.messages[session.messages.length - 1]?.text?.trim().replace(/\s+/g, ' ') ||
       '';
     results.push({
       session,

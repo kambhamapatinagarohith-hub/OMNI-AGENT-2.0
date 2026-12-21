@@ -230,7 +230,7 @@ const PARALLEL_INDEPENDENT_PATTERNS: RegExp[] = [
 ];
 
 const SIMPLE_SINGLE_AGENT_RE =
-  /^(?:hi+|hello+|hey+|thanks?|ok|what\s+(?:is|are|does|do)\s+[^?]{1,80}|define\s+[^?]{1,60}|meaning\s+of\s+[^?]{1,60}|who\s+(?:is|was)\s+[^?]{1,60}|when\s+(?:was|did)\s+[^?]{1,60}|calculate\s+[\d\s.+\-*/^()%]+|[\d\s.+\-*/^()%]+)[?!.\s]*$/i;
+  /^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|how\s+are\s+you|what'?s\s+up|thanks?(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you|ok(?:ay)?|cool|great|nice|got\s+it|yes|no|sure|bye|goodbye|who\s+are\s+you|what\s+can\s+you\s+do|what\s+(?:is|are|does|do)\s+[^?]{1,90}|tell\s+me\s+(?:about|briefly)\s+[^?]{1,90}|define\s+[^?]{1,70}|meaning\s+of\s+[^?]{1,70}|who\s+(?:is|was)\s+[^?]{1,70}|when\s+(?:was|did)\s+[^?]{1,70}|(?:please\s+)?explain\s+[^?]{1,80}|calculate\s+[\d\s.+\-*/^()%]+|[\d\s.+\-*/^()%]+)[?!.,\s]*$/i;
 
 export interface ClassifyExecutionLevelInput {
   prompt: string;
@@ -290,7 +290,7 @@ export function classifyExecutionLevel(
   const isStraightforward =
     !input.hasDocuments &&
     !input.decision.isCrossPlatform &&
-    (SIMPLE_SINGLE_AGENT_RE.test(text) || (wordCount <= 12 && !SEQUENTIAL_DEPENDENCY_PATTERNS.some((re) => re.test(text))));
+    (SIMPLE_SINGLE_AGENT_RE.test(text) || (wordCount <= 18 && !SEQUENTIAL_DEPENDENCY_PATTERNS.some((re) => re.test(text))));
 
   const selectedCollaborators: EnterpriseSpecialistSpec[] = [];
 

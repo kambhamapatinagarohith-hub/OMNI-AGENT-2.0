@@ -1,6 +1,7 @@
 import type { GroundingSource } from '../lib/intelligenceEngine.ts';
 import type { ChatSourceCitation } from '../lib/ragEngine.ts';
 import type { GeneratedDocumentRecord } from '../lib/documentEngineShared.ts';
+import type { AttachedDocument } from '../lib/documents.ts';
 
 export interface ToolCallRecord {
   id: string;
@@ -56,6 +57,7 @@ export interface ChatMessage {
   createdAt: string;
   editedAt?: string;
   images?: ChatImageAttachment[];
+  attachedDocuments?: AttachedDocument[];
   generatedDocuments?: GeneratedDocumentRecord[];
   toolCalls?: ToolCallRecord[];
   isError?: boolean;

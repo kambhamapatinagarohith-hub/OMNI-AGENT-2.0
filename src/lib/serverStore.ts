@@ -103,6 +103,11 @@ import {
   sanitizeIncomingConversation,
   type PersistedConversationRecord,
 } from './acprs.ts';
+import {
+  sanitizeIncomingProject,
+  type PersistedProjectRecord,
+} from './projectPersistence.ts';
+import type { AstroBirthProfile } from './astro/types.ts';
 import type { PersistedItmsState } from './itms/types.ts';
 import {
   MAX_RECOVERABLE_PROMPTS_STORED,
@@ -509,6 +514,8 @@ export interface WorkspacePersistedState {
   envAdminPersonalityPreference?: UserPersonalityPreference;
   envAdminSessionPreference?: UserSessionPreference;
   conversations?: PersistedConversationRecord[];
+  projects?: PersistedProjectRecord[];
+  astroProfiles?: Array<AstroBirthProfile & { ownerEmail: string; tenantId: string }>;
   itmsState?: PersistedItmsState;
   registrationTelemetry?: RegistrationTelemetryState;
   superAdminIdentities?: ProtectedSuperAdminIdentity[];
@@ -661,6 +668,9 @@ const MAX_AGENT_RELIABILITY_RUNS_STORED = 30;
 const MAX_ACTIVITY_EVENTS_STORED = 5000;
 const MAX_KNOWN_CONVERSATIONS_PER_USER = 500;
 const MAX_CONVERSATIONS_STORED = 2000;
+const MAX_PROJECTS_STORED = 1000;
+const MAX_ASTRO_PROFILES_PER_USER = 30;
+const MAX_ASTRO_PROFILES_STORED = 2000;
 
 const PRIORITY_TASK_STATUSES = new Set<string>([
   'running',
@@ -1399,6 +1409,8 @@ export class ServerWorkspaceStore {
       passwordResetTokens: [],
       userActivityEvents: [],
       conversations: [],
+      projects: [],
+      astroProfiles: [],
       registrationTelemetry: createEmptyRegistrationTelemetry(),
       superAdminIdentities: [],
       protectedSuperAdminEmails: parseConfiguredSuperAdminEmails(
@@ -1693,6 +1705,28 @@ export class ServerWorkspaceStore {
             }
           : {}),
         conversations: retainFairConversations(convRecovery.records, MAX_CONVERSATIONS_STORED),
+        projects: Array.isArray(parsed.projects)
+          ? parsed.projects
+              .filter(
+                (p): p is PersistedProjectRecord =>
+                  Boolean(p) &&
+                  typeof p.id === 'string' &&
+                  typeof p.ownerEmail === 'string' &&
+                  typeof p.name === 'string'
+              )
+              .slice(0, MAX_PROJECTS_STORED)
+          : [],
+        astroProfiles: Array.isArray(parsed.astroProfiles)
+          ? parsed.astroProfiles
+              .filter(
+                (ap) =>
+                  Boolean(ap) &&
+                  typeof ap.id === 'string' &&
+                  typeof ap.ownerEmail === 'string' &&
+                  typeof ap.birthDate === 'string'
+              )
+              .slice(0, MAX_ASTRO_PROFILES_STORED)
+          : [],
         ...(parsed.itmsState && typeof parsed.itmsState === 'object' && parsed.itmsState.version === 1
           ? { itmsState: parsed.itmsState }
           : {}),
@@ -9082,6 +9116,230 @@ export class ServerWorkspaceStore {
     }
     list.splice(idx, 1);
     this.state.conversations = list;
+    this.persist();
+    return { deleted: true };
+  }
+
+  // Project History & Asset Persistence (owner + tenant isolated)
+  listProjectsForUser(
+    ownerEmail: string,
+    limit = 200,
+    tenantId?: string
+  ): PersistedProjectRecord[] {
+    const clean = this.normalizeEmail(ownerEmail);
+    if (!clean) return [];
+    const filterTid = tenantId ? normalizeTenantId(tenantId) : null;
+    const safeLimit = Math.max(1, Math.min(MAX_PROJECTS_STORED, Math.round(limit)));
+    return (this.state.projects ?? [])
+      .filter(
+        (p) =>
+          p.ownerEmail === clean &&
+          (!filterTid || normalizeTenantId(p.tenantId) === filterTid)
+      )
+      .sort(
+        (a, b) =>
+          (Date.parse(b.completedAt ?? b.updatedAt ?? b.createdAt) || 0) -
+          (Date.parse(a.completedAt ?? a.updatedAt ?? a.createdAt) || 0)
+      )
+      .slice(0, safeLimit);
+  }
+
+  getProjectForUser(
+    projectId: string,
+    ownerEmail: string,
+    tenantId?: string
+  ): PersistedProjectRecord | null {
+    const clean = this.normalizeEmail(ownerEmail);
+    if (!clean || !projectId) return null;
+    const filterTid = tenantId ? normalizeTenantId(tenantId) : null;
+    const found = (this.state.projects ?? []).find(
+      (p) =>
+        p.id === projectId &&
+        p.ownerEmail === clean &&
+        (!filterTid || normalizeTenantId(p.tenantId) === filterTid)
+    );
+    return found ? { ...found } : null;
+  }
+
+  upsertProjectForUser(params: {
+    id: string;
+    ownerEmail: string;
+    tenantId?: string;
+    raw: Record<string, unknown>;
+  }):
+    | { record: PersistedProjectRecord; confirmed: true; persistedAt: string }
+    | { error: string; status: 400 | 403 } {
+    const cleanEmail = this.normalizeEmail(params.ownerEmail);
+    if (!cleanEmail) return { error: 'Authenticated user email is required.', status: 400 };
+    const list = this.state.projects ?? [];
+    const existingIdx = list.findIndex((p) => p.id === params.id);
+    if (existingIdx >= 0 && list[existingIdx].ownerEmail !== cleanEmail) {
+      return { error: 'Forbidden: you do not have access to this project.', status: 403 };
+    }
+    const existing = existingIdx >= 0 ? list[existingIdx] : null;
+    const ownerTenantId = this.resolveOwnerTenantId(cleanEmail, params.tenantId);
+    const sanitized = sanitizeIncomingProject({
+      id: params.id,
+      ownerEmail: cleanEmail,
+      tenantId: ownerTenantId,
+      raw: params.raw,
+      existing,
+    });
+    if (!sanitized) {
+      return { error: 'Invalid project payload.', status: 400 };
+    }
+    if (existingIdx >= 0) {
+      list[existingIdx] = sanitized;
+    } else {
+      list.unshift(sanitized);
+    }
+    this.state.projects = list
+      .sort(
+        (a, b) =>
+          (Date.parse(b.completedAt ?? b.updatedAt ?? b.createdAt) || 0) -
+          (Date.parse(a.completedAt ?? a.updatedAt ?? a.createdAt) || 0)
+      )
+      .slice(0, MAX_PROJECTS_STORED);
+    this.persist();
+    return {
+      record: sanitized,
+      confirmed: true,
+      persistedAt: new Date().toISOString(),
+    };
+  }
+
+  deleteProjectForUser(
+    projectId: string,
+    ownerEmail: string
+  ): { deleted: boolean; forbidden?: boolean } {
+    const cleanEmail = this.normalizeEmail(ownerEmail);
+    const list = this.state.projects ?? [];
+    const idx = list.findIndex((p) => p.id === projectId);
+    if (idx < 0) return { deleted: false };
+    if (list[idx].ownerEmail !== cleanEmail) {
+      return { deleted: false, forbidden: true };
+    }
+    list.splice(idx, 1);
+    this.state.projects = list;
+    this.persist();
+    return { deleted: true };
+  }
+
+  // OMNI ASTRO Private Birth Profiles (owner + tenant isolated; never logged)
+  listAstroProfilesForUser(
+    ownerEmail: string,
+    tenantId?: string
+  ): AstroBirthProfile[] {
+    const clean = this.normalizeEmail(ownerEmail);
+    if (!clean) return [];
+    const filterTid = tenantId ? normalizeTenantId(tenantId) : null;
+    return (this.state.astroProfiles ?? [])
+      .filter(
+        (ap) =>
+          ap.ownerEmail === clean &&
+          (!filterTid || normalizeTenantId(ap.tenantId) === filterTid)
+      )
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+      .map(({ ownerEmail: _o, tenantId: _t, ...profile }) => profile);
+  }
+
+  upsertAstroProfileForUser(params: {
+    id: string;
+    ownerEmail: string;
+    tenantId?: string;
+    raw: Record<string, unknown>;
+  }):
+    | { profile: AstroBirthProfile; confirmed: true }
+    | { error: string; status: 400 | 403 } {
+    const cleanEmail = this.normalizeEmail(params.ownerEmail);
+    if (!cleanEmail) return { error: 'Authenticated user email is required.', status: 400 };
+    const cleanId = params.id.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+    if (!cleanId) return { error: 'Valid profile ID is required.', status: 400 };
+
+    const list = this.state.astroProfiles ?? [];
+    const existingIdx = list.findIndex((ap) => ap.id === cleanId);
+    if (existingIdx >= 0 && list[existingIdx].ownerEmail !== cleanEmail) {
+      return { error: 'Forbidden: you do not have access to this profile.', status: 403 };
+    }
+    const ownedCount = list.filter((ap) => ap.ownerEmail === cleanEmail).length;
+    if (existingIdx < 0 && ownedCount >= MAX_ASTRO_PROFILES_PER_USER) {
+      return { error: `Maximum of ${MAX_ASTRO_PROFILES_PER_USER} saved astrology profiles reached.`, status: 400 };
+    }
+
+    const r = params.raw;
+    const birthDate = typeof r.birthDate === 'string' ? r.birthDate.trim().slice(0, 16) : '';
+    if (!/^-?\d{1,4}-\d{2}-\d{2}$/.test(birthDate)) {
+      return { error: 'Birth date must be in YYYY-MM-DD format.', status: 400 };
+    }
+    const label =
+      typeof r.label === 'string' && r.label.trim()
+        ? r.label.trim().slice(0, 80)
+        : 'Saved Profile';
+    const nowIso = new Date().toISOString();
+    const existing = existingIdx >= 0 ? list[existingIdx] : null;
+    const ownerTenantId = this.resolveOwnerTenantId(cleanEmail, params.tenantId);
+
+    const record: AstroBirthProfile & { ownerEmail: string; tenantId: string } = {
+      id: cleanId,
+      ownerEmail: cleanEmail,
+      tenantId: ownerTenantId,
+      label,
+      birthDate,
+      ...(typeof r.birthTime === 'string' && r.birthTime.trim()
+        ? { birthTime: r.birthTime.trim().slice(0, 8) }
+        : {}),
+      ...(typeof r.birthPlace === 'string' && r.birthPlace.trim()
+        ? { birthPlace: r.birthPlace.trim().slice(0, 160) }
+        : {}),
+      ...(typeof r.latitude === 'number' && Number.isFinite(r.latitude) && r.latitude >= -90 && r.latitude <= 90
+        ? { latitude: Number(r.latitude.toFixed(4)) }
+        : {}),
+      ...(typeof r.longitude === 'number' && Number.isFinite(r.longitude) && r.longitude >= -180 && r.longitude <= 180
+        ? { longitude: Number(r.longitude.toFixed(4)) }
+        : {}),
+      ...(typeof r.timezone === 'string' && r.timezone.trim()
+        ? { timezone: r.timezone.trim().slice(0, 80) }
+        : {}),
+      calendarSystem:
+        typeof r.calendarSystem === 'string' && r.calendarSystem.trim()
+          ? (r.calendarSystem.trim().slice(0, 40) as AstroBirthProfile['calendarSystem'])
+          : 'gregorian',
+      preferredTradition:
+        typeof r.preferredTradition === 'string' && r.preferredTradition.trim()
+          ? r.preferredTradition.trim().slice(0, 60)
+          : 'indian_vedic',
+      preferredLanguage:
+        typeof r.preferredLanguage === 'string' && r.preferredLanguage.trim()
+          ? r.preferredLanguage.trim().slice(0, 16)
+          : 'en',
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (existingIdx >= 0) {
+      list[existingIdx] = record;
+    } else {
+      list.unshift(record);
+    }
+    this.state.astroProfiles = list.slice(0, MAX_ASTRO_PROFILES_STORED);
+    this.persist();
+    const { ownerEmail: _o, tenantId: _t, ...profile } = record;
+    return { profile, confirmed: true };
+  }
+
+  deleteAstroProfileForUser(
+    profileId: string,
+    ownerEmail: string
+  ): { deleted: boolean; forbidden?: boolean } {
+    const cleanEmail = this.normalizeEmail(ownerEmail);
+    const list = this.state.astroProfiles ?? [];
+    const idx = list.findIndex((ap) => ap.id === profileId);
+    if (idx < 0) return { deleted: false };
+    if (list[idx].ownerEmail !== cleanEmail) {
+      return { deleted: false, forbidden: true };
+    }
+    list.splice(idx, 1);
+    this.state.astroProfiles = list;
     this.persist();
     return { deleted: true };
   }

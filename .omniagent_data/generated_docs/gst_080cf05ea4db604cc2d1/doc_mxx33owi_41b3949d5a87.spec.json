@@ -1,0 +1,38 @@
+{
+  "title": "OMNI ASTRO — Vedic Report",
+  "subtitle": "OMNI ASTRO · Universal Global Astrology Intelligence Engine",
+  "category": "report",
+  "summary": "Exported OMNI ASTRO — Vedic Report preserving cultural terminology, independent calculation outputs, and responsible-use disclosures.",
+  "markdownContent": "# Vedic Report\n| Graha | Rashi |\n| --- | --- |\n| Sun | Taurus |",
+  "sheets": [
+    {
+      "name": "Primary Data",
+      "headers": [
+        "Graha",
+        "Rashi"
+      ],
+      "rows": [
+        [
+          "Sun",
+          "Taurus"
+        ]
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "title": "OMNI ASTRO — Vedic Report",
+      "subtitle": "OMNI ASTRO · Universal Global Astrology Intelligence Engine",
+      "bullets": [
+        "Exported OMNI ASTRO — Vedic Report preserving cultural terminology, independent calculation outputs, and responsible-use disclosures."
+      ]
+    },
+    {
+      "title": "Vedic Report",
+      "bullets": [
+        "Graha: Sun · Rashi: Taurus"
+      ]
+    }
+  ],
+  "version": 1
+}

@@ -640,7 +640,6 @@ export class SystemMonitor {
   private readonly recentTraceableRequestIds: string[] = [];
   private consecutiveAiFailures = 0;
   private lastAiSuccessMs: number | null = null;
-  private lastAiFailureMs: number | null = null;
   private lastRecoverySuccessMs: number | null = null;
   private recoveryAttemptsTotal = 0;
   private recoveryAttemptsSucceeded = 0;
@@ -936,7 +935,6 @@ export class SystemMonitor {
       }
     } else {
       this.consecutiveAiFailures += 1;
-      this.lastAiFailureMs = nowMs;
       if (params.failureReason) {
         this.aiFailureReasonCounts[params.failureReason] =
           (this.aiFailureReasonCounts[params.failureReason] ?? 0) + 1;
@@ -971,7 +969,6 @@ export class SystemMonitor {
       this.markAiErrorsRecovered();
     } else {
       this.consecutiveAiFailures += 1;
-      this.lastAiFailureMs = nowMs;
       if (params.failureReason) {
         this.aiFailureReasonCounts[params.failureReason] =
           (this.aiFailureReasonCounts[params.failureReason] ?? 0) + 1;

@@ -22,6 +22,10 @@
       ]
     },
     "allowImportingTsExtensions": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
     "noEmit": true
   },
   "exclude": ["dist"]

@@ -22,8 +22,11 @@ import {
   Menu,
   MessageSquare,
   Pin,
+  Plug,
   Search,
   UserCheck,
+  Volume2,
+  VolumeX,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -46,12 +49,32 @@ import {
 } from './components/Composer';
 import type { DeleteCreationTarget } from './components/DeleteConfirmationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { GuestLockedPanel } from './components/GuestConversionModal';
+import { GuestLockedPanel } from './components/GuestLockedPanel';
 import { MessageList } from './components/MessageList';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OmniAgentLogo } from './components/OmniAgentLogo';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { RoleContextBanner } from './components/RoleContextBanner';
 import { Sidebar } from './components/Sidebar';
 import { UnifiedStatusBadge } from './components/UnifiedStatusBadge';
+import {
+  DEFAULT_SOUND_PREFERENCES,
+  loadSoundPreferences,
+  playSoundEvent,
+  setActiveSoundPreferences,
+  subscribeSoundVisualPulse,
+  unlockAudioEngine,
+  type SoundPreferences,
+} from './lib/soundEngine';
+import {
+  buildDefaultBuiltInPlugins,
+  dispatchPluginEvent,
+  isPluginEnabled,
+  loadPlugins,
+  savePlugins,
+  type OmniPlugin,
+} from './lib/pluginsRegistry';
+import { resolveLaunchShortcut } from './lib/pwa';
 import type { VoiceTranscriptTurn } from './components/VoiceConversationModal';
 
 // Code-split heavy studios and on-demand modals so initial load stays ultra-fast.
@@ -99,6 +122,12 @@ const GuestConversionModal = lazy(() =>
 );
 const OperatorAuthModal = lazy(() =>
   import('./components/OperatorAuthModal').then((m) => ({ default: m.OperatorAuthModal }))
+);
+const PluginsHubModal = lazy(() =>
+  import('./components/PluginsHubModal').then((m) => ({ default: m.PluginsHubModal }))
+);
+const SoundControlPopover = lazy(() =>
+  import('./components/SoundControlPopover').then((m) => ({ default: m.SoundControlPopover }))
 );
 const UserSettingsModal = lazy(() =>
   import('./components/UserSettingsModal').then((m) => ({ default: m.UserSettingsModal }))
@@ -161,11 +190,13 @@ import {
   ImageGenerationClientError,
   isMfaChallengeResponse,
   listImagesApi,
+  listUniversalDocumentsApi,
   loginOperator,
   logoutOperator,
   markAllNotificationsRead,
   markNotificationRead,
   pauseAutonomousTask,
+  persistCreationApi,
   refreshSessionToken,
   regenerateImageApi,
   registerOperatorAccount,
@@ -194,6 +225,7 @@ import {
   type PersistedConversationRecord,
 } from './lib/acprs';
 import type { GeneratedDocumentRecord } from './lib/documentEngineShared';
+import { assetPersistenceEngine } from './lib/assetPersistenceQueue';
 import {
   canAccessCapability,
   type GuestConversionReason,
@@ -248,6 +280,8 @@ import { resolveThinkingMode, type ThinkingMode } from './lib/intelligenceEngine
 import {
   addDocumentsToProject,
   addDocumentsToSession,
+  addGeneratedDocumentsToSession,
+  addGeneratedImagesToSession,
   assignSessionProject,
   buildConversationSyncFingerprint,
   buildProjectSyncFingerprint,
@@ -260,7 +294,6 @@ import {
   loadActiveSessionId,
   loadProjectsFromStorage,
   loadSessionsFromStorage,
-  partitionSessions,
   removeDocumentFromProject,
   removeDocumentFromSession,
   reopenProject,
@@ -290,7 +323,6 @@ import {
   writeThemeBootHint,
 } from './lib/themeStorage';
 import {
-  classifyViewport,
   resolveEffectiveFrameDimensions,
   type ScreenOrientationMode,
 } from './lib/viewport';
@@ -357,6 +389,16 @@ function loadPrefsFromStorage(): {
 export default function App() {
   const [initialWorkspace] = useState(() => loadScopedWorkspace());
   const [sessions, setSessions] = useState<ChatSession[]>(initialWorkspace.sessions);
+  const sessionsRef = useRef<ChatSession[]>(initialWorkspace.sessions);
+  sessionsRef.current = sessions;
+  const hasSyncableSessionData = (session: ChatSession | undefined): session is ChatSession =>
+    Boolean(
+      session &&
+        (session.messages.length > 0 ||
+          (session.generatedDocuments?.length ?? 0) > 0 ||
+          (session.generatedImages?.length ?? 0) > 0 ||
+          (session.attachedDocuments?.length ?? 0) > 0)
+    );
   const [activeSessionId, setActiveSessionId] = useState<string>(
     initialWorkspace.activeSessionId
   );
@@ -373,9 +415,9 @@ export default function App() {
   }>({ isOpen: false, target: 'workspace', tab: 'device' });
   const [previewDoc, setPreviewDoc] = useState<AttachedDocument | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
-  const [roleId, setRoleId] = useState<ChatbotRoleId>(() => loadPrefsFromStorage().roleId);
-  const [modelId, setModelId] = useState<AllowedModelId>(() => loadPrefsFromStorage().modelId);
-  const [thinkingMode, setThinkingMode] = useState<ThinkingMode>(
+  const [roleId] = useState<ChatbotRoleId>(() => loadPrefsFromStorage().roleId);
+  const [modelId] = useState<AllowedModelId>(() => loadPrefsFromStorage().modelId);
+  const [thinkingMode] = useState<ThinkingMode>(
     () => loadPrefsFromStorage().thinkingMode
   );
   const [executionMode, setExecutionMode] = useState<ExecutionMode>('chat');
@@ -388,8 +430,17 @@ export default function App() {
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
   const [headerPanel, setHeaderPanel] = useState<
-    'search' | 'activity' | 'notifications' | null
+    'search' | 'activity' | 'notifications' | 'sound' | null
   >(null);
+  const [isPluginsModalOpen, setIsPluginsModalOpen] = useState(false);
+  const [pluginsInitialTab, setPluginsInitialTab] = useState<'all' | 'audio' | 'devices'>('all');
+  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(() => ({
+    ...DEFAULT_SOUND_PREFERENCES,
+    events: { ...DEFAULT_SOUND_PREFERENCES.events },
+  }));
+  const [plugins, setPlugins] = useState<OmniPlugin[]>(() => buildDefaultBuiltInPlugins());
+  const pluginsRef = useRef<OmniPlugin[]>(plugins);
+  const [soundPulseActive, setSoundPulseActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
@@ -542,6 +593,11 @@ export default function App() {
       map.set(img.id, img);
     }
     for (const session of sessions) {
+      for (const img of session.generatedImages ?? []) {
+        if (!map.has(img.id)) {
+          map.set(img.id, img);
+        }
+      }
       for (const msg of session.messages) {
         for (const img of msg.images ?? []) {
           if (!map.has(img.id)) {
@@ -558,6 +614,75 @@ export default function App() {
     const key = authStatus.user.id || authStatus.user.email;
     return key ? key.trim().toLowerCase() : undefined;
   }, [authStatus.authenticated, authStatus.user]);
+
+  // Keep pluginsRef current for async callbacks & hydrate per-user sound/plugin preferences
+  useEffect(() => {
+    pluginsRef.current = plugins;
+  }, [plugins]);
+
+  useEffect(() => {
+    const scope = userScope ?? 'guest';
+    const loadedPrefs = loadSoundPreferences(scope);
+    const loadedPlugins = loadPlugins(scope);
+    setSoundPrefs(loadedPrefs);
+    setActiveSoundPreferences(loadedPrefs, scope);
+    setPlugins(loadedPlugins);
+    pluginsRef.current = loadedPlugins;
+  }, [userScope]);
+
+  // Unlock Web Audio cleanly on first pointer/keyboard gesture (zero autoplay errors)
+  useEffect(() => {
+    const unlockOnce = () => {
+      void unlockAudioEngine();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, []);
+
+  // Subtle visual note halo when sounds chime (respects the Visual Note Halo plugin toggle)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeSoundVisualPulse(() => {
+      if (!isPluginEnabled(pluginsRef.current, 'builtin_chime_halo')) return;
+      setSoundPulseActive(true);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setSoundPulseActive(false), 380);
+    });
+    return () => {
+      unsub();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  const handleChangeSoundPrefs = useCallback(
+    (next: SoundPreferences) => {
+      const scope = userScope ?? 'guest';
+      setSoundPrefs(next);
+      setActiveSoundPreferences(next, scope);
+    },
+    [userScope]
+  );
+
+  const handleUpdatePlugins = useCallback(
+    (next: OmniPlugin[]) => {
+      const scope = userScope ?? 'guest';
+      setPlugins(next);
+      pluginsRef.current = next;
+      savePlugins(next, scope);
+    },
+    [userScope]
+  );
+
+  const openPluginsHub = useCallback((initialTab: 'all' | 'audio' | 'devices' = 'all') => {
+    setHeaderPanel(null);
+    setPluginsInitialTab(initialTab);
+    setIsPluginsModalOpen(true);
+    playSoundEvent('nav');
+  }, []);
 
   const isSuperAdminUser = Boolean(
     authStatus.authenticated && authStatus.user?.identityClass === 'super_admin'
@@ -737,6 +862,14 @@ export default function App() {
         actionLabel: action?.label,
         onAction: action?.onClick,
       });
+      if (tone === 'success') {
+        playSoundEvent('success');
+      } else if (tone === 'error') {
+        playSoundEvent('error');
+        void dispatchPluginEvent('error', message, pluginsRef.current);
+      } else if (tone === 'warning') {
+        playSoundEvent('notification');
+      }
       if (tone === 'success' || tone === 'warning' || tone === 'info' || action) {
         noticeTimerRef.current = setTimeout(() => {
           setNoticeBanner(null);
@@ -862,11 +995,6 @@ export default function App() {
     [dashboardSnapshot?.tasks, sessions]
   );
 
-  const { pinnedChats, recentChats } = useMemo(
-    () => partitionSessions(sessions),
-    [sessions]
-  );
-
   const savedCloudArtifactIds = useMemo(() => {
     const ids = new Set<string>();
     for (const doc of cloudLibrary) {
@@ -876,11 +1004,6 @@ export default function App() {
     }
     return ids;
   }, [cloudLibrary]);
-
-  const physicalViewport = useMemo(
-    () => classifyViewport(viewportSize.width, viewportSize.height),
-    [viewportSize.height, viewportSize.width]
-  );
 
   const screenFrame = useMemo(
     () =>
@@ -1003,7 +1126,25 @@ export default function App() {
     setNotes(loadNotesFromBrowserStorage(userScope));
   }, [userScope, isGuestUser]);
 
-  // Hydrate persisted Image Studio / My Creations images when signed in (registered users only)
+  // Configure background asset persistence queue executor once on mount
+  useEffect(() => {
+    assetPersistenceEngine.configureExecutor(persistCreationApi);
+    if (typeof window === 'undefined') return;
+    const onOnline = () => assetPersistenceEngine.handleOnline();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
+  // Scope background asset persistence queue strictly to the active registered user
+  useEffect(() => {
+    if (!userScope || isGuestUser || loadedScopeRef.current !== userScope || !hasInMemoryAuthToken()) {
+      assetPersistenceEngine.setUserScope(null);
+      return;
+    }
+    assetPersistenceEngine.setUserScope(userScope);
+  }, [userScope, isGuestUser]);
+
+  // Hydrate persisted Image Studio & Document Studio libraries when signed in (registered users only)
   useEffect(() => {
     if (!userScope || isGuestUser || loadedScopeRef.current !== userScope || !hasInMemoryAuthToken()) return;
     let cancelled = false;
@@ -1011,6 +1152,13 @@ export default function App() {
       .then((imgs) => {
         if (!cancelled && Array.isArray(imgs) && imgs.length > 0) {
           setStudioImages(imgs);
+        }
+      })
+      .catch(() => {});
+    void listUniversalDocumentsApi()
+      .then((docs) => {
+        if (!cancelled && Array.isArray(docs) && docs.length > 0) {
+          setStudioDocuments(docs);
         }
       })
       .catch(() => {});
@@ -1033,23 +1181,23 @@ export default function App() {
           syncedConvFingerprintsRef.current.set(rec.id, buildConversationSyncFingerprint(rec));
         }
         setSessions((prev) => mergeClientAndServerConversations(prev, conversations));
-        return;
-      }
-      // Post-redeploy auto-hydration: if local server store is empty for a Firebase user, restore from Cloud Firestore
-      const cloudChats = await fetchConversationsFromFirestore(60).catch(() => []);
-      if (cloudChats.length > 0) {
-        setSessions((prev) => {
-          const byId = new Map(prev.map((s) => [s.id, s]));
-          for (const chat of cloudChats) {
-            const existing = byId.get(chat.id);
-            if (!existing || Date.parse(chat.updatedAt) > Date.parse(existing.updatedAt)) {
-              byId.set(chat.id, chat);
+      } else {
+        // Post-redeploy auto-hydration: if local server store is empty for a Firebase user, restore from Cloud Firestore
+        const cloudChats = await fetchConversationsFromFirestore(60).catch(() => []);
+        if (cloudChats.length > 0) {
+          setSessions((prev) => {
+            const byId = new Map(prev.map((s) => [s.id, s]));
+            for (const chat of cloudChats) {
+              const existing = byId.get(chat.id);
+              if (!existing || Date.parse(chat.updatedAt) > Date.parse(existing.updatedAt)) {
+                byId.set(chat.id, chat);
+              }
             }
-          }
-          return [...byId.values()].sort(
-            (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
-          );
-        });
+            return [...byId.values()].sort(
+              (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+            );
+          });
+        }
       }
     } catch {
       // Non-blocking best-effort ACPRS/Firestore hydration
@@ -1263,6 +1411,7 @@ export default function App() {
       }
       if (nextView === 'audio' || nextView === 'scenes3d' || nextView === 'astro') {
         setWorkspaceView(nextView);
+        playSoundEvent(nextView === 'astro' ? 'astro_chime' : 'nav');
         return;
       }
       const capMap: Record<
@@ -1280,6 +1429,7 @@ export default function App() {
         return;
       }
       setWorkspaceView(nextView);
+      playSoundEvent('nav');
     },
     [authStatus.user, isGuestUser, openGuestConversion]
   );
@@ -1338,6 +1488,17 @@ export default function App() {
       }
     }
   }, [isGuestUser, openGuestConversion]);
+
+  // Honor PWA home-screen launch shortcuts (?shortcut=chat|astro|audio|scenes3d|documents|images)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !authStatus.authenticated) return;
+    const shortcutView = resolveLaunchShortcut(window.location.search);
+    if (!shortcutView) return;
+    handleSelectWorkspaceView(shortcutView);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('shortcut');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [authStatus.authenticated, handleSelectWorkspaceView]);
 
   const openGuestUpgradeAuthScreen = useCallback(
     (reason: GuestConversionReason, initialMode: 'register' | 'login' = 'register') => {
@@ -1740,6 +1901,15 @@ export default function App() {
         },
         onDone: (event) => {
           receivedDone = true;
+          const hasSavedAssets =
+            (Array.isArray(event.generatedDocuments) && event.generatedDocuments.length > 0) ||
+            (Array.isArray(event.generatedImages) && event.generatedImages.length > 0);
+          playSoundEvent(hasSavedAssets ? 'saved' : 'message_receive');
+          void dispatchPluginEvent(
+            hasSavedAssets ? 'saved' : 'message_receive',
+            hasSavedAssets ? 'AI response completed with saved assets.' : 'AI reply received.',
+            pluginsRef.current
+          );
           if (event.guestUsage) {
             setInMemoryGuestUsage(event.guestUsage);
             setGuestUsage(event.guestUsage);
@@ -1759,6 +1929,18 @@ export default function App() {
               }
               for (const d of newDocs) {
                 map.set(d.id, d);
+                if (!isGuestUserRef.current) {
+                  void assetPersistenceEngine.registerGeneratedAsset({
+                    kind: 'document',
+                    assetId: d.id,
+                    title: d.title,
+                    fileName: d.fileName,
+                    format: d.format,
+                    sourceStudio: d.sourceStudio ?? 'ai_chat',
+                    conversationId: d.conversationId ?? targetSessionId,
+                    idempotencyKey: d.idempotencyKey || `chatdoc_${d.id}`,
+                  });
+                }
               }
               return [...map.values()];
             });
@@ -1774,6 +1956,20 @@ export default function App() {
               }
               return [...map.values()];
             });
+            if (!isGuestUserRef.current) {
+              for (const img of newImgs) {
+                void assetPersistenceEngine.registerGeneratedAsset({
+                  kind: 'image',
+                  assetId: img.id,
+                  title: img.title || img.fileName || img.prompt || 'Generated Visual',
+                  fileName: img.fileName || `${img.id}.png`,
+                  format: img.mimeType.split('/')[1]?.replace('+xml', '') || 'png',
+                  sourceStudio: img.sourceStudio ?? 'ai_chat',
+                  conversationId: img.conversationId ?? targetSessionId,
+                  idempotencyKey: img.idempotencyKey || `chatimg_${img.id}`,
+                });
+              }
+            }
             setCreationsRefreshSignal((n) => n + 1);
           }
           updateAssistantMessage((msg) => ({
@@ -2144,6 +2340,25 @@ export default function App() {
         }));
       }
     } finally {
+      if (!latestAssistantMsg.isError && hasInMemoryAuthToken() && !isGuestUserRef.current) {
+        const hasNewAssets =
+          Boolean(latestAssistantMsg.generatedDocuments?.length) ||
+          Boolean(latestAssistantMsg.images?.length);
+        if (hasNewAssets) {
+          const flushedSession = upsertSessionMessages(
+            sessionsRef.current,
+            targetSessionId,
+            [...historyMessages, latestAssistantMsg],
+            targetProjectId
+          ).find((s) => s.id === targetSessionId);
+          if (flushedSession) {
+            const fp = buildConversationSyncFingerprint(flushedSession);
+            void upsertPersistedConversation(flushedSession)
+              .then(() => syncedConvFingerprintsRef.current.set(flushedSession.id, fp))
+              .catch(() => {});
+          }
+        }
+      }
       activeStreamCancelRef.current = null;
       inFlightSubmitRef.current = false;
       setIsLoading(false);
@@ -2490,6 +2705,7 @@ export default function App() {
     const nextMessages = [...messages, userMsg];
     setInput('');
     setPendingImages([]);
+    playSoundEvent('message_send');
     await streamChatRequest(targetSessionId, targetProjectId, nextMessages);
   };
 
@@ -2951,7 +3167,7 @@ export default function App() {
         setSessions((prev) => {
           const next = addDocumentsToSession(prev, targetId, docs);
           const changed = next.find((s) => s.id === targetId);
-          if (changed && changed.messages.length > 0) {
+          if (hasSyncableSessionData(changed)) {
             syncSessionMutation(changed);
           }
           return next;
@@ -2975,7 +3191,7 @@ export default function App() {
       setSessions((prev) => {
         const next = removeDocumentFromSession(prev, targetId, documentId);
         const changed = next.find((s) => s.id === targetId);
-        if (changed && changed.messages.length > 0) {
+        if (hasSyncableSessionData(changed)) {
           syncSessionMutation(changed);
         }
         return next;
@@ -3071,6 +3287,34 @@ export default function App() {
       setSessions((prev) =>
         prev.map((session) => {
           let touched = false;
+          let nextSessionGenDocs = session.generatedDocuments;
+          let nextSessionGenImgs = session.generatedImages;
+          if (payload.kind === 'document' && session.generatedDocuments?.some((d) => d.id === payload.id)) {
+            touched = true;
+            nextSessionGenDocs = session.generatedDocuments.map((d) =>
+              d.id === payload.id
+                ? {
+                    ...d,
+                    ...(payload.document ?? {}),
+                    title: payload.title,
+                    fileName: payload.fileName,
+                  }
+                : d
+            );
+          }
+          if (payload.kind === 'image' && session.generatedImages?.some((img) => img.id === payload.id)) {
+            touched = true;
+            nextSessionGenImgs = session.generatedImages.map((img) =>
+              img.id === payload.id
+                ? {
+                    ...img,
+                    ...(payload.image ?? {}),
+                    title: payload.title,
+                    fileName: payload.fileName,
+                  }
+                : img
+            );
+          }
           const nextMessages = session.messages.map((msg) => {
             if (payload.kind === 'document' && msg.generatedDocuments?.some((d) => d.id === payload.id)) {
               touched = true;
@@ -3110,6 +3354,8 @@ export default function App() {
           const updatedSession: ChatSession = {
             ...session,
             messages: nextMessages,
+            ...(nextSessionGenDocs ? { generatedDocuments: nextSessionGenDocs } : {}),
+            ...(nextSessionGenImgs ? { generatedImages: nextSessionGenImgs } : {}),
             updatedAt: new Date().toISOString(),
           };
           syncSessionMutation(updatedSession);
@@ -3209,10 +3455,28 @@ export default function App() {
         setPendingImages((prev) => prev.filter((img) => !deletedImageIds.has(img.id)));
       }
 
-      // IMPORTANT: Strip only deleted asset references from messages — NEVER delete any conversation.
+      // IMPORTANT: Strip only deleted asset references from messages & session assets — NEVER delete any conversation.
       setSessions((prev) =>
         prev.map((session) => {
           let touched = false;
+          let nextSessionGenDocs = session.generatedDocuments;
+          let nextSessionGenImgs = session.generatedImages;
+          if (
+            deletedDocIds.size > 0 &&
+            session.generatedDocuments?.some((d) => deletedDocIds.has(d.id))
+          ) {
+            touched = true;
+            const remaining = session.generatedDocuments.filter((d) => !deletedDocIds.has(d.id));
+            nextSessionGenDocs = remaining.length > 0 ? remaining : [];
+          }
+          if (
+            deletedImageIds.size > 0 &&
+            session.generatedImages?.some((img) => deletedImageIds.has(img.id))
+          ) {
+            touched = true;
+            const remaining = session.generatedImages.filter((img) => !deletedImageIds.has(img.id));
+            nextSessionGenImgs = remaining.length > 0 ? remaining : [];
+          }
           const nextMessages = session.messages.map((msg) => {
             const hadDoc =
               deletedDocIds.size > 0 &&
@@ -3245,6 +3509,8 @@ export default function App() {
           const updatedSession: ChatSession = {
             ...session,
             messages: nextMessages,
+            ...(nextSessionGenDocs !== undefined ? { generatedDocuments: nextSessionGenDocs } : {}),
+            ...(nextSessionGenImgs !== undefined ? { generatedImages: nextSessionGenImgs } : {}),
             updatedAt: new Date().toISOString(),
           };
           syncSessionMutation(updatedSession);
@@ -3399,16 +3665,21 @@ export default function App() {
 
             <span
               aria-hidden="true"
-              className="h-4 w-px shrink-0 bg-[#cdd7ec] dark:bg-[#233768]"
+              className="hidden h-4 w-px shrink-0 bg-[#cdd7ec] min-[430px]:inline-block dark:bg-[#233768]"
             />
 
-            <UnifiedStatusBadge status={unifiedHeaderStatus} hideTimeOnXs className="shrink-0" />
+            <UnifiedStatusBadge
+              status={unifiedHeaderStatus}
+              hideTimeOnXs
+              className="hidden shrink-0 min-[430px]:inline-flex"
+            />
           </div>
 
           <div
             data-testid="header-actions"
             className="flex shrink-0 items-center gap-0.5 sm:gap-1"
           >
+            <PWAInstallButton variant="header" className="hidden sm:inline-flex" />
             {/* Quiet utility icons — borderless until hover/active */}
             <button
               type="button"
@@ -3426,7 +3697,7 @@ export default function App() {
               aria-label="Search chats"
               aria-expanded={headerPanel === 'search'}
               title="Search chats"
-              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-9 sm:w-9 ${
                 headerPanel === 'search'
                   ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
                   : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white'
@@ -3478,7 +3749,7 @@ export default function App() {
               aria-label="Open OMNI AI"
               aria-expanded={isAssistantOpen}
               title="OMNI AI"
-              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] ${
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-9 sm:w-9 ${
                 isAssistantOpen
                   ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
                   : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white'
@@ -3487,10 +3758,51 @@ export default function App() {
               <Compass className="h-[17px] w-[17px]" aria-hidden="true" />
             </button>
 
+            {/* Sound & Musical Notes Control */}
+            <button
+              type="button"
+              data-testid="sound-control-btn"
+              onClick={() => {
+                void unlockAudioEngine();
+                setHeaderPanel((prev) => (prev === 'sound' ? null : 'sound'));
+              }}
+              aria-label={soundPrefs.enabled ? 'Sound & notes settings' : 'Sound muted — open settings'}
+              aria-expanded={headerPanel === 'sound'}
+              title={soundPrefs.enabled ? 'Sound & Notes' : 'Sound Muted'}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-all active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-9 sm:w-9 ${
+                headerPanel === 'sound'
+                  ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200'
+                  : soundPrefs.enabled
+                    ? 'text-slate-600 hover:bg-slate-200/60 hover:text-indigo-700 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-sky-300'
+                    : 'text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-white/10 dark:hover:text-slate-200'
+              } ${soundPulseActive ? 'ring-2 ring-indigo-500/45 dark:ring-sky-400/55' : ''}`}
+            >
+              {soundPrefs.enabled ? (
+                <Volume2 className="h-[17px] w-[17px]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="h-[17px] w-[17px]" aria-hidden="true" />
+              )}
+            </button>
+
+            {/* Plugins Hub Button */}
+            <button
+              type="button"
+              data-testid="header-plugins-btn"
+              onClick={() => openPluginsHub('all')}
+              aria-label="Open Plugins Hub"
+              title="Plugins & Audio Integrations"
+              className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-200/60 hover:text-slate-950 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-9 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white ${
+                screenFrame.effectiveWidth >= 1024 ? 'px-2.5' : 'w-8 sm:w-9'
+              }`}
+            >
+              <Plug className="h-[16px] w-[16px] shrink-0 text-indigo-600 dark:text-sky-300" aria-hidden="true" />
+              {screenFrame.effectiveWidth >= 1024 && <span>Plugins</span>}
+            </button>
+
             {/* Clean hairline divider separating utility icons from workspace controls */}
             <span
               aria-hidden="true"
-              className="mx-1 h-4 w-px shrink-0 bg-slate-200/90 sm:mx-1.5 dark:bg-sky-400/18"
+              className="mx-0.5 hidden h-4 w-px shrink-0 bg-slate-200/90 sm:mx-1 sm:block dark:bg-sky-400/18"
             />
 
             <button
@@ -3509,8 +3821,8 @@ export default function App() {
               }}
               aria-label="Open automation dashboard"
               title="Automation Dashboard"
-              className={`relative inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-200/60 hover:text-slate-950 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white ${
-                screenFrame.effectiveWidth >= 1024 ? 'px-2.5' : 'w-9'
+              className={`relative inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-200/60 hover:text-slate-950 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4f46e5] sm:h-9 dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white ${
+                screenFrame.effectiveWidth >= 1024 ? 'px-2.5' : 'w-8 sm:w-9'
               }`}
             >
               <Bot className="h-[17px] w-[17px] shrink-0 text-indigo-600 dark:text-sky-300" aria-hidden="true" />
@@ -3707,6 +4019,18 @@ export default function App() {
               setAuthModalState({ isOpen: true });
             }}
           />
+        )}
+
+        {/* Header Popover: Sound & Notes */}
+        {headerPanel === 'sound' && (
+          <Suspense fallback={null}>
+            <SoundControlPopover
+              prefs={soundPrefs}
+              onChangePrefs={handleChangeSoundPrefs}
+              onOpenPlugins={(tab) => openPluginsHub(tab ?? 'audio')}
+              onClose={() => setHeaderPanel(null)}
+            />
+          </Suspense>
         )}
 
         {/* Header Popover: Persistent Notifications */}
@@ -3925,6 +4249,7 @@ export default function App() {
                   refreshSignal={studioDocsRefreshSignal}
                   externalCreatedDocs={studioDocuments}
                   removedDocIds={removedDocIds}
+                  activeConversationId={isGuestUser ? undefined : activeSessionId}
                   onInspectDocument={(doc) => setInspectedDocument(doc)}
                   onDocumentsCreated={(docs) => {
                     setRemovedDocIds((prev) =>
@@ -3935,7 +4260,20 @@ export default function App() {
                       for (const d of docs) map.set(d.id, d);
                       return [...map.values()];
                     });
+                    if (!isGuestUser && activeSessionId && docs.length > 0) {
+                      setSessions((prev) => {
+                        const next = addGeneratedDocumentsToSession(prev, activeSessionId, docs);
+                        const changed = next.find((s) => s.id === activeSessionId);
+                        if (hasSyncableSessionData(changed)) {
+                          syncSessionMutation(changed);
+                        }
+                        return next;
+                      });
+                    }
+                    setStudioDocsRefreshSignal((n) => n + 1);
                     setCreationsRefreshSignal((n) => n + 1);
+                    playSoundEvent('saved');
+                    void dispatchPluginEvent('saved', `Saved ${docs.length} document(s).`, pluginsRef.current);
                   }}
                   onRenameDocument={(doc, newTitle) =>
                     handleRenameAsset('document', doc.id, newTitle)
@@ -3958,10 +4296,23 @@ export default function App() {
                   quality={imageQuality}
                   onChangeQuality={setImageQuality}
                   initialEditImage={editingSourceImage}
+                  activeConversationId={isGuestUser ? undefined : activeSessionId}
                   onClearInitialEditImage={() => setEditingSourceImage(null)}
                   onImageProduced={(img) => {
                     setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
+                    if (!isGuestUser && activeSessionId) {
+                      setSessions((prev) => {
+                        const next = addGeneratedImagesToSession(prev, activeSessionId, [img]);
+                        const changed = next.find((s) => s.id === activeSessionId);
+                        if (hasSyncableSessionData(changed)) {
+                          syncSessionMutation(changed);
+                        }
+                        return next;
+                      });
+                    }
                     setCreationsRefreshSignal((n) => n + 1);
+                    playSoundEvent('saved');
+                    void dispatchPluginEvent('saved', `Saved generated image: ${img.prompt?.slice(0, 60) || 'image'}.`, pluginsRef.current);
                   }}
                   onRenameImage={(img, newTitle) =>
                     handleRenameAsset('image', img.id, newTitle)
@@ -3988,6 +4339,10 @@ export default function App() {
                   isGuest={isGuestUser}
                   onRequestSignIn={() => openGuestUpgradeAuthScreen('studios', 'register')}
                   onSendToChat={(promptText) => {
+                    if (isGuestUser) {
+                      openGuestConversion('ai_chat');
+                      return;
+                    }
                     setWorkspaceView('chat');
                     setInput(promptText);
                   }}
@@ -4002,6 +4357,10 @@ export default function App() {
                   isGuest={isGuestUser}
                   onRequestSignIn={() => openGuestUpgradeAuthScreen('studios', 'register')}
                   onSendToChat={(promptText) => {
+                    if (isGuestUser) {
+                      openGuestConversion('ai_chat');
+                      return;
+                    }
                     setWorkspaceView('chat');
                     setInput(promptText);
                   }}
@@ -4020,6 +4379,16 @@ export default function App() {
                   onRenamed={applyLocalRenameResult}
                   onImageRegenerated={(img) => {
                     setStudioImages((prev) => [img, ...prev.filter((i) => i.id !== img.id)]);
+                    if (!isGuestUser && activeSessionId) {
+                      setSessions((prev) => {
+                        const next = addGeneratedImagesToSession(prev, activeSessionId, [img]);
+                        const changed = next.find((s) => s.id === activeSessionId);
+                        if (hasSyncableSessionData(changed)) {
+                          syncSessionMutation(changed);
+                        }
+                        return next;
+                      });
+                    }
                     setCreationsRefreshSignal((n) => n + 1);
                   }}
                   onDocumentRegenerated={(doc) => {
@@ -4027,6 +4396,16 @@ export default function App() {
                       doc,
                       ...prev.filter((d) => d.id !== doc.id),
                     ]);
+                    if (!isGuestUser && activeSessionId) {
+                      setSessions((prev) => {
+                        const next = addGeneratedDocumentsToSession(prev, activeSessionId, [doc]);
+                        const changed = next.find((s) => s.id === activeSessionId);
+                        if (hasSyncableSessionData(changed)) {
+                          syncSessionMutation(changed);
+                        }
+                        return next;
+                      });
+                    }
                     setStudioDocsRefreshSignal((n) => n + 1);
                     setCreationsRefreshSignal((n) => n + 1);
                   }}
@@ -4040,11 +4419,31 @@ export default function App() {
               <Suspense fallback={<StudioLoadingFallback label="Opening OMNI ASTRO…" />}>
                 <OmniAstroWorkspace
                   isGuest={isGuestUser}
+                  activeConversationId={isGuestUser ? undefined : activeSessionId}
                   onReturnHome={handleReturnHome}
                   onRequestSignIn={() => openGuestUpgradeAuthScreen('studios', 'register')}
-                  onReportGenerated={() => {
-                    setStudioDocsRefreshSignal((n) => n + 1);
-                    setCreationsRefreshSignal((n) => n + 1);
+                  onReportGenerated={(doc) => {
+                    if (!isGuestUser) {
+                      setRemovedDocIds((prev) => prev.filter((id) => id !== doc.id));
+                      setStudioDocuments((prev) => [
+                        doc,
+                        ...prev.filter((d) => d.id !== doc.id),
+                      ]);
+                      if (activeSessionId) {
+                        setSessions((prev) => {
+                          const next = addGeneratedDocumentsToSession(prev, activeSessionId, [doc]);
+                          const changed = next.find((s) => s.id === activeSessionId);
+                          if (hasSyncableSessionData(changed)) {
+                            syncSessionMutation(changed);
+                          }
+                          return next;
+                        });
+                      }
+                      setStudioDocsRefreshSignal((n) => n + 1);
+                      setCreationsRefreshSignal((n) => n + 1);
+                    }
+                    playSoundEvent('astro_chime');
+                    void dispatchPluginEvent('astro_chime', `OMNI Astro report generated: ${doc.title}`, pluginsRef.current);
                   }}
                 />
               </Suspense>
@@ -4063,6 +4462,8 @@ export default function App() {
                   onReopenProject={handleReopenProject}
                   onOpenProjectHistory={(projectId) => setProjectHistoryId(projectId)}
                   attachedDocuments={activeDocuments}
+                  sessionGeneratedDocuments={activeSession?.generatedDocuments}
+                  sessionGeneratedImages={activeSession?.generatedImages}
                   sessionArtifacts={activeSession?.artifacts}
                   autonomousTasks={dashboardSnapshot?.tasks ?? []}
                   savedCloudArtifactIds={savedCloudArtifactIds}
@@ -4579,6 +4980,7 @@ export default function App() {
           const cb = authModalState.onAuthed;
           setAuthModalState({ isOpen: false });
           cb?.();
+          return undefined;
         }}
         onMfaComplete={async () => {
           await refreshAuthStatus();
@@ -4683,9 +5085,17 @@ export default function App() {
             return [updatedDoc, ...prev];
           });
           setSessions((prev) =>
-            prev.map((s) => ({
-              ...s,
-              messages: s.messages.map((m) => {
+            prev.map((s) => {
+              let touched = false;
+              let nextSessionGenDocs = s.generatedDocuments;
+              if (s.generatedDocuments?.some((d) => d.id === updatedDoc.id || (updatedDoc.groupId && d.groupId === updatedDoc.groupId))) {
+                touched = true;
+                nextSessionGenDocs =
+                  mode === 'append'
+                    ? [...s.generatedDocuments.filter((d) => d.id !== updatedDoc.id), updatedDoc]
+                    : s.generatedDocuments.map((d) => (d.id === updatedDoc.id ? updatedDoc : d));
+              }
+              const nextMessages = s.messages.map((m) => {
                 if (!m.generatedDocuments || m.generatedDocuments.length === 0) return m;
                 const hasMatch = m.generatedDocuments.some(
                   (d) =>
@@ -4693,6 +5103,7 @@ export default function App() {
                     (updatedDoc.groupId && d.groupId === updatedDoc.groupId)
                 );
                 if (!hasMatch) return m;
+                touched = true;
                 if (mode === 'append') {
                   const filtered = m.generatedDocuments.filter((d) => d.id !== updatedDoc.id);
                   return {
@@ -4706,8 +5117,17 @@ export default function App() {
                     d.id === updatedDoc.id ? updatedDoc : d
                   ),
                 };
-              }),
-            }))
+              });
+              if (!touched) return s;
+              const updated: ChatSession = {
+                ...s,
+                messages: nextMessages,
+                ...(nextSessionGenDocs ? { generatedDocuments: nextSessionGenDocs } : {}),
+                updatedAt: new Date().toISOString(),
+              };
+              syncSessionMutation(updated);
+              return updated;
+            })
           );
         }}
         onNotify={(tone, msg) => showNotice(tone, msg)}
@@ -4852,6 +5272,20 @@ export default function App() {
       />
       </Suspense>
       )}
+      {isPluginsModalOpen && (
+        <Suspense fallback={null}>
+          <PluginsHubModal
+            isOpen={isPluginsModalOpen}
+            initialTab={pluginsInitialTab}
+            plugins={plugins}
+            soundPrefs={soundPrefs}
+            onUpdatePlugins={handleUpdatePlugins}
+            onUpdateSoundPrefs={handleChangeSoundPrefs}
+            onClose={() => setIsPluginsModalOpen(false)}
+            onNotify={(tone, message) => showNotice(tone, message)}
+          />
+        </Suspense>
+      )}
       <OmniAssistantWidget
         context={
           (isDashboardOpen
@@ -4864,6 +5298,7 @@ export default function App() {
         isOpen={isAssistantOpen}
         onOpenChange={setIsAssistantOpen}
       />
+      <OfflineIndicator />
     </div>
   );
 
@@ -4949,6 +5384,7 @@ export default function App() {
           onOpenChange={setIsAssistantOpen}
           showFloatingButton
         />
+        <OfflineIndicator />
       </>
     );
   }

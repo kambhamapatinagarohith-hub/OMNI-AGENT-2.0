@@ -80,7 +80,6 @@ import {
 import { extractOfficeTextFromBuffer } from './src/lib/officeExtract.ts';
 import {
   buildCompactSystemInstruction,
-  buildSystemInstruction,
   buildVoiceSystemInstruction,
   resolveAllowedModel,
   resolveChatbotRole,
@@ -138,6 +137,7 @@ import {
   type GroundingSource,
   type ThinkingDepthName,
 } from './src/lib/intelligenceEngine.ts';
+import { sharedSystemsReasoningCache } from './src/lib/systemsReasoningEngine.ts';
 import { normalizeActorOwnerEmail } from './src/lib/acprs.ts';
 import {
   buildExecutionLadder,
@@ -174,7 +174,6 @@ import {
   createNewDocumentVersion,
   formatRagContextForPrompt,
   retrieveKnowledgeHybrid,
-  toChatSourceCitations,
   type ChatSourceCitation,
   type KnowledgeDocStatus,
   type KnowledgeMetadata,
@@ -219,7 +218,6 @@ import {
   isGuestRole,
   type GuestConversionDecision,
   type GuestConversionReason,
-  type GuestUsageSummary,
   type OmniCapability,
 } from './src/lib/guestAccess.ts';
 import {
@@ -314,11 +312,14 @@ import {
   validateImageUploadPayload,
 } from './src/lib/imageService.ts';
 import { CreationsManager } from './src/lib/creationsManager.ts';
-import type {
-  CreationDeleteItemInput,
-  CreationKind,
-  CreationsFilterCategory,
-  CreationsSortMode,
+import {
+  normalizeSourceStudio,
+  type AssetSourceStudio,
+  type CreationDeleteItemInput,
+  type CreationKind,
+  type CreationsDateFilter,
+  type CreationsFilterCategory,
+  type CreationsSortMode,
 } from './src/lib/creationsShared.ts';
 import type { ChatImageAttachment } from './src/types/chat.ts';
 import {
@@ -963,6 +964,7 @@ async function executeToolCall(
           contextExcerpt: state.contextExcerpt,
           embeddedVisuals: embeddedVisuals.length > 0 ? embeddedVisuals : undefined,
           conversationId: state.conversationId,
+          sourceStudio: 'ai_chat',
           owner: state.owner,
         });
         state.generatedDocuments.push(...generated.documents);
@@ -1052,6 +1054,7 @@ async function executeToolCall(
             aspectRatio: '16:9',
             quality: 'hd',
             source: 'generated',
+            sourceStudio: 'ai_chat',
             conversationId: state.conversationId ?? targetDoc.conversationId,
           });
           state.generatedImages.push(savedImage.attachment);
@@ -1074,6 +1077,7 @@ async function executeToolCall(
             instruction: rawInstruction,
             targetFormat: targetFormat ?? targetDoc.format,
             attachVisuals: [attachVisual],
+            sourceStudio: 'ai_chat',
             conversationId: state.conversationId ?? targetDoc.conversationId,
           });
           if (!actionRes.ok) {
@@ -1117,6 +1121,7 @@ async function executeToolCall(
           action: safeAction,
           instruction: rawInstruction,
           targetFormat,
+          sourceStudio: 'ai_chat',
           conversationId: state.conversationId ?? targetDoc.conversationId,
         });
         if (!actionRes.ok) {
@@ -1180,6 +1185,7 @@ async function executeToolCall(
             aspectRatio,
             quality,
             source: 'generated',
+            sourceStudio: 'ai_chat',
             conversationId: state.conversationId,
           });
           state.generatedImages.push(saved.attachment);
@@ -1286,6 +1292,7 @@ async function executeToolCall(
             aspectRatio,
             quality,
             source: 'edited',
+            sourceStudio: 'ai_chat',
             revisedFromId: owned.entry.id,
             conversationId: state.conversationId ?? owned.entry.conversationId,
           });
@@ -2095,7 +2102,11 @@ async function startServer() {
     return activeProviderProbePromise;
   };
 
-  const orchestrator = new AutonomousOrchestrator(workspaceStore, broadcastWsEvent);
+  const orchestrator = new AutonomousOrchestrator(
+    workspaceStore,
+    broadcastWsEvent,
+    documentStore
+  );
   const backgroundWorker = new BackgroundAutomationEngine(
     workspaceStore,
     orchestrator,
@@ -5104,14 +5115,18 @@ async function startServer() {
       userQuestion: body.userQuestion,
     });
 
-    // Fast primary Google Gemini provider ladder with strict timeout and zero PII logging
-    const candidates: string[] = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+    // High-speed deep astrologer ladder (measured live: 3.5-flash-lite MEDIUM ~4.9s, LOW ~1.4s; avoids 503 stalls)
+    const candidates: Array<{ model: string; thinking: ThinkingLevel; timeoutMs: number; maxTokens: number }> = [
+      { model: 'gemini-3.5-flash-lite', thinking: ThinkingLevel.MEDIUM, timeoutMs: 18_000, maxTokens: 3600 },
+      { model: 'gemini-3.5-flash-lite', thinking: ThinkingLevel.LOW, timeoutMs: 12_000, maxTokens: 3200 },
+      { model: 'gemini-helium', thinking: ThinkingLevel.LOW, timeoutMs: 14_000, maxTokens: 3200 },
+    ];
     let text = '';
-    let modelUsed: string = candidates[0];
+    let modelUsed: string = candidates[0].model;
     let fallbackUsed = false;
 
     for (let i = 0; i < candidates.length; i += 1) {
-      const candidate = candidates[i];
+      const { model: candidate, thinking, timeoutMs, maxTokens } = candidates[i];
       try {
         const ai = createGeminiClient();
         const resp = await withTimedAttempt(
@@ -5119,12 +5134,11 @@ async function startServer() {
             model: candidate,
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             config: {
-              temperature: 0.45,
-              maxOutputTokens: 1600,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              maxOutputTokens: maxTokens,
+              thinkingConfig: { thinkingLevel: thinking },
             },
           }),
-          12_000,
+          timeoutMs,
           candidate
         );
         const extracted = resp?.text?.trim();
@@ -5170,6 +5184,8 @@ async function startServer() {
       title?: string;
       format?: 'md' | 'pdf' | 'docx' | 'html' | 'txt';
       markdownContent?: string;
+      conversationId?: unknown;
+      idempotencyKey?: unknown;
     };
     const title = (typeof body.title === 'string' && body.title.trim()
       ? body.title.trim()
@@ -5217,15 +5233,19 @@ async function startServer() {
         groupId: `astro_${Date.now().toString(36)}`,
         sourcePrompt: `[OMNI ASTRO REPORT] ${title}`,
         sourceStudio: 'document_studio',
+        conversationId:
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim().slice(0, 80)
+            : undefined,
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim().slice(0, 120)
+            : undefined,
       });
       res.status(201).json({
         document: {
-          id: saved.id,
-          title: saved.title,
-          fileName: saved.fileName,
-          format: saved.format,
+          ...saved,
           downloadUrl: `/api/astro/report/${encodeURIComponent(saved.id)}/download`,
-          sizeBytes: saved.sizeBytes,
         },
       });
     } catch {
@@ -9368,6 +9388,11 @@ async function startServer() {
       const detectedDomain = detectEnterpriseDomain(latestPrompt);
       const frameworkDetection = detectEnterpriseFrameworks(latestPrompt);
       const frameworkDirective = buildEnterpriseFrameworkDirective(frameworkDetection);
+      const systemsReasoning = sharedSystemsReasoningCache.analyze(latestPrompt, {
+        hasDocuments: attachedDocs.length > 0,
+        roleId: selectedRole.id,
+        skipFastGreeting: true,
+      });
       const callerEmail = (req as AuthedRequest).workspaceUser?.email ?? '';
       const toneAnalysis = analyzeConversationalTone(latestPrompt);
       const personalityDirective = buildPersonalityDirective(toneAnalysis);
@@ -9397,13 +9422,16 @@ async function startServer() {
         hasDocuments: attachedDocs.length > 0,
         messageCount: contents.length,
         thinkingMode: requestedThinkingMode,
+        isSystemsReasoningHeavy: systemsReasoning.isReasoningHeavy,
       }).complexity;
-      const isSmallGeneral = isSmallGeneralMessage(latestPrompt, {
-        hasDocuments: attachedDocs.length > 0,
-        isCrossPlatform: specialistDecision.isCrossPlatform,
-        isDeliverableRequest: preClass.signals.isDeliverableRequest,
-        thinkingMode: requestedThinkingMode,
-      });
+      const isSmallGeneral =
+        !systemsReasoning.isReasoningHeavy &&
+        isSmallGeneralMessage(latestPrompt, {
+          hasDocuments: attachedDocs.length > 0,
+          isCrossPlatform: specialistDecision.isCrossPlatform,
+          isDeliverableRequest: preClass.signals.isDeliverableRequest,
+          thinkingMode: requestedThinkingMode,
+        });
       const plannedStartModel: AllowedModelId = isGuestChat
         ? 'gemini-3.5-flash-lite'
         : resolveOptimalModelForAutoMode({
@@ -9419,6 +9447,7 @@ async function startServer() {
               sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
             isRequestedModelInCooldown: sharedModelCooldowns.isInCooldown(initialRequestedModel),
             isSmallGeneral,
+            isSystemsReasoningHeavy: systemsReasoning.isReasoningHeavy,
           });
       activeModel = plannedStartModel;
 
@@ -9551,6 +9580,7 @@ async function startServer() {
       const rawDomainAndFrameworkDirective = [
         detectedDomain.directive,
         frameworkDirective,
+        systemsReasoning.directive,
         personalityDirective,
       ]
         .filter(Boolean)
@@ -9582,6 +9612,7 @@ async function startServer() {
         hasDocuments: attachedDocs.length > 0,
         messageCount: contents.length,
         thinkingMode: requestedThinkingMode,
+        isSystemsReasoningHeavy: systemsReasoning.isReasoningHeavy,
       });
       if (requestedThinkingMode === 'auto') {
         thinkingPlan = isSmallGeneral && activeModel === 'gemini-3.5-flash-lite'
@@ -10644,6 +10675,11 @@ async function startServer() {
     const detectedDomain = detectEnterpriseDomain(latestPrompt);
     const frameworkDetection = detectEnterpriseFrameworks(latestPrompt);
     const frameworkDirective = buildEnterpriseFrameworkDirective(frameworkDetection);
+    const streamSystemsReasoning = sharedSystemsReasoningCache.analyze(latestPrompt, {
+      hasDocuments: attachedDocs.length > 0,
+      roleId: selectedRole.id,
+      skipFastGreeting: true,
+    });
     const streamCallerEmail = (params.callerActor ?? '').split('#')[0].trim().toLowerCase();
     const streamToneAnalysis = analyzeConversationalTone(latestPrompt);
     const streamPersonalityDirective = buildPersonalityDirective(streamToneAnalysis);
@@ -10672,13 +10708,16 @@ async function startServer() {
       hasDocuments: attachedDocs.length > 0,
       messageCount: contents.length,
       thinkingMode: requestedThinkingMode,
+      isSystemsReasoningHeavy: streamSystemsReasoning.isReasoningHeavy,
     }).complexity;
-    const streamIsSmallGeneral = isSmallGeneralMessage(latestPrompt, {
-      hasDocuments: attachedDocs.length > 0,
-      isCrossPlatform: specialistDecision.isCrossPlatform,
-      isDeliverableRequest: streamPreClass.signals.isDeliverableRequest,
-      thinkingMode: requestedThinkingMode,
-    });
+    const streamIsSmallGeneral =
+      !streamSystemsReasoning.isReasoningHeavy &&
+      isSmallGeneralMessage(latestPrompt, {
+        hasDocuments: attachedDocs.length > 0,
+        isCrossPlatform: specialistDecision.isCrossPlatform,
+        isDeliverableRequest: streamPreClass.signals.isDeliverableRequest,
+        thinkingMode: requestedThinkingMode,
+      });
     const plannedStreamStartModel: AllowedModelId = params.isGuest
       ? 'gemini-3.5-flash-lite'
       : resolveOptimalModelForAutoMode({
@@ -10694,6 +10733,7 @@ async function startServer() {
             sharedModelCircuitBreakers.get('gemini-3.5-flash-lite')?.getSnapshot().state === 'open',
           isRequestedModelInCooldown: sharedModelCooldowns.isInCooldown(initialRequestedModel),
           isSmallGeneral: streamIsSmallGeneral,
+          isSystemsReasoningHeavy: streamSystemsReasoning.isReasoningHeavy,
         });
     activeModel = plannedStreamStartModel;
 
@@ -10730,6 +10770,7 @@ async function startServer() {
     const streamCombinedDomainDirective = [
       detectedDomain.directive,
       frameworkDirective,
+      streamSystemsReasoning.directive,
       streamPersonalityDirective,
     ]
       .filter(Boolean)
@@ -10760,6 +10801,7 @@ async function startServer() {
       hasDocuments: attachedDocs.length > 0,
       messageCount: contents.length,
       thinkingMode: requestedThinkingMode,
+      isSystemsReasoningHeavy: streamSystemsReasoning.isReasoningHeavy,
     });
     if (requestedThinkingMode === 'auto') {
       thinkingPlan = streamIsSmallGeneral && activeModel === 'gemini-3.5-flash-lite'
@@ -12598,6 +12640,8 @@ async function startServer() {
       mimeType?: unknown;
       fileName?: unknown;
       conversationId?: unknown;
+      sourceStudio?: unknown;
+      idempotencyKey?: unknown;
     };
     const validated = validateImageUploadPayload({
       base64Data: typeof body.base64Data === 'string' ? body.base64Data : '',
@@ -12623,6 +12667,11 @@ async function startServer() {
       tenantId: normalizeTenantId(user.tenantId),
       fileName: typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 120) : undefined,
       source: 'uploaded',
+      sourceStudio: normalizeSourceStudio(body.sourceStudio, 'image_studio'),
+      idempotencyKey:
+        typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+          ? body.idempotencyKey.trim().slice(0, 120)
+          : undefined,
       conversationId:
         typeof body.conversationId === 'string' && body.conversationId.trim()
           ? body.conversationId.trim().slice(0, 80)
@@ -12697,6 +12746,8 @@ async function startServer() {
       aspectRatio?: unknown;
       quality?: unknown;
       conversationId?: unknown;
+      sourceStudio?: unknown;
+      idempotencyKey?: unknown;
     };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt || prompt.length < 3 || prompt.length > 2000) {
@@ -12765,6 +12816,11 @@ async function startServer() {
         aspectRatio,
         quality,
         source: 'generated',
+        sourceStudio: normalizeSourceStudio(body.sourceStudio, 'image_studio'),
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim().slice(0, 120)
+            : undefined,
         conversationId:
           typeof body.conversationId === 'string' && body.conversationId.trim()
             ? body.conversationId.trim().slice(0, 80)
@@ -12824,6 +12880,8 @@ async function startServer() {
       aspectRatio?: unknown;
       quality?: unknown;
       conversationId?: unknown;
+      sourceStudio?: unknown;
+      idempotencyKey?: unknown;
     };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt || prompt.length < 3 || prompt.length > 2000) {
@@ -12932,6 +12990,11 @@ async function startServer() {
         aspectRatio,
         quality,
         source: 'edited',
+        sourceStudio: normalizeSourceStudio(body.sourceStudio, 'image_studio'),
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim().slice(0, 120)
+            : undefined,
         revisedFromId,
         conversationId:
           typeof body.conversationId === 'string' && body.conversationId.trim()
@@ -13004,6 +13067,8 @@ async function startServer() {
       aspectRatio?: unknown;
       quality?: unknown;
       conversationId?: unknown;
+      sourceStudio?: unknown;
+      idempotencyKey?: unknown;
     };
     const sourceMediaId =
       typeof body.sourceMediaId === 'string' ? body.sourceMediaId.trim() : '';
@@ -13076,6 +13141,14 @@ async function startServer() {
         aspectRatio,
         quality,
         source: 'generated',
+        sourceStudio: normalizeSourceStudio(
+          body.sourceStudio,
+          owned.entry.sourceStudio ?? 'image_studio'
+        ),
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim().slice(0, 120)
+            : undefined,
         revisedFromId: owned.entry.id,
         conversationId:
           typeof body.conversationId === 'string' && body.conversationId.trim()
@@ -13152,6 +13225,8 @@ async function startServer() {
       title?: unknown;
       contextExcerpt?: unknown;
       conversationId?: unknown;
+      sourceStudio?: unknown;
+      idempotencyKey?: unknown;
     };
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
     if (prompt.length < 3 || prompt.length > 8000) {
@@ -13223,6 +13298,11 @@ async function startServer() {
         conversationId:
           typeof body.conversationId === 'string' && body.conversationId.trim()
             ? body.conversationId.trim().slice(0, 80)
+            : undefined,
+        sourceStudio: normalizeSourceStudio(body.sourceStudio, 'document_studio'),
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim().slice(0, 120)
             : undefined,
         owner,
       });
@@ -13356,6 +13436,9 @@ async function startServer() {
       action?: unknown;
       instruction?: unknown;
       targetFormat?: unknown;
+      conversationId?: unknown;
+      sourceStudio?: unknown;
+      idempotencyKey?: unknown;
     };
     const action =
       body.action === 'edit' ||
@@ -13420,6 +13503,18 @@ async function startServer() {
         action,
         instruction: typeof body.instruction === 'string' ? body.instruction.trim() : undefined,
         targetFormat,
+        conversationId:
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim().slice(0, 80)
+            : undefined,
+        sourceStudio:
+          typeof body.sourceStudio === 'string' && body.sourceStudio.trim()
+            ? normalizeSourceStudio(body.sourceStudio, 'document_studio')
+            : undefined,
+        idempotencyKey:
+          typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim().slice(0, 120)
+            : undefined,
       });
       if (!result.ok) {
         if (isGuest && guestTurnConsumed) {
@@ -13470,6 +13565,14 @@ async function startServer() {
     const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'newest';
     const sort: CreationsSortMode =
       rawSort === 'oldest' || rawSort === 'name' || rawSort === 'size' ? rawSort : 'newest';
+    const rawDateFilter =
+      typeof req.query.dateFilter === 'string' ? req.query.dateFilter.trim() : 'all';
+    const dateFilter: CreationsDateFilter =
+      rawDateFilter === 'today' ||
+      rawDateFilter === 'last_7_days' ||
+      rawDateFilter === 'last_30_days'
+        ? rawDateFilter
+        : 'all';
     const rawLimit = Number(req.query.limit ?? 240);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(300, Math.round(rawLimit))) : 240;
 
@@ -13484,12 +13587,123 @@ async function startServer() {
         category,
         query: typeof req.query.query === 'string' ? req.query.query : undefined,
         format: typeof req.query.format === 'string' ? req.query.format : undefined,
+        dateFilter,
         sort,
         limit,
       }
     );
     res.json(payload);
   });
+
+  app.post(
+    '/api/creations/persist',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
+      const authed = req as AuthedRequest;
+      const user = authed.workspaceUser;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const body = (req.body ?? {}) as {
+        kind?: unknown;
+        assetId?: unknown;
+        idempotencyKey?: unknown;
+        sourceStudio?: unknown;
+        conversationId?: unknown;
+        title?: unknown;
+        format?: unknown;
+        category?: unknown;
+        sourcePrompt?: unknown;
+        fallbackTextContent?: unknown;
+        fallbackSvgOrBase64?: unknown;
+        fallbackMimeType?: unknown;
+        aspectRatio?: unknown;
+        quality?: unknown;
+      };
+      const kind = body.kind === 'document' || body.kind === 'image' ? body.kind : null;
+      if (!kind) {
+        res.status(400).json({ error: 'Invalid creation kind.' });
+        return;
+      }
+      const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+      const owner = resolveDocumentOwnerContext({
+        userId: user.id ?? user.email,
+        email: user.email ?? '',
+        isGuest,
+        identityClass: user.identityClass,
+        tenantId: user.tenantId,
+      });
+      try {
+        const outcome = creationsManager.verifyAndPersistCreation({
+          requester: {
+            requesterId: user.id ?? user.email,
+            requesterEmail: user.email ?? '',
+            isGuest,
+            guestSessionId: authed.workspaceSessionId,
+          },
+          owner,
+          kind,
+          assetId:
+            typeof body.assetId === 'string' && body.assetId.trim()
+              ? body.assetId.trim().slice(0, 100)
+              : undefined,
+          idempotencyKey:
+            typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+              ? body.idempotencyKey.trim().slice(0, 120)
+              : undefined,
+          sourceStudio: normalizeSourceStudio(
+            body.sourceStudio,
+            kind === 'document' ? 'document_studio' : 'image_studio'
+          ) as AssetSourceStudio,
+          conversationId:
+            typeof body.conversationId === 'string' && body.conversationId.trim()
+              ? body.conversationId.trim().slice(0, 80)
+              : undefined,
+          title: typeof body.title === 'string' ? body.title.trim().slice(0, 120) : undefined,
+          format: typeof body.format === 'string' ? body.format.trim().slice(0, 16) : undefined,
+          category:
+            typeof body.category === 'string' && body.category.trim()
+              ? (body.category.trim() as DocumentCategory)
+              : undefined,
+          sourcePrompt:
+            typeof body.sourcePrompt === 'string' ? body.sourcePrompt.slice(0, 2000) : undefined,
+          fallbackTextContent:
+            typeof body.fallbackTextContent === 'string'
+              ? body.fallbackTextContent.slice(0, 64_000)
+              : undefined,
+          fallbackSvgOrBase64:
+            typeof body.fallbackSvgOrBase64 === 'string'
+              ? body.fallbackSvgOrBase64.slice(0, 12_000_000)
+              : undefined,
+          fallbackMimeType:
+            typeof body.fallbackMimeType === 'string'
+              ? body.fallbackMimeType.trim().slice(0, 64)
+              : undefined,
+          aspectRatio: typeof body.aspectRatio === 'string' ? body.aspectRatio : undefined,
+          quality: typeof body.quality === 'string' ? body.quality : undefined,
+        });
+        if (!outcome.ok) {
+          res.status(outcome.status).json({ error: outcome.error });
+          return;
+        }
+        res.status(outcome.deduplicated ? 200 : 201).json({
+          ok: true,
+          creation: outcome.creation,
+          deduplicated: outcome.deduplicated,
+          verified: outcome.verified,
+        });
+      } catch (err) {
+        res.status(500).json({
+          error:
+            err instanceof Error && err.message
+              ? err.message
+              : 'Could not verify and persist creation.',
+        });
+      }
+    }
+  );
 
   app.patch(
     '/api/creations/:kind/:id/rename',
@@ -13663,6 +13877,38 @@ async function startServer() {
     isAllowedOrigin: isAllowedWebSocketOrigin,
   });
 
+  // Serve PWA service worker & manifest with compliant headers in both dev and prod
+  app.get('/sw.js', (_req: Request, res: Response) => {
+    const candidates = [
+      path.resolve(__dirname, 'public', 'sw.js'),
+      path.resolve(__dirname, 'dist', 'sw.js'),
+    ];
+    const swPath = candidates.find((p) => fs.existsSync(p));
+    if (!swPath) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.sendFile(swPath);
+  });
+
+  app.get('/site.webmanifest', (_req: Request, res: Response) => {
+    const candidates = [
+      path.resolve(__dirname, 'public', 'site.webmanifest'),
+      path.resolve(__dirname, 'dist', 'site.webmanifest'),
+    ];
+    const manifestPath = candidates.find((p) => fs.existsSync(p));
+    if (!manifestPath) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(manifestPath);
+  });
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -13787,7 +14033,6 @@ async function startServer() {
   });
 
   chatWss.on('connection', (clientWs: WebSocket, request: http.IncomingMessage) => {
-    const clientIp = getWsClientIp(request);
     const upgradeAuthHeader =
       typeof request.headers.authorization === 'string' ? request.headers.authorization : '';
     const upgradeToken = upgradeAuthHeader.startsWith('Bearer ')

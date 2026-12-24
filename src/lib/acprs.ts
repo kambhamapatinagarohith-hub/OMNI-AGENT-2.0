@@ -59,6 +59,8 @@ export interface PersistedConversationRecord {
   executionState: ConversationExecutionState;
   agentActivities: ConversationAgentActivity[];
   attachedDocuments?: AttachedDocument[];
+  generatedDocuments?: GeneratedDocumentRecord[];
+  generatedImages?: ChatImageAttachment[];
   artifacts: ConversationArtifactRef[];
   diagnosticError?: string;
   recoveredFromRestart?: boolean;
@@ -391,6 +393,29 @@ function sanitizeChatImages(raw: unknown): ChatImageAttachment[] | undefined {
         : {}),
       source:
         img.source === 'generated' || img.source === 'edited' ? img.source : 'uploaded',
+      ...(img.sourceStudio === 'ai_chat' ||
+      img.sourceStudio === 'document_studio' ||
+      img.sourceStudio === 'image_studio'
+        ? { sourceStudio: img.sourceStudio }
+        : {}),
+      ...(img.saveStatus === 'saving' ||
+      img.saveStatus === 'saved' ||
+      img.saveStatus === 'pending' ||
+      img.saveStatus === 'failed'
+        ? { saveStatus: img.saveStatus }
+        : {}),
+      ...(typeof img.version === 'number' && Number.isFinite(img.version)
+        ? { version: img.version }
+        : {}),
+      ...(typeof img.versionId === 'string' && img.versionId.trim()
+        ? { versionId: img.versionId.trim().slice(0, 32) }
+        : {}),
+      ...(typeof img.storageReference === 'string' && img.storageReference.trim()
+        ? { storageReference: img.storageReference.trim().slice(0, 120) }
+        : {}),
+      ...(typeof img.idempotencyKey === 'string' && img.idempotencyKey.trim()
+        ? { idempotencyKey: img.idempotencyKey.trim().slice(0, 120) }
+        : {}),
       ...(typeof img.revisedFromId === 'string' && img.revisedFromId.trim()
         ? { revisedFromId: img.revisedFromId.trim().slice(0, 80) }
         : {}),
@@ -402,9 +427,13 @@ function sanitizeChatImages(raw: unknown): ChatImageAttachment[] | undefined {
         ? { updatedAt: toIsoSafe(img.updatedAt, new Date().toISOString()) }
         : {}),
     });
-    if (out.length >= 6) break;
+    if (out.length >= 24) break;
   }
   return out.length > 0 ? out : undefined;
+}
+
+function isAllowedGeneratedDocUrl(url: string): boolean {
+  return url.startsWith('/api/documents/') || url.startsWith('/api/astro/report/');
 }
 
 function sanitizeChatGeneratedDocs(raw: unknown): GeneratedDocumentRecord[] | undefined {
@@ -417,7 +446,7 @@ function sanitizeChatGeneratedDocs(raw: unknown): GeneratedDocumentRecord[] | un
     const fileName = typeof d.fileName === 'string' ? d.fileName.trim().slice(0, 140) : '';
     const downloadUrl = typeof d.downloadUrl === 'string' ? d.downloadUrl.trim().slice(0, 220) : '';
     const previewUrl = typeof d.previewUrl === 'string' ? d.previewUrl.trim().slice(0, 220) : '';
-    if (!id || !fileName || !isUniversalDocumentFormat(d.format) || !downloadUrl.startsWith('/api/documents/')) {
+    if (!id || !fileName || !isUniversalDocumentFormat(d.format) || !isAllowedGeneratedDocUrl(downloadUrl)) {
       continue;
     }
     out.push({
@@ -432,16 +461,31 @@ function sanitizeChatGeneratedDocs(raw: unknown): GeneratedDocumentRecord[] | un
       verified: Boolean(d.verified),
       verificationSummary: typeof d.verificationSummary === 'string' ? d.verificationSummary.slice(0, 240) : '',
       downloadUrl,
-      previewUrl: previewUrl.startsWith('/api/documents/') ? previewUrl : `/api/documents/${id}/preview`,
+      previewUrl: isAllowedGeneratedDocUrl(previewUrl) ? previewUrl : `/api/documents/${encodeURIComponent(id)}/preview`,
       ...(typeof d.groupId === 'string' && d.groupId.trim() ? { groupId: d.groupId.trim().slice(0, 80) } : {}),
       ...(typeof d.version === 'number' && Number.isFinite(d.version) ? { version: d.version } : {}),
+      ...(typeof d.versionId === 'string' && d.versionId.trim() ? { versionId: d.versionId.trim().slice(0, 32) } : {}),
       ...(typeof d.variantLabel === 'string' && d.variantLabel.trim() ? { variantLabel: d.variantLabel.trim().slice(0, 60) } : {}),
       ...(typeof d.sourcePrompt === 'string' && d.sourcePrompt.trim() ? { sourcePrompt: d.sourcePrompt.trim().slice(0, 500) } : {}),
       ...(typeof d.summary === 'string' && d.summary.trim() ? { summary: d.summary.trim().slice(0, 500) } : {}),
+      ...(typeof d.conversationId === 'string' && d.conversationId.trim() ? { conversationId: d.conversationId.trim().slice(0, 80) } : {}),
+      ...(d.sourceStudio === 'ai_chat' || d.sourceStudio === 'document_studio' || d.sourceStudio === 'image_studio'
+        ? { sourceStudio: d.sourceStudio }
+        : {}),
+      ...(d.saveStatus === 'saving' || d.saveStatus === 'saved' || d.saveStatus === 'pending' || d.saveStatus === 'failed'
+        ? { saveStatus: d.saveStatus }
+        : {}),
+      ...(typeof d.storageReference === 'string' && d.storageReference.trim()
+        ? { storageReference: d.storageReference.trim().slice(0, 120) }
+        : {}),
+      ...(typeof d.idempotencyKey === 'string' && d.idempotencyKey.trim()
+        ? { idempotencyKey: d.idempotencyKey.trim().slice(0, 120) }
+        : {}),
+      ...(typeof d.hasEmbeddedVisuals === 'boolean' ? { hasEmbeddedVisuals: d.hasEmbeddedVisuals } : {}),
       createdAt: toIsoSafe(d.createdAt, new Date().toISOString()),
       ...(typeof d.updatedAt === 'string' && d.updatedAt.trim() ? { updatedAt: toIsoSafe(d.updatedAt, new Date().toISOString()) } : {}),
     });
-    if (out.length >= 10) break;
+    if (out.length >= 40) break;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -660,6 +704,16 @@ export function sanitizeIncomingConversation(params: {
       : params.existing?.attachedDocuments
         ? { attachedDocuments: params.existing.attachedDocuments }
         : {}),
+    ...(Array.isArray(src.generatedDocuments)
+      ? { generatedDocuments: sanitizeChatGeneratedDocs(src.generatedDocuments) ?? [] }
+      : params.existing?.generatedDocuments
+        ? { generatedDocuments: params.existing.generatedDocuments }
+        : {}),
+    ...(Array.isArray(src.generatedImages)
+      ? { generatedImages: sanitizeChatImages(src.generatedImages) ?? [] }
+      : params.existing?.generatedImages
+        ? { generatedImages: params.existing.generatedImages }
+        : {}),
     artifacts: Array.isArray(src.artifacts)
       ? src.artifacts.slice(0, 30)
       : params.existing?.artifacts ?? [],
@@ -722,6 +776,8 @@ export function toClientChatSession(record: PersistedConversationRecord): ChatSe
     executionState: record.executionState,
     ...(record.agentActivities?.length ? { agentActivities: record.agentActivities } : {}),
     ...(record.attachedDocuments?.length ? { attachedDocuments: record.attachedDocuments } : {}),
+    ...(record.generatedDocuments?.length ? { generatedDocuments: record.generatedDocuments } : {}),
+    ...(record.generatedImages?.length ? { generatedImages: record.generatedImages } : {}),
     artifacts: record.artifacts,
     diagnosticError: record.diagnosticError,
     completedAt: record.completedAt,
@@ -827,6 +883,16 @@ export function mergeClientAndServerConversations(
       remoteIsNewer ? existing.attachedDocuments : remoteSession.attachedDocuments,
       true
     );
+    const mergedSessionGenDocs = mergeAssetsSafe(
+      remoteIsNewer ? remoteSession.generatedDocuments : existing.generatedDocuments,
+      remoteIsNewer ? existing.generatedDocuments : remoteSession.generatedDocuments,
+      true
+    );
+    const mergedSessionGenImages = mergeAssetsSafe(
+      remoteIsNewer ? remoteSession.generatedImages : existing.generatedImages,
+      remoteIsNewer ? existing.generatedImages : remoteSession.generatedImages,
+      true
+    );
     const mergedArtifacts = mergeAssetsSafe(
       remoteIsNewer ? remoteSession.artifacts : existing.artifacts,
       remoteIsNewer ? existing.artifacts : remoteSession.artifacts,
@@ -842,6 +908,8 @@ export function mergeClientAndServerConversations(
       title: remoteIsNewer || isAutonomous ? remoteSession.title : existing.title,
       messages: chosenMessages,
       ...(mergedSessionDocs ? { attachedDocuments: mergedSessionDocs } : {}),
+      ...(mergedSessionGenDocs ? { generatedDocuments: mergedSessionGenDocs } : {}),
+      ...(mergedSessionGenImages ? { generatedImages: mergedSessionGenImages } : {}),
       ...(mergedArtifacts ? { artifacts: mergedArtifacts } : {}),
       pinned: remoteIsNewer ? remoteSession.pinned : existing.pinned,
       projectId: remoteIsNewer ? remoteSession.projectId : existing.projectId,

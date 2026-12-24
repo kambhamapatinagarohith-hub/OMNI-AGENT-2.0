@@ -45,6 +45,8 @@ export interface ChatSession {
   executionState?: 'idle' | 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'interrupted';
   agentActivities?: ChatSessionAgentActivity[];
   attachedDocuments?: AttachedDocument[];
+  generatedDocuments?: GeneratedDocumentRecord[];
+  generatedImages?: ChatImageAttachment[];
   artifacts?: ChatSessionArtifactRef[];
   diagnosticError?: string;
   completedAt?: string;
@@ -225,6 +227,48 @@ export function removeDocumentFromSession(
   });
 }
 
+export function addGeneratedDocumentsToSession(
+  sessions: ChatSession[],
+  sessionId: string,
+  docsToAdd: GeneratedDocumentRecord[],
+  replacedDocumentId?: string
+): ChatSession[] {
+  if (docsToAdd.length === 0) return sessions;
+  return sessions.map((s) => {
+    if (s.id !== sessionId) return s;
+    const byId = new Map((s.generatedDocuments ?? []).map((d) => [d.id, d]));
+    if (replacedDocumentId) byId.delete(replacedDocumentId);
+    for (const d of docsToAdd) {
+      if (d && d.id) byId.set(d.id, d);
+    }
+    return {
+      ...s,
+      generatedDocuments: [...byId.values()],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+}
+
+export function addGeneratedImagesToSession(
+  sessions: ChatSession[],
+  sessionId: string,
+  imagesToAdd: ChatImageAttachment[]
+): ChatSession[] {
+  if (imagesToAdd.length === 0) return sessions;
+  return sessions.map((s) => {
+    if (s.id !== sessionId) return s;
+    const byId = new Map((s.generatedImages ?? []).map((img) => [img.id, img]));
+    for (const img of imagesToAdd) {
+      if (img && img.id) byId.set(img.id, img);
+    }
+    return {
+      ...s,
+      generatedImages: [...byId.values()],
+      updatedAt: new Date().toISOString(),
+    };
+  });
+}
+
 export interface SessionAssetSummary {
   uploadedDocuments: AttachedDocument[];
   generatedDocuments: GeneratedDocumentRecord[];
@@ -257,7 +301,17 @@ export function collectSessionAssets(session: ChatSession | null | undefined): S
     }
   }
   const generatedById = new Map<string, GeneratedDocumentRecord>();
+  for (const doc of session.generatedDocuments ?? []) {
+    if (doc && typeof doc.id === 'string' && doc.id) {
+      generatedById.set(doc.id, doc);
+    }
+  }
   const imagesById = new Map<string, ChatImageAttachment>();
+  for (const img of session.generatedImages ?? []) {
+    if (img && typeof img.id === 'string' && img.id) {
+      imagesById.set(img.id, img);
+    }
+  }
 
   for (const msg of session.messages ?? []) {
     for (const doc of msg.attachedDocuments ?? []) {
@@ -322,8 +376,10 @@ export function buildConversationSyncFingerprint(session: ChatSession): string {
     totalMsgAttached += m.attachedDocuments?.length ?? 0;
   }
   const sessionAttached = session.attachedDocuments?.length ?? 0;
+  const sessionGenDocs = session.generatedDocuments?.length ?? 0;
+  const sessionGenImgs = session.generatedImages?.length ?? 0;
   const sessionArtifacts = session.artifacts?.length ?? 0;
-  return `${session.updatedAt}|${session.messages.length}|${lastMsg?.text.length ?? 0}|i:${totalImages}|g:${totalGenDocs}|ma:${totalMsgAttached}|sa:${sessionAttached}|ar:${sessionArtifacts}|${session.title}|${session.pinned}|${session.projectId ?? ''}`;
+  return `${session.updatedAt}|${session.messages.length}|${lastMsg?.text.length ?? 0}|i:${totalImages}|si:${sessionGenImgs}|g:${totalGenDocs}|sg:${sessionGenDocs}|ma:${totalMsgAttached}|sa:${sessionAttached}|ar:${sessionArtifacts}|${session.title}|${session.pinned}|${session.projectId ?? ''}`;
 }
 
 export function partitionSessions(sessions: ChatSession[]): {

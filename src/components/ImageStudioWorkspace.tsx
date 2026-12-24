@@ -38,6 +38,7 @@ interface ImageStudioWorkspaceProps {
   quality: ImageQualityTier;
   onChangeQuality: (tier: ImageQualityTier) => void;
   initialEditImage?: ChatImageAttachment | null;
+  activeConversationId?: string;
   onClearInitialEditImage?: () => void;
   onImageProduced: (image: ChatImageAttachment, caption?: string) => void;
   onRenameImage?: (image: ChatImageAttachment, newTitle: string) => Promise<void> | void;
@@ -63,6 +64,7 @@ export function ImageStudioWorkspace({
   quality,
   onChangeQuality,
   initialEditImage = null,
+  activeConversationId,
   onClearInitialEditImage,
   onImageProduced,
   onRenameImage,
@@ -128,6 +130,7 @@ export function ImageStudioWorkspace({
         base64Data: dataUrl,
         mimeType: mime,
         fileName: file.name,
+        conversationId: activeConversationId,
         sourceStudio: 'image_studio',
         idempotencyKey,
       });
@@ -138,7 +141,7 @@ export function ImageStudioWorkspace({
         fileName: uploaded.fileName || file.name,
         format: uploaded.mimeType.split('/')[1] || 'png',
         sourceStudio: 'image_studio',
-        conversationId: uploaded.conversationId,
+        conversationId: uploaded.conversationId ?? activeConversationId,
         idempotencyKey: uploaded.idempotencyKey || idempotencyKey,
         recoveryPayload: {
           fallbackMimeType: mime,
@@ -173,6 +176,7 @@ export function ImageStudioWorkspace({
             sourceMediaId: sourceImage.id,
             aspectRatio,
             quality,
+            conversationId: activeConversationId,
             sourceStudio: 'image_studio',
             idempotencyKey,
           })
@@ -180,6 +184,7 @@ export function ImageStudioWorkspace({
             prompt: trimmed,
             aspectRatio,
             quality,
+            conversationId: activeConversationId,
             sourceStudio: 'image_studio',
             idempotencyKey,
           });
@@ -190,7 +195,7 @@ export function ImageStudioWorkspace({
         fileName: result.image.fileName || `${result.image.id}.png`,
         format: result.image.mimeType.split('/')[1]?.replace('+xml', '') || 'png',
         sourceStudio: 'image_studio',
-        conversationId: result.image.conversationId,
+        conversationId: result.image.conversationId ?? activeConversationId,
         idempotencyKey: result.image.idempotencyKey || idempotencyKey,
         recoveryPayload: {
           sourcePrompt: trimmed,

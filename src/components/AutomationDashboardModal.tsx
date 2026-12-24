@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Activity,
@@ -49,19 +49,38 @@ import { describeScheduleRecurrence, type ScheduleFrequency } from '../lib/sched
 import type { EnterpriseRole } from '../lib/securityGuard';
 import type { SystemHealthSnapshot } from '../lib/systemTelemetry';
 import { partitionWorkflowTasks } from '../lib/workflowGraph';
-import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
-import { AiEvaluationPanel } from './AiEvaluationPanel';
-import { DeliverablesStudioPanel } from './DeliverablesStudioPanel';
 import { ErrorBoundary } from './ErrorBoundary';
-import { IntegrationsDocsPanel } from './IntegrationsDocsPanel';
-import { KnowledgeRagPanel } from './KnowledgeRagPanel';
-import { MultiAgentHubPanel } from './MultiAgentHubPanel';
 import { resolveUnifiedAgentHeaderStatus } from '../lib/conversationExperience';
+
+const AdminAnalyticsPanel = lazy(() =>
+  import('./AdminAnalyticsPanel').then((m) => ({ default: m.AdminAnalyticsPanel }))
+);
+const AiEvaluationPanel = lazy(() =>
+  import('./AiEvaluationPanel').then((m) => ({ default: m.AiEvaluationPanel }))
+);
+const DeliverablesStudioPanel = lazy(() =>
+  import('./DeliverablesStudioPanel').then((m) => ({ default: m.DeliverablesStudioPanel }))
+);
+const IntegrationsDocsPanel = lazy(() =>
+  import('./IntegrationsDocsPanel').then((m) => ({ default: m.IntegrationsDocsPanel }))
+);
+const KnowledgeRagPanel = lazy(() =>
+  import('./KnowledgeRagPanel').then((m) => ({ default: m.KnowledgeRagPanel }))
+);
+const MultiAgentHubPanel = lazy(() =>
+  import('./MultiAgentHubPanel').then((m) => ({ default: m.MultiAgentHubPanel }))
+);
+const QualityReadinessPanel = lazy(() =>
+  import('./QualityReadinessPanel').then((m) => ({ default: m.QualityReadinessPanel }))
+);
+const SecurityGovernancePanel = lazy(() =>
+  import('./SecurityGovernancePanel').then((m) => ({ default: m.SecurityGovernancePanel }))
+);
+const SystemHealthPanel = lazy(() =>
+  import('./SystemHealthPanel').then((m) => ({ default: m.SystemHealthPanel }))
+);
 import { STATUS_TONE_STYLES } from '../lib/statusTone';
 import { OmniAgentLogo } from './OmniAgentLogo';
-import { QualityReadinessPanel } from './QualityReadinessPanel';
-import { SecurityGovernancePanel } from './SecurityGovernancePanel';
-import { SystemHealthPanel } from './SystemHealthPanel';
 import { UnifiedStatusBadge } from './UnifiedStatusBadge';
 import { WorkflowFlowChart } from './WorkflowFlowChart';
 
@@ -1801,6 +1820,14 @@ export function AutomationDashboardModal({
             </div>
           )}
 
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-[#1d4ed8]" aria-hidden="true" />
+                <span>Loading panel...</span>
+              </div>
+            }
+          >
           {activeTab === 'knowledge' && <KnowledgeRagPanel userRole={currentUserRole} />}
 
           {activeTab === 'deliverables' && <DeliverablesStudioPanel userRole={currentUserRole} />}
@@ -1815,6 +1842,7 @@ export function AutomationDashboardModal({
           )}
 
           {activeTab === 'evaluation' && <AiEvaluationPanel userRole={currentUserRole} />}
+          </Suspense>
 
           {activeTab === 'memory' && (
             <div className="space-y-4">
@@ -1910,6 +1938,14 @@ export function AutomationDashboardModal({
             </div>
           )}
 
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-[#1d4ed8]" aria-hidden="true" />
+                <span>Loading panel...</span>
+              </div>
+            }
+          >
           {activeTab === 'admin_analytics' && isAdmin && (
             <AdminAnalyticsPanel
               currentUserEmail={currentUserEmail}
@@ -1939,6 +1975,7 @@ export function AutomationDashboardModal({
           )}
 
           {activeTab === 'ecosystem' && <IntegrationsDocsPanel userRole={currentUserRole} />}
+          </Suspense>
           </ErrorBoundary>
           </div>
         </div>

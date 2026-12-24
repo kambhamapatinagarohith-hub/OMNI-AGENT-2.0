@@ -219,3 +219,81 @@ test('8-step router, provenance RAG retrieval, and zero-PII interpretation promp
   assert.ok(!prompt.includes('SECRET_ADDRESS_DO_NOT_LEAK'));
   assert.ok(prompt.includes('Never make deterministic predictions'));
 });
+
+test('Upgraded ephemeris, city auto-fill, D9/Antardasha/Transits, Placidus, and BaZi True Solar Time', async () => {
+  const {
+    computePlacidusCusps,
+    computePlanetLongitude,
+    findExactAstroCity,
+    searchAstroCities,
+  } = await import('../astro/index.ts');
+
+  // 1. High-precision Moon at J2000.0 (exact JPL DE405 reference ≈ 223.32° ± 0.1°)
+  const jdJ2000 = gregorianToJulianDay(2000, 1, 1, 12);
+  const moonJ2000 = computeMoonLongitude(jdJ2000);
+  assert.ok(Math.abs(moonJ2000 - 223.32) < 0.2, `Expected ELP-2000-82 Moon ~223.32°, got ${moonJ2000}`);
+
+  // 2. Jupiter, Saturn, Uranus, Neptune, Pluto at J2000.0
+  // J2000.0 geocentric ecliptic longitudes (USNO/JPL): Jupiter ~25.25°, Saturn ~40.39°, Pluto ~251.4°
+  const jup = computePlanetLongitude('Jupiter', jdJ2000);
+  const sat = computePlanetLongitude('Saturn', jdJ2000);
+  const plu = computePlanetLongitude('Pluto', jdJ2000);
+  assert.ok(Math.abs(jup.longitude - 25.25) < 0.5, `Jupiter J2000 ~25.25°, got ${jup.longitude}`);
+  assert.ok(Math.abs(sat.longitude - 40.39) < 0.5, `Saturn J2000 ~40.39°, got ${sat.longitude}`);
+  assert.ok(Math.abs(plu.longitude - 251.4) < 0.6, `Pluto J2000 ~251.4°, got ${plu.longitude}`);
+
+  // 3. Global city lookup & auto-resolution (no manual lat/lon supplied)
+  assert.ok(searchAstroCities('hyd').some((c) => c.name === 'Hyderabad'));
+  const ny = findExactAstroCity('New York');
+  assert.ok(ny && Math.abs(ny.latitude - 40.7128) < 0.05);
+
+  const autoVedic = executeAstroCalculation('indian_vedic', {
+    birthDate: '1995-05-15',
+    birthTime: '10:30',
+    birthPlace: 'Hyderabad',
+  });
+  assert.equal(autoVedic.validationStatus, 'validated');
+  assert.equal(autoVedic.timezoneUsed, 'Asia/Kolkata');
+  if (autoVedic.calculation.kind === 'vedic') {
+    assert.ok(autoVedic.calculation.ascendant, 'Ascendant must be calculated from auto-resolved city');
+    assert.ok(autoVedic.calculation.planets[0].dms?.includes('′'));
+    assert.ok(autoVedic.calculation.planets[0].navamsaSign);
+    assert.ok((autoVedic.calculation.currentAntardashas?.length ?? 0) === 9);
+    assert.ok((autoVedic.calculation.currentTransits?.length ?? 0) === 9);
+  }
+
+  // 4. Iterative Placidus house cusps & Western outer planets + Part of Fortune
+  const cusps = computePlacidusCusps(jdJ2000, 40.7128, -74.006);
+  assert.equal(cusps.length, 12);
+  // Opposite cusps are strictly 180° apart in Placidus
+  const oppDiff = Math.abs(((cusps[6] - cusps[0] + 360) % 360) - 180);
+  assert.ok(oppDiff < 1e-4);
+
+  const west = executeAstroCalculation('western_tropical', {
+    birthDate: '1995-05-15',
+    birthTime: '10:30',
+    birthPlace: 'London',
+    houseSystem: 'placidus_approx',
+  });
+  if (west.calculation.kind === 'western') {
+    assert.ok(west.calculation.planets.some((p) => p.body === 'Uranus'));
+    assert.ok(west.calculation.planets.some((p) => p.body === 'Neptune'));
+    assert.ok(west.calculation.planets.some((p) => p.body === 'Pluto'));
+    assert.ok(west.calculation.partOfFortune?.dms);
+    assert.ok(west.calculation.aspects.every((a) => typeof a.applying === 'boolean'));
+  }
+
+  // 5. BaZi True Solar Time, Ten Gods, and Hidden Stems
+  const bazi = executeAstroCalculation('bazi', {
+    birthDate: '1990-08-20',
+    birthTime: '14:15',
+    birthPlace: 'Beijing',
+  });
+  if (bazi.calculation.kind === 'chinese') {
+    assert.ok(bazi.calculation.trueSolarTimeNote?.includes('True Local Solar Time applied'));
+    assert.ok(bazi.calculation.pillars.every((p) => Boolean(p.tenGod)));
+    assert.ok(bazi.calculation.pillars.every((p) => (p.hiddenStems?.length ?? 0) >= 1));
+    assert.ok(bazi.calculation.pillars.some((p) => p.tenGod === 'Day Master (Ri Zhu)'));
+  }
+});
+

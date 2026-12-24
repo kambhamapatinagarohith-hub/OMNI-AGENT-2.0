@@ -457,7 +457,7 @@ export function generateXlsxBuffer(spec: ExcelWorkbookSpec): Buffer {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   ${sheetXmlFiles
     .map(
-      (s, idx) =>
+      (_s, idx) =>
         `<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`
     )
     .join('\n  ')}

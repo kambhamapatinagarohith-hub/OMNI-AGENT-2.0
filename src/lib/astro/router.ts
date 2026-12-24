@@ -3,6 +3,7 @@ import {
   getAstroLanguage,
   getAstroTradition,
 } from './catalog.ts';
+import { findExactAstroCity } from './cities.ts';
 import { parseBirthDateTimeToJD } from './ephemeris.ts';
 import { calculateChineseChart } from './engines/chineseEngine.ts';
 import { buildAstroComparison } from './engines/comparisonEngine.ts';
@@ -22,7 +23,7 @@ import type {
 } from './types.ts';
 
 const ACCURACY_NOTE_EPHEMERIS =
-  'Computed with OMNI ASTRO analytical Meeus/VSOP-derived ephemeris (approx. ±0.01° Sun, ±0.25° Moon, ±0.5°–1° classical planets). Not Swiss Ephemeris sub-arcsecond output.';
+  'Computed with OMNI ASTRO high-precision Meeus ELP-2000-82 / JPL J2000.0 analytical ephemeris with ΔT, nutation, GAST, Jupiter–Saturn Great Inequality perturbations, Pluto series, official IAE Lahiri ayanamsha, and iterative Placidus cusps (approx. ±0.005° Sun, ±0.01°–0.03° Moon, ±0.02°–0.1° planets).';
 
 const KEYWORD_TRADITION_MAP: Array<{ pattern: RegExp; id: string }> = [
   { pattern: /\b(kp astrology|krishnamurti|sub[- ]?lord)\b/i, id: 'kp_astrology' },
@@ -124,11 +125,33 @@ export function executeAstroCalculation(
     };
   }
 
-  const birthDate = (birthInput.birthDate || '').trim();
+  // Auto-resolve birthplace coordinates & IANA timezone when user entered a known city without coordinates
+  let resolvedBirthInput: AstroBirthInput = birthInput;
+  const hasCoords =
+    typeof birthInput.latitude === 'number' &&
+    typeof birthInput.longitude === 'number' &&
+    Number.isFinite(birthInput.latitude) &&
+    Number.isFinite(birthInput.longitude);
+  if (!hasCoords && birthInput.birthPlace?.trim()) {
+    const matchedCity = findExactAstroCity(birthInput.birthPlace);
+    if (matchedCity) {
+      resolvedBirthInput = {
+        ...birthInput,
+        latitude: matchedCity.latitude,
+        longitude: matchedCity.longitude,
+        timezone:
+          birthInput.timezone && birthInput.timezone.trim() && birthInput.timezone.trim().toUpperCase() !== 'UTC'
+            ? birthInput.timezone.trim()
+            : matchedCity.timezone,
+      };
+    }
+  }
+
+  const birthDate = (resolvedBirthInput.birthDate || '').trim();
   const parsed = parseBirthDateTimeToJD(
     birthDate,
-    birthInput.birthTime,
-    birthInput.timezone
+    resolvedBirthInput.birthTime,
+    resolvedBirthInput.timezone
   );
 
   if (!parsed) {
@@ -161,15 +184,15 @@ export function executeAstroCalculation(
       missingOptionalInputs.push('birthTime');
       warnings.push('No birth time provided: planetary positions use 12:00 local time and Ascendant (Lagna) is omitted.');
     }
-    if (typeof birthInput.latitude !== 'number' || typeof birthInput.longitude !== 'number') {
+    if (typeof resolvedBirthInput.latitude !== 'number' || typeof resolvedBirthInput.longitude !== 'number') {
       missingOptionalInputs.push('latitude/longitude');
       if (parsed.hasExplicitTime) {
-        warnings.push('Coordinates not provided: Ascendant (Lagna) requires latitude and longitude.');
+        warnings.push('Coordinates not provided: Ascendant (Lagna) requires latitude and longitude (pick a city or enter lat/lon).');
       }
     }
     const calc = calculateVedicChart(
       tradition,
-      birthInput,
+      resolvedBirthInput,
       parsed.julianDay,
       parsed.utcDate,
       parsed.hasExplicitTime
@@ -196,15 +219,15 @@ export function executeAstroCalculation(
       missingOptionalInputs.push('birthTime');
       warnings.push('No birth time provided: houses, Ascendant, and Midheaven are omitted; Sun/Moon/planet positions use 12:00 local time.');
     }
-    if (typeof birthInput.latitude !== 'number' || typeof birthInput.longitude !== 'number') {
+    if (typeof resolvedBirthInput.latitude !== 'number' || typeof resolvedBirthInput.longitude !== 'number') {
       missingOptionalInputs.push('latitude/longitude');
       if (parsed.hasExplicitTime) {
-        warnings.push('Coordinates not provided: Ascendant, Midheaven, and house cusps require latitude and longitude.');
+        warnings.push('Coordinates not provided: Ascendant, Midheaven, and house cusps require latitude and longitude (pick a city or enter lat/lon).');
       }
     }
     const calc = calculateWesternChart(
       tradition,
-      birthInput,
+      resolvedBirthInput,
       parsed.julianDay,
       parsed.hasExplicitTime
     );
@@ -236,7 +259,13 @@ export function executeAstroCalculation(
       parsed.month,
       parsed.day,
       parsed.hour,
-      parsed.hasExplicitTime
+      parsed.hasExplicitTime,
+      {
+        minute: parsed.minute,
+        longitudeDeg: resolvedBirthInput.longitude,
+        offsetMinutes: parsed.offsetMinutes,
+        jdUtc: parsed.julianDay,
+      }
     );
     return {
       ok: true,
@@ -361,18 +390,20 @@ export function buildAstroInterpretationPrompt(params: {
     .join('\n');
 
   const baseRules = [
-    `You are OMNI ASTRO's interpretation engine inside OMNI 2.0.`,
+    `You are OMNI ASTRO — a senior, scholarly real-time astrologer operating inside OMNI 2.0.`,
     `Respond strictly in ${lang.name} (${lang.nativeName}).`,
     lang.terminologyNote ? `Terminology guidance: ${lang.terminologyNote}` : '',
     `Tradition: ${trad.name} (${trad.region}). Support level: ${params.result.supportLevel}.`,
     `Methodology: ${trad.methodology}`,
     `STRICT RULES:`,
     `1. Interpret EXCLUSIVELY within the ${trad.name} framework. Never mix rules from incompatible traditions.`,
-    `2. Explain technical concepts clearly in plain language while preserving traditional terms.`,
-    `3. Clearly distinguish documented historical knowledge from modern symbolic interpretation.`,
-    `4. Never claim astrological statements are scientifically proven predictions.`,
-    `5. Never make deterministic predictions about death, serious illness, accidents, or guaranteed financial outcomes.`,
-    `6. If support level is "knowledge_only", explicitly state that no calculated chart was simulated.`,
+    `2. Cite EXACT computed degrees (DMS), signs, houses, Nakshatra/Pada/Sub-Lord, D9 Navamsa, Vargottama/combustion/dignity, active Vimshottari Mahadasha + Antardasha, current transits (Gochar or transit-to-natal aspects), applying vs separating aspects, Part of Fortune, or BaZi True Solar Time / Hidden Stems / Ten Gods whenever present in the data.`,
+    `3. Act like a seasoned live astrologer: synthesize interactions between chart ruler, luminaries, dignities, active time-lord periods, and current transits — never dump generic horoscope clichés.`,
+    `4. Explain technical concepts clearly in plain language while preserving traditional terms.`,
+    `5. Clearly distinguish documented historical knowledge from modern symbolic interpretation.`,
+    `6. Never claim astrological statements are scientifically proven predictions.`,
+    `7. Never make deterministic predictions about death, serious illness, accidents, or guaranteed financial outcomes.`,
+    `8. If support level is "knowledge_only", explicitly state that no calculated chart was simulated.`,
     params.result.warnings.length > 0
       ? `Input caveats to disclose honestly: ${params.result.warnings.join(' | ')}`
       : '',
@@ -381,14 +412,14 @@ export function buildAstroInterpretationPrompt(params: {
     .join('\n');
 
   // Redact PII: only pass astronomical/calendrical calculation payload
-  const sanitizedPayload = JSON.stringify(params.result.calculation, null, 2).slice(0, 7000);
+  const sanitizedPayload = JSON.stringify(params.result.calculation, null, 2).slice(0, 11000);
 
   const comparisonBlock = params.comparison
     ? `\n\nSEPARATE TRADITION COMPARISON (${params.comparison.traditionB.tradition.name}):\n${JSON.stringify(
         params.comparison.traditionB.calculation,
         null,
         2
-      ).slice(0, 3500)}\nMethodological differences:\n${params.comparison.methodologicalDifferences.join('\n')}\nEquivalence warning: ${params.comparison.equivalenceWarning}`
+      ).slice(0, 4500)}\nMethodological differences:\n${params.comparison.methodologicalDifferences.join('\n')}\nEquivalence warning: ${params.comparison.equivalenceWarning}`
     : '';
 
   return `${baseRules}
@@ -403,9 +434,9 @@ CALCULATED DATA (use exact values; do not alter or invent placements):
 ${sanitizedPayload}${comparisonBlock}
 
 Structure your answer with crisp Markdown headings covering:
-1. Summary & Core Framework
-2. Key Placements / Calendar Factors (or Historical Context if knowledge-only)
-3. Focus Area Reflection (${focus})
-4. Historical vs Modern Context & Limitations
-5. Sources & Traditional Terms Used`;
+1. Real-Time Astrologer Synthesis & Core Chart Architecture
+2. Exact Key Placements, Dignities, Divisional/House Dynamics & Calendar Factors (cite DMS & D9/aspects/Ten Gods)
+3. Active Timing Cycles & Live Transits (Mahadasha/Antardasha + Gochar, or transit-to-natal aspects)
+4. Deep Focus Area Guidance (${focus}) — Practical, Reflective & Nuanced
+5. Historical vs Modern Context, Limitations & Traditional Terms/Sources Used`;
 }

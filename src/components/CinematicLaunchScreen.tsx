@@ -3,6 +3,7 @@ import { OFFICIAL_BRANDING } from '../lib/branding';
 import { GUEST_LANDING_DESCRIPTION } from '../lib/guestAccess';
 import type { ResolvedTheme } from '../lib/themeEngine';
 import { OmniAgentLogo } from './OmniAgentLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface CinematicLaunchScreenProps {
   instantReveal: boolean;
@@ -51,10 +52,11 @@ export function CinematicLaunchScreen({
 
           <nav
             aria-label="Launch screen navigation"
-            className={`flex items-center gap-5 text-xs font-medium tracking-wide sm:gap-7 sm:text-[13px] ${
+            className={`flex items-center gap-3 text-xs font-medium tracking-wide sm:gap-5 sm:text-[13px] ${
               isLight ? 'text-slate-700' : 'text-slate-300'
             }`}
           >
+            <PWAInstallButton variant="header" />
             <button
               type="button"
               onClick={onSelectWhatsNew}

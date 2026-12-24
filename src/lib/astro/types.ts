@@ -137,14 +137,38 @@ export interface PlanetaryPosition {
   sign: string;
   signSanskrit?: string;
   degreeInSign: number; // 0..30
+  dms?: string; // e.g. 12° 34′ 56″
   house?: number; // 1..12
   retrograde?: boolean;
+  speedDegPerDay?: number;
+  combust?: boolean;
+  navamsaSign?: string; // D9 sign (Vedic)
+  vargottama?: boolean; // Same sign in D1 & D9 (Vedic)
   nakshatra?: string;
   nakshatraIndex?: number; // 0..26
   nakshatraLord?: string;
   pada?: number; // 1..4
   subLord?: string; // KP sub-lord
   dignity?: string;
+}
+
+export interface VimshottariAntardashaItem {
+  mahadashaLord: string;
+  antardashaLord: string;
+  startDate: string;
+  endDate: string;
+  isCurrent: boolean;
+}
+
+export interface TransitPlacement {
+  body: string;
+  sign: string;
+  degreeInSign: number;
+  dms: string;
+  retrograde?: boolean;
+  houseFromMoon?: number;
+  houseFromLagna?: number;
+  natalAspect?: string;
 }
 
 export interface VedicChartResult {
@@ -177,6 +201,8 @@ export interface VedicChartResult {
     durationYears: number;
     isCurrent: boolean;
   }>;
+  currentAntardashas?: VimshottariAntardashaItem[];
+  currentTransits?: TransitPlacement[];
   jaiminiKarakas?: Array<{ karaka: string; body: string; degreeInSign: number }>;
   houses: Array<{ house: number; sign: string; lord: string; planets: string[] }>;
 }
@@ -198,10 +224,12 @@ export interface WesternChartResult {
   sunSign: string;
   moonSign: string;
   ascendant: PlanetaryPosition | null;
-  midheaven: { longitude: number; sign: string; degreeInSign: number } | null;
+  midheaven: { longitude: number; sign: string; degreeInSign: number; dms?: string } | null;
+  partOfFortune?: { longitude: number; sign: string; degreeInSign: number; dms: string; house?: number } | null;
   planets: PlanetaryPosition[];
   houses: Array<{ house: number; sign: string; cuspDegree: number; planets: string[] }>;
   aspects: WesternAspect[];
+  currentTransits?: TransitPlacement[];
   elements: Record<'Fire' | 'Earth' | 'Air' | 'Water', number>;
   modalities: Record<'Cardinal' | 'Fixed' | 'Mutable', number>;
 }
@@ -215,6 +243,8 @@ export interface BaZiPillar {
   stemElement: 'Wood' | 'Fire' | 'Earth' | 'Metal' | 'Water';
   polarity: 'Yin' | 'Yang';
   branchAnimal: string;
+  tenGod?: string;
+  hiddenStems?: string[];
 }
 
 export interface ChineseChartResult {
@@ -234,6 +264,7 @@ export interface ChineseChartResult {
   } | null;
   pillars: BaZiPillar[];
   fiveElementsBalance: Record<'Wood' | 'Fire' | 'Earth' | 'Metal' | 'Water', number>;
+  trueSolarTimeNote?: string;
   boundaryNote: string;
 }
 

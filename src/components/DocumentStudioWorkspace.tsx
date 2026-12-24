@@ -29,6 +29,7 @@ interface DocumentStudioWorkspaceProps {
   refreshSignal?: number;
   externalCreatedDocs?: GeneratedDocumentRecord[];
   removedDocIds?: string[];
+  activeConversationId?: string;
   onInspectDocument: (doc: GeneratedDocumentRecord) => void;
   onDocumentsCreated?: (docs: GeneratedDocumentRecord[]) => void;
   onRenameDocument?: (doc: GeneratedDocumentRecord, newTitle: string) => Promise<void> | void;
@@ -100,6 +101,7 @@ export function DocumentStudioWorkspace({
   refreshSignal = 0,
   externalCreatedDocs = [],
   removedDocIds = [],
+  activeConversationId,
   onInspectDocument,
   onDocumentsCreated,
   onRenameDocument,
@@ -199,6 +201,7 @@ export function DocumentStudioWorkspace({
         formats: selectedFormats,
         category,
         title: title.trim() || undefined,
+        conversationId: activeConversationId,
         sourceStudio: 'document_studio',
         idempotencyKey,
       });
@@ -213,7 +216,7 @@ export function DocumentStudioWorkspace({
             fileName: created.fileName,
             format: created.format,
             sourceStudio: 'document_studio',
-            conversationId: created.conversationId,
+            conversationId: created.conversationId ?? activeConversationId,
             idempotencyKey: created.idempotencyKey || `${idempotencyKey}_${created.format}`,
             recoveryPayload: {
               format: created.format,
@@ -229,7 +232,7 @@ export function DocumentStudioWorkspace({
         'success',
         `Generated ${result.documents.length} verified ${
           result.documents.length === 1 ? 'document' : 'documents'
-        } & automatically saved to your records.`
+        } & saved to My Creations and Chat Assets.`
       );
       if (result.documents[0]) {
         onInspectDocument(result.documents[0]);

@@ -34,13 +34,18 @@ export default defineConfig(() => {
       },
     },
     build: {
+      chunkSizeWarningLimit: 850,
       rolldownOptions: {
         output: {
           codeSplitting: {
             groups: [
+              { name: 'vendor-react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'vendor-motion', test: /[\\/]node_modules[\\/](motion|framer-motion)[\\/]/ },
               { name: 'vendor-three', test: /[\\/]node_modules[\\/]three[\\/]/ },
               { name: 'vendor-d3', test: /[\\/]node_modules[\\/]d3(-[a-z]+)?[\\/]/ },
-              { name: 'vendor-firebase', test: /[\\/]node_modules[\\/]firebase[\\/]/ },
+              { name: 'vendor-firebase-firestore', test: /[\\/]node_modules[\\/]@firebase[\\/]firestore[\\/]/ },
+              { name: 'vendor-firebase-auth', test: /[\\/]node_modules[\\/]@firebase[\\/]auth[\\/]/ },
+              { name: 'vendor-firebase', test: /[\\/]node_modules[\\/](firebase|@firebase)[\\/]/ },
               {
                 name: 'vendor-markdown',
                 test: /[\\/]node_modules[\\/](react-markdown|remark-gfm|unified|micromark|mdast|hast|unist)[\\/]/,

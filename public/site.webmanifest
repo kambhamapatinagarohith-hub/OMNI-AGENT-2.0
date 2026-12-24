@@ -1,28 +1,79 @@
 {
+  "id": "/",
   "name": "OMNI 2.0",
-  "short_name": "OMNI",
-  "description": "OMNI 2.0 — The Next Evolution of Intelligence. Simple Outside. Powerful Inside. Unified AI Chat, Document Studio, Image Studio, and Automation workspace.",
+  "short_name": "OMNI 2.0",
+  "description": "OMNI 2.0 — The Next Evolution of Intelligence. Unified AI Chat, Document Studio, Image Studio, Audio & Live, 3D Studio, OMNI Astro, and Automation.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#030916",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#07152e",
   "theme_color": "#07152e",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["productivity", "utilities", "business"],
+  "prefer_related_applications": false,
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/apple-touch-icon.png",
       "sizes": "180x180",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New AI Chat",
+      "short_name": "New Chat",
+      "description": "Start a new conversation in OMNI 2.0",
+      "url": "/?shortcut=chat",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "OMNI Astro Studio",
+      "short_name": "OMNI Astro",
+      "description": "Open global astrology charts and comparisons",
+      "url": "/?shortcut=astro",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Audio & Live Studio",
+      "short_name": "Audio",
+      "description": "Real-time translation and live transcription",
+      "url": "/?shortcut=audio",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "3D Studio",
+      "short_name": "3D Studio",
+      "description": "Open interactive 3D studio workspace",
+      "url": "/?shortcut=scenes3d",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

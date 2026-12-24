@@ -21,6 +21,7 @@ import {
   resolveAssistantContext,
   resolveAssistantMode,
   resolveAssistantRole,
+  resolveVerifiedAppAnswer,
   routeAssistantModel,
 } from './omniAssistant.ts';
 import { buildCompactSystemInstruction, resolveAllowedModel, resolveLiveVoice } from './prompts.ts';
@@ -267,11 +268,30 @@ export function registerStudioRoutes(app: Express, options: StudioRouteOptions):
       const contextId = resolveAssistantContext(body.context);
       const role = resolveAssistantRole(body.roleId);
       const mode = resolveAssistantMode(body.mode);
+      const isGuest = Boolean(body.isGuest);
+
+      // Instant, 100%-accurate verified response for canonical OMNI 2.0 questions
+      const verifiedAnswer = resolveVerifiedAppAnswer(message, {
+        contextId,
+        isGuest,
+      });
+      if (verifiedAnswer) {
+        res.json({
+          text: verifiedAnswer,
+          modelUsed: 'omni-verified-kb',
+          contextId,
+          roleId: role.id,
+          fallbackUsed: false,
+          verified: true,
+        });
+        return;
+      }
+
       const selectedModel = routeAssistantModel(message, role.id, mode);
       const systemInstruction = buildOmniAssistantSystemInstruction(
         contextId,
         role.id,
-        Boolean(body.isGuest),
+        isGuest,
       );
 
       const historyTurns = Array.isArray(body.history)

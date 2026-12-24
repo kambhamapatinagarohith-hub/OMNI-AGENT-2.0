@@ -54,6 +54,7 @@ export function resolveThinkingMode(requested?: string): ThinkingMode {
 const DEEP_COMPLEXITY_PATTERNS = [
   /\b(architect|architecture|design pattern|distributed|microservices|root[- ]cause|rca|debug|troubleshoot|optimize|benchmark|algorithm|complexity|big[- ]o|prove|proof|derive|derivation|theorem|differential|integral|eigenvalue|quantum|thermodynamics|relativity|crispr|pharmacokinetics)\b/i,
   /\b(compare|versus|vs\.?|trade[- ]?offs?|pros and cons|matrix|comprehensive|end[- ]to[- ]end|step[- ]by[- ]step|migration|reconcil|integration|oauth|saml|xslt|apex|soql|abap|s\/4hana|workday|oracle fusion|salesforce|dynamics 365|servicenow)\b/i,
+  /\b(dependency|dependencies|blast\s+radius|upstream|downstream|cardinality|object\s+model|erd\b|foreign\s+key|implementation\s+sequence|cutover\s+plan|rollback\s+plan|architectural\s+constraint|governor\s+limit|circular\s+dependenc|deadlock|race\s+condition|order\s+of\s+execution)\b/i,
   /\b(write|implement|refactor|build|audit|security|vulnerability|sql|typescript|python|rust|go|java|react)\b/i,
 ];
 
@@ -142,13 +143,20 @@ export function resolveAdaptiveThinkingPlan(params: {
   hasDocuments?: boolean;
   messageCount?: number;
   thinkingMode?: string;
+  isSystemsReasoningHeavy?: boolean;
 }): AdaptiveThinkingPlan {
   const mode = resolveThinkingMode(params.thinkingMode);
-  const complexity = classifyPromptComplexity(params.prompt, {
+  const rawComplexity = classifyPromptComplexity(params.prompt, {
     roleId: params.roleId,
     hasDocuments: params.hasDocuments,
     messageCount: params.messageCount,
   });
+  const complexity: PromptComplexity =
+    params.isSystemsReasoningHeavy && rawComplexity === 'simple'
+      ? 'analytical'
+      : params.isSystemsReasoningHeavy && rawComplexity === 'analytical'
+        ? 'deep'
+        : rawComplexity;
   const useSearchGrounding = shouldEnableSearchGrounding(params.prompt, mode);
 
   if ((params.model as string) === 'gemini-3.5-flash-lite' || (params.model as string) === 'gemini-3.1-flash-lite') {
@@ -224,7 +232,7 @@ const SMALL_GENERAL_GREETING_RE =
   /^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|how\s+are\s+you|what'?s\s+up|thanks?(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you|ok(?:ay)?|cool|great|nice|got\s+it|yes|no|sure|bye|goodbye|who\s+are\s+you|what\s+can\s+you\s+do|help)[!?. ,\s]*$/i;
 
 const MULTI_AGENT_OR_HEAVY_RE =
-  /\b(architect|architecture|distributed|microservices|root[- ]cause|rca|debug|troubleshoot|benchmark|migration|reconcil|integration|oauth|saml|xslt|apex|soql|abap|s\/4hana|workday|oracle\s+fusion|salesforce|dynamics\s+365|servicenow|compare\b.*\band\b|versus|\bvs\.?\b|trade[- ]?offs?|end[- ]to[- ]end|runbook|fdd|tdd|brd|uat|pdf|docx|xlsx|pptx|spreadsheet|slide\s+deck|presentation|generate\s+(?:an?\s+)?image|create\s+(?:an?\s+)?image|draw|render|database\s+schema|firestore\s+rules|step[- ]by[- ]step)\b/i;
+  /\b(architect|architecture|distributed|microservices|root[- ]cause|rca|debug|troubleshoot|benchmark|migration|reconcil|integration|oauth|saml|xslt|apex|soql|abap|s\/4hana|workday|oracle\s+fusion|salesforce|dynamics\s+365|servicenow|compare\b.*\band\b|versus|\bvs\.?\b|trade[- ]?offs?|end[- ]to[- ]end|runbook|fdd|tdd|brd|uat|pdf|docx|xlsx|pptx|spreadsheet|slide\s+deck|presentation|generate\s+(?:an?\s+)?image|create\s+(?:an?\s+)?image|draw|render|database\s+schema|firestore\s+rules|step[- ]by[- ]step|dependency|blast\s+radius|upstream|downstream|rollback\s+plan|cutover|object\s+model|cardinality)\b/i;
 
 /**
  * Identifies typical small messages and everyday general questions that should bypass
@@ -273,6 +281,7 @@ export function resolveOptimalModelForAutoMode(params: {
   isFlashLiteBreakerOpen?: boolean;
   isRequestedModelInCooldown?: boolean;
   isSmallGeneral?: boolean;
+  isSystemsReasoningHeavy?: boolean;
 }): AllowedModelId {
   if (params.requestedModel === 'gemini-3.5-flash-lite') {
     return params.isFlashLiteBreakerOpen ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
@@ -290,7 +299,8 @@ export function resolveOptimalModelForAutoMode(params: {
     !params.needsMultiAgent &&
     !params.hasDocuments &&
     !params.isCrossPlatform &&
-    !params.isDeliverableRequest;
+    !params.isDeliverableRequest &&
+    !params.isSystemsReasoningHeavy;
 
   if (canUseFastPool && (params.isSmallGeneral || params.thinkingMode === 'fast')) {
     return 'gemini-3.5-flash-lite';
@@ -356,6 +366,13 @@ export type EnterpriseDomainId =
   | 'integration'
   | 'ai_automation'
   | 'software'
+  | 'security_compliance'
+  | 'cloud_devops'
+  | 'data_analytics'
+  | 'finance_quant'
+  | 'sciences_math'
+  | 'medicine_health'
+  | 'law_strategy'
   | 'general';
 
 export interface EnterpriseDomainDetection {
@@ -427,10 +444,52 @@ const DOMAIN_RULES: Array<{
     directive: 'AI & Automation focus: provide practical architecture, evaluation criteria, security/governance guardrails, latency/cost trade-offs, and failure recovery.',
   },
   {
+    id: 'security_compliance',
+    label: 'Cybersecurity & Compliance',
+    pattern: /\b(cybersecurity|zero\s+trust|owasp|xss|csrf|ssrf|sql\s+injection|threat\s+model|cryptography|aes[- ]?256|jwt|pkce|iam\b|rbac\b|abac\b|soc\s*2|iso\s*27001|gdpr|hipaa|pci[- ]?dss|sox\b|segregation\s+of\s+duties)\b/i,
+    directive: 'Security & Compliance focus: apply least-privilege, defense-in-depth, exact threat vectors, verifiable controls, auditability, and flag jurisdiction/policy assumptions.',
+  },
+  {
+    id: 'cloud_devops',
+    label: 'Cloud, DevOps & SRE',
+    pattern: /\b(aws|gcp|google\s+cloud|azure|kubernetes|terraform|helm|ci\/cd|github\s+actions|observability|opentelemetry|prometheus|grafana|sre\b|slo\b|sli\b|error\s+budget|dns\b|tls\b|cdn\b|vpc\b|load\s+balancer|autoscaling|failover)\b/i,
+    directive: 'Cloud & SRE focus: cover topology, failure domains, RTO/RPO, blast-radius containment, rollout/rollback strategy, observability signals, and cost/quota trade-offs.',
+  },
+  {
+    id: 'data_analytics',
+    label: 'Data Engineering & Analytics',
+    pattern: /\b(snowflake|bigquery|databricks|spark|kafka|airflow|dbt\b|data\s+warehouse|lakehouse|etl\b|elt\b|cdc\b|lineage|schema\s+evolution|star\s+schema|olap|cohort|a\/b\s+test|p[- ]?value|regression\s+model|bayesian)\b/i,
+    directive: 'Data & Analytics focus: reason through grain, upstream lineage, schema evolution, idempotent backfills, statistical validity/confounders, and data quality gates.',
+  },
+  {
     id: 'software',
     label: 'Software Engineering',
-    pattern: /\b(typescript|javascript|react|node\.js|python|rust|golang|java\b|sql\b|postgres|docker|kubernetes|graphql|microservice|algorithm|unit test|refactor|debug)\b/i,
-    directive: 'Software engineering focus: provide clean, secure, typed, edge-case-safe code with clear rationale and verification steps.',
+    pattern: /\b(typescript|javascript|react|node\.js|python|rust|golang|java\b|sql\b|postgres|docker|graphql|microservice|algorithm|unit test|refactor|debug)\b/i,
+    directive: 'Software engineering focus: provide clean, secure, typed, edge-case-safe code, trace data/dependency flow, flag concurrency or N+1 risks, and include verification steps.',
+  },
+  {
+    id: 'finance_quant',
+    label: 'Finance & Quantitative Modeling',
+    pattern: /\b(npv\b|irr\b|wacc\b|dcf\b|ebitda|free\s+cash\s+flow|balance\s+sheet|income\s+statement|gaap|ifrs|asc\s*606|derivatives|options\s+pricing|black[- ]?scholes|monte\s+carlo|duration|sharpe\s+ratio|treasury|working\s+capital|cac\b|ltv\b)\b/i,
+    directive: 'Finance & Quant focus: verify formulas precisely via calculate, state currency/period/accounting-standard assumptions, run sensitivity trade-offs, and never fabricate rates or filings.',
+  },
+  {
+    id: 'sciences_math',
+    label: 'Exact Sciences & Mathematics',
+    pattern: /\b(calculus|linear\s+algebra|eigenvalue|differential\s+equation|topology|number\s+theory|quantum|thermodynamics|entropy|electromagnetism|relativity|orbital\s+mechanics|organic\s+chemistry|stoichiometry|thermochemistry|genetics|molecular\s+biology|crispr)\b/i,
+    directive: 'Sciences & Math focus: show explicit assumptions, boundary conditions, dimensional/unit analysis, exact derivations, and verify numeric steps with calculate.',
+  },
+  {
+    id: 'medicine_health',
+    label: 'Evidence-Based Medicine & Life Sciences',
+    pattern: /\b(pharmacology|pharmacokinetics|half[- ]life|dosage|contraindication|drug\s+interaction|pathophysiology|differential\s+diagnosis|clinical\s+trial|biomarker|epidemiology|immunology|neuroscience)\b/i,
+    directive: 'Medicine & Life Sciences focus: remain strictly evidence-based, distinguish guideline standards from patient-specific decisions, flag missing patient context (age, organ function, meds, allergies), and recommend clinician verification for care decisions.',
+  },
+  {
+    id: 'law_strategy',
+    label: 'Law, Governance & Strategy',
+    pattern: /\b(contract\s+clause|indemnity|liability\s+cap|intellectual\s+property|patent|copyright|antitrust|regulatory|game\s+theory|nash\s+equilibrium|porter|unit\s+economics|supply\s+chain\s+risk|m&a\b|due\s+diligence)\b/i,
+    directive: 'Law & Strategy focus: distinguish statutory/contract principles from jurisdiction-specific legal advice, map stakeholder incentives and dependencies, and separate evidence from assumptions.',
   },
 ];
 

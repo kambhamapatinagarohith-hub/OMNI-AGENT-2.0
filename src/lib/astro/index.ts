@@ -1,5 +1,6 @@
 export * from './types.ts';
 export * from './catalog.ts';
+export * from './cities.ts';
 export * from './ephemeris.ts';
 export * from './knowledge.ts';
 export * from './engines/vedicEngine.ts';

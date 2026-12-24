@@ -44,7 +44,13 @@ import {
   buildStructuredPdfBuffer,
 } from './documentExport.ts';
 import { parseMarkdownToBlocks } from './exportShared.ts';
-import { validateGeneratedDocumentBuffer } from './universalDocumentEngine.ts';
+import type { DocumentCategory, UniversalDocumentFormat } from './documentEngineShared.ts';
+import {
+  normalizeStructuredDocumentSpec,
+  validateGeneratedDocumentBuffer,
+  type ConfinedDocumentStore,
+  type DocumentOwnerContext,
+} from './universalDocumentEngine.ts';
 import { resolveAllowedModel, type AllowedModelId } from './prompts.ts';
 import {
   buildExecutionLadder,
@@ -528,6 +534,7 @@ function collectVerifiedContextForTask(
 
 export class AutonomousOrchestrator {
   private readonly store: ServerWorkspaceStore;
+  private readonly documentStore?: ConfinedDocumentStore;
   private readonly runtimes = new Map<string, TaskRuntimeState>();
   private readonly activeTaskIds = new Set<string>();
   private readonly pauseRequestedTaskIds = new Set<string>();
@@ -536,10 +543,93 @@ export class AutonomousOrchestrator {
 
   constructor(
     store: ServerWorkspaceStore,
-    broadcastFn?: (event: Record<string, unknown>) => void
+    broadcastFn?: (event: Record<string, unknown>) => void,
+    documentStore?: ConfinedDocumentStore
   ) {
     this.store = store;
     this.broadcastFn = broadcastFn;
+    this.documentStore = documentStore;
+  }
+
+  private resolveAutomationOwnerContext(task: AutonomousTask, runtime: TaskRuntimeState): DocumentOwnerContext | null {
+    const candidateEmail =
+      normalizeActorOwnerEmail(runtime.actor) ??
+      normalizeActorOwnerEmail(task.ownerEmail ?? '');
+    if (!candidateEmail) return null;
+
+    if (this.store.isSuperAdminEmail(candidateEmail)) {
+      const admin = this.store.getSuperAdminIdentity(candidateEmail);
+      if (admin) {
+        return {
+          ownerId: admin.id,
+          ownerEmail: admin.email,
+          ownerClass: 'super_admin',
+          tenantId: normalizeTenantId(task.tenantId ?? DEFAULT_TENANT_ID),
+        };
+      }
+    }
+
+    const user = this.store.getUserByEmail(candidateEmail);
+    if (user) {
+      return {
+        ownerId: user.id,
+        ownerEmail: user.email,
+        ownerClass: 'registered',
+        tenantId: normalizeTenantId(user.tenantId ?? task.tenantId ?? DEFAULT_TENANT_ID),
+      };
+    }
+
+    return {
+      ownerId: `auto_${crypto.createHash('sha256').update(candidateEmail).digest('hex').slice(0, 16)}`,
+      ownerEmail: candidateEmail,
+      ownerClass: 'registered',
+      tenantId: normalizeTenantId(task.tenantId ?? DEFAULT_TENANT_ID),
+    };
+  }
+
+  private persistAutomationArtifactToCreations(params: {
+    task: AutonomousTask;
+    runtime: TaskRuntimeState;
+    artifactId: string;
+    title: string;
+    format: UniversalDocumentFormat;
+    buffer: Buffer;
+    markdownContent: string;
+    verified: boolean;
+    verificationSummary: string;
+    category: DocumentCategory;
+  }): void {
+    if (!this.documentStore) return;
+    try {
+      const owner = this.resolveAutomationOwnerContext(params.task, params.runtime);
+      if (!owner) return;
+      const spec = normalizeStructuredDocumentSpec(
+        {
+          title: params.title,
+          subtitle: `OMNI 2.0 Automation · ${params.task.objective.slice(0, 100)}`,
+          category: params.category,
+          summary: params.markdownContent.slice(0, 400),
+          markdownContent: params.markdownContent,
+        },
+        params.title,
+        params.category
+      );
+      this.documentStore.saveDocument({
+        spec,
+        format: params.format,
+        buffer: params.buffer,
+        verified: params.verified,
+        verificationSummary: params.verificationSummary,
+        owner,
+        groupId: params.task.id,
+        sourcePrompt: `[AUTOMATION] ${params.task.objective.slice(0, 240)}`,
+        sourceStudio: 'ai_chat',
+        conversationId: params.task.sessionId || undefined,
+        idempotencyKey: `auto_${params.artifactId}`,
+      });
+    } catch {
+      // Non-fatal: primary automation output remains accessible at /api/autonomous/outputs/:id
+    }
   }
 
   isTaskActive(taskId: string): boolean {
@@ -1905,6 +1995,19 @@ Include headings (##, ###), structured paragraphs, bullet lists, and Markdown ta
         this.store.saveOutputFile(artifactId, 'pdf', buffer);
         const qa = validateGeneratedDocumentBuffer('pdf', buffer, fileName);
 
+        this.persistAutomationArtifactToCreations({
+          task,
+          runtime,
+          artifactId,
+          title,
+          format: 'pdf',
+          buffer,
+          markdownContent: markdown,
+          verified: qa.verified,
+          verificationSummary: qa.summary,
+          category: 'report',
+        });
+
         const artifact: GeneratedOutputArtifact = {
           id: artifactId,
           taskId: task.id,
@@ -2008,6 +2111,19 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
         this.store.saveOutputFile(artifactId, 'csv', buffer);
         const qa = validateGeneratedDocumentBuffer('csv', buffer, fileName);
 
+        this.persistAutomationArtifactToCreations({
+          task,
+          runtime,
+          artifactId,
+          title,
+          format: 'csv',
+          buffer,
+          markdownContent: qa.extractedText || `CSV Export: ${title}`,
+          verified: qa.verified,
+          verificationSummary: qa.summary,
+          category: 'spreadsheet',
+        });
+
         const artifact: GeneratedOutputArtifact = {
           id: artifactId,
           taskId: task.id,
@@ -2110,6 +2226,22 @@ Ground EVERY document-specific claim in the verified context below. If supportin
         this.store.saveOutputFile(artifactId, 'docx', buffer);
         const extracted = extractOfficeTextFromBuffer(buffer, fileName);
         const verified = buffer.length > 0 && extracted.trim().length > 0;
+        const docxSummary = verified
+          ? `Verified OpenXML .docx archive (${buffer.length} bytes, ${extracted.length} chars extracted).`
+          : 'Failed to parse generated .docx content.';
+
+        this.persistAutomationArtifactToCreations({
+          task,
+          runtime,
+          artifactId,
+          title: spec.title || title,
+          format: 'docx',
+          buffer,
+          markdownContent: extracted || `Word Document: ${title}`,
+          verified,
+          verificationSummary: docxSummary,
+          category: 'general',
+        });
 
         const artifact: GeneratedOutputArtifact = {
           id: artifactId,
@@ -2120,9 +2252,7 @@ Ground EVERY document-specific claim in the verified context below. If supportin
           sizeBytes: buffer.length,
           createdAt: new Date().toISOString(),
           verified,
-          verificationSummary: verified
-            ? `Verified OpenXML .docx archive (${buffer.length} bytes, ${extracted.length} chars extracted).`
-            : 'Failed to parse generated .docx content.',
+          verificationSummary: docxSummary,
           extractedPreview: extracted.slice(0, 600),
           downloadUrl: `/api/autonomous/outputs/${artifactId}`,
         };
@@ -2226,6 +2356,22 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
         this.store.saveOutputFile(artifactId, 'xlsx', buffer);
         const extracted = extractOfficeTextFromBuffer(buffer, fileName);
         const verified = buffer.length > 0 && extracted.trim().length > 0;
+        const xlsxSummary = verified
+          ? `Verified OpenXML .xlsx workbook (${sheets.length} sheet(s), ${buffer.length} bytes).`
+          : 'Failed to verify .xlsx content.';
+
+        this.persistAutomationArtifactToCreations({
+          task,
+          runtime,
+          artifactId,
+          title,
+          format: 'xlsx',
+          buffer,
+          markdownContent: extracted || `Excel Workbook: ${title}`,
+          verified,
+          verificationSummary: xlsxSummary,
+          category: 'spreadsheet',
+        });
 
         const artifact: GeneratedOutputArtifact = {
           id: artifactId,
@@ -2236,9 +2382,7 @@ Use ONLY verified figures from the context below; mark missing metrics explicitl
           sizeBytes: buffer.length,
           createdAt: new Date().toISOString(),
           verified,
-          verificationSummary: verified
-            ? `Verified OpenXML .xlsx workbook (${sheets.length} sheet(s), ${buffer.length} bytes).`
-            : 'Failed to verify .xlsx content.',
+          verificationSummary: xlsxSummary,
           extractedPreview: extracted.slice(0, 600),
           downloadUrl: `/api/autonomous/outputs/${artifactId}`,
         };
@@ -2324,6 +2468,22 @@ Use ONLY verified evidence below; clearly label assumptions or recommendations w
         this.store.saveOutputFile(artifactId, 'pptx', buffer);
         const extracted = extractOfficeTextFromBuffer(buffer, fileName);
         const verified = buffer.length > 0 && extracted.trim().length > 0;
+        const pptxSummary = verified
+          ? `Verified OpenXML .pptx deck (${slides.length} slide(s), ${buffer.length} bytes).`
+          : 'Failed to verify .pptx slides.';
+
+        this.persistAutomationArtifactToCreations({
+          task,
+          runtime,
+          artifactId,
+          title,
+          format: 'pptx',
+          buffer,
+          markdownContent: extracted || `Presentation Deck: ${title}`,
+          verified,
+          verificationSummary: pptxSummary,
+          category: 'presentation',
+        });
 
         const artifact: GeneratedOutputArtifact = {
           id: artifactId,
@@ -2334,9 +2494,7 @@ Use ONLY verified evidence below; clearly label assumptions or recommendations w
           sizeBytes: buffer.length,
           createdAt: new Date().toISOString(),
           verified,
-          verificationSummary: verified
-            ? `Verified OpenXML .pptx deck (${slides.length} slide(s), ${buffer.length} bytes).`
-            : 'Failed to verify .pptx slides.',
+          verificationSummary: pptxSummary,
           extractedPreview: extracted.slice(0, 600),
           downloadUrl: `/api/autonomous/outputs/${artifactId}`,
         };
@@ -2395,6 +2553,20 @@ Use ONLY verified evidence below; clearly label assumptions or recommendations w
         const buffer = Buffer.from(markdown, 'utf8');
         const artifactId = `art_${crypto.randomBytes(6).toString('hex')}`;
         this.store.saveOutputFile(artifactId, 'md', buffer);
+        const mdSummary = `Verified Markdown summary (${buffer.length} bytes).`;
+
+        this.persistAutomationArtifactToCreations({
+          task,
+          runtime,
+          artifactId,
+          title,
+          format: 'md',
+          buffer,
+          markdownContent: markdown,
+          verified: buffer.length > 0,
+          verificationSummary: mdSummary,
+          category: 'report',
+        });
 
         const artifact: GeneratedOutputArtifact = {
           id: artifactId,
@@ -2405,7 +2577,7 @@ Use ONLY verified evidence below; clearly label assumptions or recommendations w
           sizeBytes: buffer.length,
           createdAt: new Date().toISOString(),
           verified: buffer.length > 0,
-          verificationSummary: `Verified Markdown summary (${buffer.length} bytes).`,
+          verificationSummary: mdSummary,
           extractedPreview: markdown.slice(0, 600),
           downloadUrl: `/api/autonomous/outputs/${artifactId}`,
         };

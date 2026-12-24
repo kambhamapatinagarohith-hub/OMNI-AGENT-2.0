@@ -60,12 +60,6 @@ test('Tests 1-6: Automatic document & image persistence stores real files immedi
 
     const docStore = new ConfinedDocumentStore(docsDir);
     const mediaStore = new ConfinedMediaStore(mediaDir);
-    const workspaceStore = new ServerWorkspaceStore(workspaceDir);
-    const manager = new CreationsManager({
-      documentStore: docStore,
-      mediaStore,
-      workspaceStore,
-    });
 
     const userA = {
       requesterId: 'usr_alpha',

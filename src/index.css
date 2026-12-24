@@ -26,6 +26,15 @@
   #root {
     height: 100%;
     overflow: hidden;
+    overflow-x: clip;
+  }
+
+  button,
+  a,
+  select,
+  [role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   html {

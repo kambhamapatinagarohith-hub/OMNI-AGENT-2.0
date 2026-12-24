@@ -134,7 +134,12 @@ export function compactGeneratedDocsForFirestore(raw: unknown): GeneratedDocumen
     const fileName = typeof d.fileName === 'string' ? d.fileName.trim().slice(0, 120) : '';
     const downloadUrl = typeof d.downloadUrl === 'string' ? d.downloadUrl.trim().slice(0, 200) : '';
     const previewUrl = typeof d.previewUrl === 'string' ? d.previewUrl.trim().slice(0, 200) : '';
-    if (!id || !fileName || typeof d.format !== 'string' || !downloadUrl.startsWith('/api/documents/')) {
+    if (
+      !id ||
+      !fileName ||
+      typeof d.format !== 'string' ||
+      (!downloadUrl.startsWith('/api/documents/') && !downloadUrl.startsWith('/api/astro/report/'))
+    ) {
       continue;
     }
     out.push({
@@ -148,11 +153,27 @@ export function compactGeneratedDocsForFirestore(raw: unknown): GeneratedDocumen
       verified: Boolean(d.verified),
       verificationSummary: typeof d.verificationSummary === 'string' ? d.verificationSummary.slice(0, 160) : '',
       downloadUrl,
-      previewUrl: previewUrl.startsWith('/api/documents/') ? previewUrl : `/api/documents/${id}/preview`,
+      previewUrl:
+        previewUrl.startsWith('/api/documents/') || previewUrl.startsWith('/api/astro/report/')
+          ? previewUrl
+          : `/api/documents/${encodeURIComponent(id)}/preview`,
+      ...(typeof d.groupId === 'string' && d.groupId.trim() ? { groupId: d.groupId.trim().slice(0, 80) } : {}),
+      ...(typeof d.version === 'number' && Number.isFinite(d.version) ? { version: d.version } : {}),
+      ...(typeof d.versionId === 'string' && d.versionId.trim() ? { versionId: d.versionId.trim().slice(0, 32) } : {}),
+      ...(typeof d.conversationId === 'string' && d.conversationId.trim() ? { conversationId: d.conversationId.trim().slice(0, 80) } : {}),
+      ...(d.sourceStudio === 'ai_chat' || d.sourceStudio === 'document_studio' || d.sourceStudio === 'image_studio'
+        ? { sourceStudio: d.sourceStudio }
+        : {}),
+      ...(d.saveStatus === 'saving' || d.saveStatus === 'saved' || d.saveStatus === 'pending' || d.saveStatus === 'failed'
+        ? { saveStatus: d.saveStatus }
+        : {}),
+      ...(typeof d.storageReference === 'string' && d.storageReference.trim()
+        ? { storageReference: d.storageReference.trim().slice(0, 120) }
+        : {}),
       ...(typeof d.summary === 'string' && d.summary.trim() ? { summary: d.summary.trim().slice(0, 240) } : {}),
       createdAt: String(d.createdAt || new Date().toISOString()).slice(0, 40),
     });
-    if (out.length >= 10) break;
+    if (out.length >= 25) break;
   }
   return out.length > 0 ? out : undefined;
 }

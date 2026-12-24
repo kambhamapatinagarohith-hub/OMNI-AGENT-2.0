@@ -80,9 +80,9 @@ import {
   downloadAuthenticatedImage,
 } from './AuthenticatedImage';
 import { AutonomousTaskCard } from './AutonomousTaskCard';
-import { renderCategoryIcon } from './DocumentLibraryModal';
+import { renderCategoryIcon } from './DocumentCategoryIcon';
 import { GeneratedDocumentCard } from './GeneratedDocumentCard';
-import { GuestLockedPanel } from './GuestConversionModal';
+import { GuestLockedPanel } from './GuestLockedPanel';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { estimateReadTime } from '../lib/readTime';
 import {
@@ -100,6 +100,8 @@ interface MessageListProps {
   quickPrompts: QuickPrompt[];
   activeProject: ProjectItem | null;
   attachedDocuments: AttachedDocument[];
+  sessionGeneratedDocuments?: GeneratedDocumentRecord[];
+  sessionGeneratedImages?: ChatImageAttachment[];
   sessionArtifacts?: ChatSessionArtifactRef[];
   autonomousTasks: AutonomousTask[];
   savedCloudArtifactIds?: Set<string>;
@@ -181,6 +183,8 @@ export function MessageList({
   quickPrompts,
   activeProject,
   attachedDocuments,
+  sessionGeneratedDocuments,
+  sessionGeneratedImages,
   sessionArtifacts,
   autonomousTasks,
   savedCloudArtifactIds,
@@ -740,9 +744,18 @@ export function MessageList({
         createdAt: '',
         updatedAt: '',
         attachedDocuments,
+        generatedDocuments: sessionGeneratedDocuments,
+        generatedImages: sessionGeneratedImages,
         artifacts: sessionArtifacts,
       }),
-    [activeProject?.id, messages, attachedDocuments, sessionArtifacts]
+    [
+      activeProject?.id,
+      messages,
+      attachedDocuments,
+      sessionGeneratedDocuments,
+      sessionGeneratedImages,
+      sessionArtifacts,
+    ]
   );
 
   const attachedDocById = useMemo(

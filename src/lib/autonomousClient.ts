@@ -34,6 +34,7 @@ import type {
   CreationsFilterCategory,
   CreationsListResponse,
   CreationsSortMode,
+  PersistCreationResult,
 } from './creationsShared';
 import type { ScheduleFrequency, ScheduledAutomation } from './scheduler';
 import type { EnterprisePermission, EnterpriseRole } from './securityGuard';
@@ -2448,15 +2449,10 @@ export async function generateAstroReportApi(params: {
   title: string;
   format: 'md' | 'pdf' | 'docx' | 'html' | 'txt';
   markdownContent: string;
+  conversationId?: string;
+  idempotencyKey?: string;
 }): Promise<{
-  document: {
-    id: string;
-    title: string;
-    fileName: string;
-    format: string;
-    downloadUrl: string;
-    sizeBytes: number;
-  };
+  document: GeneratedDocumentRecord;
 }> {
   const res = await authenticatedFetch('/api/astro/report', {
     method: 'POST',
@@ -2465,14 +2461,7 @@ export async function generateAstroReportApi(params: {
     timeoutMs: 30_000,
   });
   const data = (await res.json().catch(() => ({}))) as {
-    document?: {
-      id: string;
-      title: string;
-      fileName: string;
-      format: string;
-      downloadUrl: string;
-      sizeBytes: number;
-    };
+    document?: GeneratedDocumentRecord;
     error?: string;
   };
   if (!res.ok || !data.document) {
@@ -3691,6 +3680,50 @@ export async function listCreationsApi(params?: {
     throw new Error(errPayload.error || `Failed to load creations (HTTP ${res.status}).`);
   }
   return (await res.json()) as CreationsListResponse;
+}
+
+export async function persistCreationApi(params: {
+  kind: CreationKind;
+  assetId?: string;
+  idempotencyKey?: string;
+  sourceStudio?: AssetSourceStudio;
+  conversationId?: string;
+  title?: string;
+  format?: string;
+  category?: string;
+  sourcePrompt?: string;
+  fallbackTextContent?: string;
+  fallbackSvgOrBase64?: string;
+  fallbackMimeType?: string;
+  aspectRatio?: string;
+  quality?: string;
+}): Promise<PersistCreationResult> {
+  const res = await authenticatedFetch('/api/creations/persist', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+    timeoutMs: 30_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<PersistCreationResult> & {
+    error?: string;
+    code?: string;
+    requiresRegistration?: boolean;
+    conversionReason?: GuestConversionReason;
+  };
+  if (!res.ok || !data.ok || !data.creation) {
+    throwIfGuestRestricted(res.status, data, 'my_creations');
+    const err = new Error(
+      data.error || `Could not save ${params.kind} to your records (HTTP ${res.status}).`
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return {
+    ok: true,
+    creation: data.creation,
+    deduplicated: Boolean(data.deduplicated),
+    verified: Boolean(data.verified),
+  };
 }
 
 export async function renameCreationApi(params: {

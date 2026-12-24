@@ -24,7 +24,6 @@ import {
   ROLE_DEFINITIONS,
   decryptAtRest,
   decryptAtRestWithKeyRing,
-  encryptAtRest,
   encryptAtRestWithKeyRing,
   isEncryptedEnvelope,
   normalizeEnterpriseRole,

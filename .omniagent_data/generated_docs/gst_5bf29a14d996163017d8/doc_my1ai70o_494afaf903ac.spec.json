@@ -1,0 +1,45 @@
+{
+  "title": "Live QA Vedic Report",
+  "subtitle": "OMNI ASTRO · Universal Global Astrology Intelligence Engine",
+  "category": "report",
+  "summary": "Exported Live QA Vedic Report preserving cultural terminology, independent calculation outputs, and responsible-use disclosures.",
+  "markdownContent": "# Live QA Report\n\nVerified ELP-2000-82 calculation.",
+  "sheets": [
+    {
+      "name": "Structured Summary",
+      "headers": [
+        "Section",
+        "Content / Detail",
+        "Type"
+      ],
+      "rows": [
+        [
+          "Executive Summary",
+          "Exported Live QA Vedic Report preserving cultural terminology, independent calculation outputs, and responsible-use disclosures.",
+          "Included"
+        ],
+        [
+          "Live QA Report",
+          "Verified ELP-2000-82 calculation.",
+          "Narrative"
+        ]
+      ]
+    }
+  ],
+  "slides": [
+    {
+      "title": "Live QA Vedic Report",
+      "subtitle": "OMNI ASTRO · Universal Global Astrology Intelligence Engine",
+      "bullets": [
+        "Exported Live QA Vedic Report preserving cultural terminology, independent calculation outputs, and responsible-use disclosures."
+      ]
+    },
+    {
+      "title": "Live QA Report",
+      "bullets": [
+        "Verified ELP-2000-82 calculation."
+      ]
+    }
+  ],
+  "version": 1
+}

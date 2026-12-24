@@ -78,20 +78,19 @@ export function DeliverablesStudioPanel({ userRole }: DeliverablesStudioPanelPro
       const res = await fetchDeliverablesApi();
       setTemplates(res.templates);
       setDeliverables(res.deliverables);
-      if (!activePreview && res.deliverables.length > 0) {
-        setActivePreview(res.deliverables[0]);
+      if (res.deliverables.length > 0) {
+        setActivePreview((prev) => prev ?? res.deliverables[0]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load Deliverables Studio.');
     } finally {
       setLoading(false);
     }
-  }, [activePreview]);
+  }, []);
 
   useEffect(() => {
     void loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadData]);
 
   const currentTemplate = templates.find((t) => t.id === selectedType) ?? templates[0];
 

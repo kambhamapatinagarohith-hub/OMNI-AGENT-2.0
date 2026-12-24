@@ -39,6 +39,7 @@ import {
 } from '../lib/documents';
 import { readDeviceFiles } from '../lib/documentClient';
 import type { GuestConversionReason } from '../lib/guestAccess';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   collectProjectAssets,
   collectSessionAssets,
@@ -1114,6 +1115,7 @@ export function Sidebar({
             )}
           </div>
         )}
+        <PWAInstallButton variant="sidebar" />
         <p
           className="text-center text-[10.5px] font-medium leading-tight text-[#52607a] dark:text-slate-400"
           title={OFFICIAL_BRANDING.footerAttribution}

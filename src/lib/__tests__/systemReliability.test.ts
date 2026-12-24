@@ -15,7 +15,6 @@ import {
 } from '../systemTelemetry.ts';
 import {
   InFlightDeduplicator,
-  MAX_CHAT_MESSAGES,
   MAX_PROMPT_CHARS,
   buildQuickRequestSignature,
   isSafeHref,

@@ -2,21 +2,17 @@ import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } fr
 import {
   Check,
   Cloud,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
   FolderOpen,
   HardDrive,
-  Image,
   Link2,
   Loader2,
   Plus,
-  Presentation,
   StickyNote,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { renderCategoryIcon } from './DocumentCategoryIcon';
 import {
   ACCEPTED_DEVICE_DOCUMENT_INPUT,
   CLOUD_FORMAT_PRESETS,
@@ -40,21 +36,6 @@ interface DocumentLibraryModalProps {
   onAttachDocuments: (docs: AttachedDocument[]) => void;
   onSaveToCloudLibrary: (docs: AttachedDocument[]) => void;
   onRemoveFromCloudLibrary: (docId: string) => void;
-}
-
-export function renderCategoryIcon(category: AttachedDocument['category'], className = 'h-4 w-4') {
-  switch (category) {
-    case 'spreadsheet':
-      return <FileSpreadsheet className={className} aria-hidden="true" />;
-    case 'presentation':
-      return <Presentation className={className} aria-hidden="true" />;
-    case 'code':
-      return <FileCode2 className={className} aria-hidden="true" />;
-    case 'image':
-      return <Image className={className} aria-hidden="true" />;
-    default:
-      return <FileText className={className} aria-hidden="true" />;
-  }
 }
 
 export function DocumentLibraryModal({

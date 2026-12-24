@@ -2,6 +2,9 @@ import {
   computeAngles,
   computeAyanamsha,
   computeTropicalEphemeris,
+  dateToJulianDay,
+  formatDMS,
+  norm180,
   norm360,
 } from '../ephemeris.ts';
 import type {
@@ -10,7 +13,9 @@ import type {
   AyanamshaSystem,
   HouseSystem,
   PlanetaryPosition,
+  TransitPlacement,
   VedicChartResult,
+  VimshottariAntardashaItem,
 } from '../types.ts';
 
 const RASHIS = [
@@ -27,6 +32,46 @@ const RASHIS = [
   { name: 'Aquarius', sanskrit: 'Kumbha', lord: 'Saturn' },
   { name: 'Pisces', sanskrit: 'Meena', lord: 'Jupiter' },
 ] as const;
+
+const VEDIC_EXALTATION: Record<string, number> = {
+  Sun: 0,      // Aries
+  Moon: 1,     // Taurus
+  Mars: 9,     // Capricorn
+  Mercury: 5,  // Virgo
+  Jupiter: 3,  // Cancer
+  Venus: 11,   // Pisces
+  Saturn: 6,   // Libra
+};
+
+function getVedicDignity(body: string, signIndex: number): string | undefined {
+  if (!(body in VEDIC_EXALTATION)) return undefined;
+  if (VEDIC_EXALTATION[body] === signIndex) return 'Exalted';
+  if ((VEDIC_EXALTATION[body] + 6) % 12 === signIndex) return 'Debilitated';
+  if (RASHIS[signIndex].lord === body) return 'Own Sign';
+  return undefined;
+}
+
+function isCombust(
+  body: string,
+  siderealLon: number,
+  sunSiderealLon: number,
+  retrograde?: boolean
+): boolean | undefined {
+  if (body === 'Sun' || body.startsWith('Rahu') || body.startsWith('Ketu')) {
+    return undefined;
+  }
+  const orbs: Record<string, number> = {
+    Moon: 12,
+    Mars: 17,
+    Mercury: retrograde ? 12 : 14,
+    Jupiter: 11,
+    Venus: retrograde ? 8 : 10,
+    Saturn: 15,
+  };
+  const limit = orbs[body];
+  if (limit == null) return undefined;
+  return Math.abs(norm180(siderealLon - sunSiderealLon)) <= limit;
+}
 
 const NAKSHATRAS: Array<{ name: string; lord: string }> = [
   { name: 'Ashwini', lord: 'Ketu' },
@@ -132,15 +177,27 @@ function computeNakshatraAndSubLord(siderealLon: number): {
 function makeVedicPosition(
   body: string,
   siderealLon: number,
-  retrograde?: boolean,
-  ascSignIdx?: number | null
+  options: {
+    retrograde?: boolean;
+    speedDegPerDay?: number;
+    ascSignIdx?: number | null;
+    sunSiderealLon?: number;
+  } = {}
 ): PlanetaryPosition {
   const lon = norm360(siderealLon);
   const signIndex = Math.floor(lon / 30) % 12;
+  const degreeInSign = lon % 30;
   const rashi = RASHIS[signIndex];
   const nak = computeNakshatraAndSubLord(lon);
   const house =
-    ascSignIdx != null ? ((signIndex - ascSignIdx + 12) % 12) + 1 : undefined;
+    options.ascSignIdx != null
+      ? ((signIndex - options.ascSignIdx + 12) % 12) + 1
+      : undefined;
+
+  // D9 Navamsa: each sign divided into 9 parts of 3°20' (30/9°), cycling continuously from Aries
+  const navamsaIndex = Math.floor(lon / (30 / 9)) % 12;
+  const navamsaRashi = RASHIS[navamsaIndex];
+  const vargottama = navamsaIndex === signIndex;
 
   return {
     body,
@@ -148,9 +205,18 @@ function makeVedicPosition(
     signIndex,
     sign: rashi.name,
     signSanskrit: rashi.sanskrit,
-    degreeInSign: Number((lon % 30).toFixed(4)),
+    degreeInSign: Number(degreeInSign.toFixed(4)),
+    dms: formatDMS(degreeInSign),
     house,
-    retrograde,
+    retrograde: options.retrograde,
+    speedDegPerDay: options.speedDegPerDay,
+    combust:
+      options.sunSiderealLon != null
+        ? isCombust(body, lon, options.sunSiderealLon, options.retrograde)
+        : undefined,
+    navamsaSign: `${navamsaRashi.name} (${navamsaRashi.sanskrit})`,
+    vargottama,
+    dignity: getVedicDignity(body, signIndex),
     nakshatra: nak.nakshatra,
     nakshatraIndex: nak.nakshatraIndex,
     nakshatraLord: nak.nakshatraLord,
@@ -198,15 +264,27 @@ function computeVimshottariDashas(
   const dashas: VedicChartResult['vimshottariDasha'] = [];
   let cursorDays = 0;
   const nowDaysFromBirth = (nowUtc.getTime() - birthUtc.getTime()) / 86_400_000;
+  let activeMahaStartDaysFromBirth = 0;
+  let activeMahaLordIdx = startIdx;
+  let activeMahaFound = false;
 
   for (let i = 0; i < 9; i += 1) {
-    const entry = VIMSHOTTARI_ORDER[(startIdx + i) % 9];
+    const orderIdx = (startIdx + i) % 9;
+    const entry = VIMSHOTTARI_ORDER[orderIdx];
     const durationYears = i === 0 ? balanceYears : entry.years;
     const durationDays = durationYears * DAYS_PER_YEAR;
     const startDate = addDaysIso(birthUtc, cursorDays);
     const endDate = addDaysIso(birthUtc, cursorDays + durationDays);
     const isCurrent =
       nowDaysFromBirth >= cursorDays && nowDaysFromBirth < cursorDays + durationDays;
+
+    if (isCurrent) {
+      activeMahaFound = true;
+      activeMahaLordIdx = orderIdx;
+      // Align full Mahadasha start back by elapsed fraction when birth balance is active
+      activeMahaStartDaysFromBirth =
+        i === 0 ? -firstEntry.years * fractionElapsed * DAYS_PER_YEAR : cursorDays;
+    }
 
     dashas.push({
       lord: entry.lord,
@@ -218,7 +296,74 @@ function computeVimshottariDashas(
     cursorDays += durationDays;
   }
 
-  return { balanceYears: Number(balanceYears.toFixed(2)), dashas };
+  // Compute Antardasha (Bhukti) sub-periods for the active Mahadasha
+  const currentAntardashas: VimshottariAntardashaItem[] = [];
+  if (activeMahaFound) {
+    const maha = VIMSHOTTARI_ORDER[activeMahaLordIdx];
+    let subCursor = activeMahaStartDaysFromBirth;
+    for (let j = 0; j < 9; j += 1) {
+      const antar = VIMSHOTTARI_ORDER[(activeMahaLordIdx + j) % 9];
+      const antarDays = ((maha.years * antar.years) / 120) * DAYS_PER_YEAR;
+      const startIso = addDaysIso(birthUtc, subCursor);
+      const endIso = addDaysIso(birthUtc, subCursor + antarDays);
+      const isCurrent =
+        nowDaysFromBirth >= subCursor && nowDaysFromBirth < subCursor + antarDays;
+      currentAntardashas.push({
+        mahadashaLord: maha.lord,
+        antardashaLord: antar.lord,
+        startDate: startIso,
+        endDate: endIso,
+        isCurrent,
+      });
+      subCursor += antarDays;
+    }
+  }
+
+  return {
+    balanceYears: Number(balanceYears.toFixed(2)),
+    dashas,
+    currentAntardashas,
+  };
+}
+
+function computeVedicTransits(
+  ayanamshaSystem: AyanamshaSystem,
+  natalMoonSignIdx: number,
+  natalAscSignIdx: number | null,
+  referenceDate: Date = new Date()
+): TransitPlacement[] {
+  const nowJd = dateToJulianDay(referenceDate);
+  const nowAyan = computeAyanamsha(nowJd, ayanamshaSystem);
+  const nowTrop = computeTropicalEphemeris(nowJd);
+
+  const items: Array<{ body: string; lon: number; retrograde?: boolean }> = [
+    { body: 'Sun', lon: nowTrop.sun - nowAyan, retrograde: false },
+    { body: 'Moon', lon: nowTrop.moon - nowAyan, retrograde: false },
+    { body: 'Mars', lon: nowTrop.mars.longitude - nowAyan, retrograde: nowTrop.mars.retrograde },
+    { body: 'Mercury', lon: nowTrop.mercury.longitude - nowAyan, retrograde: nowTrop.mercury.retrograde },
+    { body: 'Jupiter', lon: nowTrop.jupiter.longitude - nowAyan, retrograde: nowTrop.jupiter.retrograde },
+    { body: 'Venus', lon: nowTrop.venus.longitude - nowAyan, retrograde: nowTrop.venus.retrograde },
+    { body: 'Saturn', lon: nowTrop.saturn.longitude - nowAyan, retrograde: nowTrop.saturn.retrograde },
+    { body: 'Rahu', lon: nowTrop.northNode - nowAyan, retrograde: true },
+    { body: 'Ketu', lon: nowTrop.southNode - nowAyan, retrograde: true },
+  ];
+
+  return items.map((item) => {
+    const lon = norm360(item.lon);
+    const signIndex = Math.floor(lon / 30) % 12;
+    const deg = lon % 30;
+    const rashi = RASHIS[signIndex];
+    return {
+      body: item.body,
+      sign: `${rashi.name} (${rashi.sanskrit})`,
+      degreeInSign: Number(deg.toFixed(2)),
+      dms: formatDMS(deg),
+      retrograde: item.retrograde,
+      houseFromMoon: ((signIndex - natalMoonSignIdx + 12) % 12) + 1,
+      houseFromLagna:
+        natalAscSignIdx != null ? ((signIndex - natalAscSignIdx + 12) % 12) + 1 : undefined,
+    };
+  });
 }
 
 const JAIMINI_KARAKA_LABELS = [
@@ -262,29 +407,45 @@ export function calculateVedicChart(
     const angles = computeAngles(jd, birthInput.latitude, birthInput.longitude);
     const sidAsc = norm360(angles.ascendant - ayanamshaDeg);
     ascSignIdx = Math.floor(sidAsc / 30) % 12;
-    ascendant = makeVedicPosition('Ascendant (Lagna)', sidAsc, false, ascSignIdx);
+    ascendant = makeVedicPosition('Ascendant (Lagna)', sidAsc, {
+      retrograde: false,
+      ascSignIdx,
+    });
   }
 
+  const sunSid = norm360(trop.sun - ayanamshaDeg);
   const planets: PlanetaryPosition[] = [
-    makeVedicPosition('Sun', trop.sun - ayanamshaDeg, false, ascSignIdx),
-    makeVedicPosition('Moon', trop.moon - ayanamshaDeg, false, ascSignIdx),
-    makeVedicPosition('Mercury', trop.mercury.longitude - ayanamshaDeg, trop.mercury.retrograde, ascSignIdx),
-    makeVedicPosition('Venus', trop.venus.longitude - ayanamshaDeg, trop.venus.retrograde, ascSignIdx),
-    makeVedicPosition('Mars', trop.mars.longitude - ayanamshaDeg, trop.mars.retrograde, ascSignIdx),
-    makeVedicPosition('Jupiter', trop.jupiter.longitude - ayanamshaDeg, trop.jupiter.retrograde, ascSignIdx),
-    makeVedicPosition('Saturn', trop.saturn.longitude - ayanamshaDeg, trop.saturn.retrograde, ascSignIdx),
-    makeVedicPosition('Rahu (Mean North Node)', trop.northNode - ayanamshaDeg, true, ascSignIdx),
-    makeVedicPosition('Ketu (Mean South Node)', trop.southNode - ayanamshaDeg, true, ascSignIdx),
+    makeVedicPosition('Sun', sunSid, { retrograde: false, speedDegPerDay: 0.9856, ascSignIdx }),
+    makeVedicPosition('Moon', trop.moon - ayanamshaDeg, { retrograde: false, speedDegPerDay: 13.1764, ascSignIdx, sunSiderealLon: sunSid }),
+    makeVedicPosition('Mercury', trop.mercury.longitude - ayanamshaDeg, { retrograde: trop.mercury.retrograde, speedDegPerDay: trop.mercury.speedDegPerDay, ascSignIdx, sunSiderealLon: sunSid }),
+    makeVedicPosition('Venus', trop.venus.longitude - ayanamshaDeg, { retrograde: trop.venus.retrograde, speedDegPerDay: trop.venus.speedDegPerDay, ascSignIdx, sunSiderealLon: sunSid }),
+    makeVedicPosition('Mars', trop.mars.longitude - ayanamshaDeg, { retrograde: trop.mars.retrograde, speedDegPerDay: trop.mars.speedDegPerDay, ascSignIdx, sunSiderealLon: sunSid }),
+    makeVedicPosition('Jupiter', trop.jupiter.longitude - ayanamshaDeg, { retrograde: trop.jupiter.retrograde, speedDegPerDay: trop.jupiter.speedDegPerDay, ascSignIdx, sunSiderealLon: sunSid }),
+    makeVedicPosition('Saturn', trop.saturn.longitude - ayanamshaDeg, { retrograde: trop.saturn.retrograde, speedDegPerDay: trop.saturn.speedDegPerDay, ascSignIdx, sunSiderealLon: sunSid }),
+    makeVedicPosition('Rahu (Mean North Node)', trop.northNode - ayanamshaDeg, { retrograde: true, speedDegPerDay: -0.053, ascSignIdx }),
+    makeVedicPosition('Ketu (Mean South Node)', trop.southNode - ayanamshaDeg, { retrograde: true, speedDegPerDay: -0.053, ascSignIdx }),
   ];
 
   const sun = planets[0];
   const moon = planets[1];
   const moonNak = computeNakshatraAndSubLord(moon.longitude);
   const panchanga = computePanchanga(sun.longitude, moon.longitude);
-  const { balanceYears, dashas } = computeVimshottariDashas(
+  const { balanceYears, dashas, currentAntardashas } = computeVimshottariDashas(
     birthUtc,
     moonNak.nakshatraLord,
     moonNak.fractionInNakshatra
+  );
+
+  // Live Gochar transits anchored to queryDate (if supplied) or current time
+  const transitRefDate =
+    birthInput.queryDate && /^\d{4}-\d{2}-\d{2}$/.test(birthInput.queryDate.trim())
+      ? new Date(`${birthInput.queryDate.trim()}T12:00:00Z`)
+      : new Date();
+  const currentTransits = computeVedicTransits(
+    ayanamshaSystem,
+    moon.signIndex,
+    ascSignIdx,
+    transitRefDate
   );
 
   // Houses anchored to Lagna if known, otherwise Chandra Lagna (Moon sign) labeled cleanly
@@ -301,7 +462,7 @@ export function calculateVedicChart(
     };
   });
 
-  // Always compute Jaimini 7 Chara Karakas for Jaimini mode (and optionally expose)
+  // Always compute Jaimini 7 Chara Karakas for Jaimini mode
   const sevenClassical = planets.slice(0, 7);
   const sortedForJaimini = [...sevenClassical].sort((a, b) => b.degreeInSign - a.degreeInSign);
   const jaiminiKarakas =
@@ -331,6 +492,8 @@ export function calculateVedicChart(
     },
     panchanga,
     vimshottariDasha: dashas,
+    currentAntardashas,
+    currentTransits,
     jaiminiKarakas,
     houses,
   };

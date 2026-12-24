@@ -1,7 +1,7 @@
 import { Cloud, ExternalLink, HardDrive, Trash2, X } from 'lucide-react';
 import { formatFileSize, type AttachedDocument } from '../lib/documents';
 import { estimateReadTime } from '../lib/readTime';
-import { renderCategoryIcon } from './DocumentLibraryModal';
+import { renderCategoryIcon } from './DocumentCategoryIcon';
 
 interface DocumentPreviewModalProps {
   document: AttachedDocument | null;

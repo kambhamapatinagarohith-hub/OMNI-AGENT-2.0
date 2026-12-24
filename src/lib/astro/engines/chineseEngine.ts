@@ -1,14 +1,20 @@
-import { computeSunLongitude, gregorianToJulianDay } from '../ephemeris.ts';
+import {
+  computeEquationOfTimeMinutes,
+  computeSunLongitude,
+  gregorianToJulianDay,
+} from '../ephemeris.ts';
 import type {
   AstroTraditionSpec,
   BaZiPillar,
   ChineseChartResult,
 } from '../types.ts';
 
+type FiveElement = 'Wood' | 'Fire' | 'Earth' | 'Metal' | 'Water';
+
 const HEAVENLY_STEMS: Array<{
   char: string;
   pinyin: string;
-  element: 'Wood' | 'Fire' | 'Earth' | 'Metal' | 'Water';
+  element: FiveElement;
   polarity: 'Yin' | 'Yang';
 }> = [
   { char: '甲', pinyin: 'Jia', element: 'Wood', polarity: 'Yang' },
@@ -26,23 +32,52 @@ const HEAVENLY_STEMS: Array<{
 const EARTHLY_BRANCHES: Array<{
   char: string;
   pinyin: string;
-  element: 'Wood' | 'Fire' | 'Earth' | 'Metal' | 'Water';
+  element: FiveElement;
   animal: string;
   vietnameseAnimal: string;
+  hiddenStems: string[]; // Classical Cang Gan (Main Qi, Middle Qi, Residual Qi)
 }> = [
-  { char: '子', pinyin: 'Zi', element: 'Water', animal: 'Rat', vietnameseAnimal: 'Rat (Tý)' },
-  { char: '丑', pinyin: 'Chou', element: 'Earth', animal: 'Ox', vietnameseAnimal: 'Water Buffalo (Sửu)' },
-  { char: '寅', pinyin: 'Yin', element: 'Wood', animal: 'Tiger', vietnameseAnimal: 'Tiger (Dần)' },
-  { char: '卯', pinyin: 'Mao', element: 'Wood', animal: 'Rabbit', vietnameseAnimal: 'Cat (Mão)' },
-  { char: '辰', pinyin: 'Chen', element: 'Earth', animal: 'Dragon', vietnameseAnimal: 'Dragon (Thìn)' },
-  { char: '巳', pinyin: 'Si', element: 'Fire', animal: 'Snake', vietnameseAnimal: 'Snake (Tỵ)' },
-  { char: '午', pinyin: 'Wu', element: 'Fire', animal: 'Horse', vietnameseAnimal: 'Horse (Ngọ)' },
-  { char: '未', pinyin: 'Wei', element: 'Earth', animal: 'Goat', vietnameseAnimal: 'Goat (Mùi)' },
-  { char: '申', pinyin: 'Shen', element: 'Metal', animal: 'Monkey', vietnameseAnimal: 'Monkey (Thân)' },
-  { char: '酉', pinyin: 'You', element: 'Metal', animal: 'Rooster', vietnameseAnimal: 'Rooster (Dậu)' },
-  { char: '戌', pinyin: 'Xu', element: 'Earth', animal: 'Dog', vietnameseAnimal: 'Dog (Tuất)' },
-  { char: '亥', pinyin: 'Hai', element: 'Water', animal: 'Pig', vietnameseAnimal: 'Pig (Hợi)' },
+  { char: '子', pinyin: 'Zi', element: 'Water', animal: 'Rat', vietnameseAnimal: 'Rat (Tý)', hiddenStems: ['癸 Gui (Water)'] },
+  { char: '丑', pinyin: 'Chou', element: 'Earth', animal: 'Ox', vietnameseAnimal: 'Water Buffalo (Sửu)', hiddenStems: ['己 Ji (Earth)', '癸 Gui (Water)', '辛 Xin (Metal)'] },
+  { char: '寅', pinyin: 'Yin', element: 'Wood', animal: 'Tiger', vietnameseAnimal: 'Tiger (Dần)', hiddenStems: ['甲 Jia (Wood)', '丙 Bing (Fire)', '戊 Wu (Earth)'] },
+  { char: '卯', pinyin: 'Mao', element: 'Wood', animal: 'Rabbit', vietnameseAnimal: 'Cat (Mão)', hiddenStems: ['乙 Yi (Wood)'] },
+  { char: '辰', pinyin: 'Chen', element: 'Earth', animal: 'Dragon', vietnameseAnimal: 'Dragon (Thìn)', hiddenStems: ['戊 Wu (Earth)', '乙 Yi (Wood)', '癸 Gui (Water)'] },
+  { char: '巳', pinyin: 'Si', element: 'Fire', animal: 'Snake', vietnameseAnimal: 'Snake (Tỵ)', hiddenStems: ['丙 Bing (Fire)', '庚 Geng (Metal)', '戊 Wu (Earth)'] },
+  { char: '午', pinyin: 'Wu', element: 'Fire', animal: 'Horse', vietnameseAnimal: 'Horse (Ngọ)', hiddenStems: ['丁 Ding (Fire)', '己 Ji (Earth)'] },
+  { char: '未', pinyin: 'Wei', element: 'Earth', animal: 'Goat', vietnameseAnimal: 'Goat (Mùi)', hiddenStems: ['己 Ji (Earth)', '丁 Ding (Fire)', '乙 Yi (Wood)'] },
+  { char: '申', pinyin: 'Shen', element: 'Metal', animal: 'Monkey', vietnameseAnimal: 'Monkey (Thân)', hiddenStems: ['庚 Geng (Metal)', '壬 Ren (Water)', '戊 Wu (Earth)'] },
+  { char: '酉', pinyin: 'You', element: 'Metal', animal: 'Rooster', vietnameseAnimal: 'Rooster (Dậu)', hiddenStems: ['辛 Xin (Metal)'] },
+  { char: '戌', pinyin: 'Xu', element: 'Earth', animal: 'Dog', vietnameseAnimal: 'Dog (Tuất)', hiddenStems: ['戊 Wu (Earth)', '辛 Xin (Metal)', '丁 Ding (Fire)'] },
+  { char: '亥', pinyin: 'Hai', element: 'Water', animal: 'Pig', vietnameseAnimal: 'Pig (Hợi)', hiddenStems: ['壬 Ren (Water)', '甲 Jia (Wood)'] },
 ];
+
+const ELEMENT_ORDER: FiveElement[] = ['Wood', 'Fire', 'Earth', 'Metal', 'Water'];
+
+/**
+ * Computes classical BaZi Ten God (Shi Shen) of a Heavenly Stem relative to the Day Master.
+ */
+function getTenGod(dayStemIdx: number, targetStemIdx: number, isDayPillar: boolean): string {
+  if (isDayPillar) return 'Day Master (Ri Zhu)';
+  const dm = HEAVENLY_STEMS[mod(dayStemIdx, 10)];
+  const tg = HEAVENLY_STEMS[mod(targetStemIdx, 10)];
+  const samePolarity = dm.polarity === tg.polarity;
+  const dmEl = ELEMENT_ORDER.indexOf(dm.element);
+  const tgEl = ELEMENT_ORDER.indexOf(tg.element);
+  const rel = mod(tgEl - dmEl, 5);
+  switch (rel) {
+    case 0: // Same element
+      return samePolarity ? 'Friend (Bi Jian)' : 'Rob Wealth (Jie Cai)';
+    case 1: // Day Master produces
+      return samePolarity ? 'Eating God (Shi Shen)' : 'Hurting Officer (Shang Guan)';
+    case 2: // Day Master controls
+      return samePolarity ? 'Indirect Wealth (Pian Cai)' : 'Direct Wealth (Zheng Cai)';
+    case 3: // Controls Day Master
+      return samePolarity ? 'Seven Killings (Qi Sha)' : 'Direct Officer (Zheng Guan)';
+    case 4: // Produces Day Master
+    default:
+      return samePolarity ? 'Indirect Resource (Pian Yin)' : 'Direct Resource (Zheng Yin)';
+  }
+}
 
 function mod(n: number, m: number): number {
   return ((n % m) + m) % m;
@@ -52,6 +87,7 @@ function buildPillar(
   pillar: BaZiPillar['pillar'],
   stemIdx: number,
   branchIdx: number,
+  dayStemIdx: number,
   isVietnamese: boolean
 ): BaZiPillar {
   const s = HEAVENLY_STEMS[mod(stemIdx, 10)];
@@ -65,6 +101,8 @@ function buildPillar(
     stemElement: s.element,
     polarity: s.polarity,
     branchAnimal: isVietnamese ? b.vietnameseAnimal : b.animal,
+    tenGod: getTenGod(dayStemIdx, stemIdx, pillar === 'Day'),
+    hiddenStems: [...b.hiddenStems],
   };
 }
 
@@ -80,7 +118,8 @@ function getSolarTermMonthIndex(sunTropicalLon: number): number {
  * Independent East Asian Sexagenary / BaZi Four Pillars Calculation Engine.
  * Covers Chinese Astrology, BaZi, Chinese Zodiac, Japanese Shichu Suimei,
  * Korean Saju Palja, and Vietnamese Can Chi (with Cat & Water Buffalo).
- * Uses solar-term (JieQi) boundaries computed directly from apparent solar longitude.
+ * Uses solar-term (JieQi) boundaries computed directly from apparent solar longitude
+ * and True Local Solar Time (longitude + Equation of Time) when coordinates are known.
  */
 export function calculateChineseChart(
   tradition: AstroTraditionSpec,
@@ -88,11 +127,41 @@ export function calculateChineseChart(
   month: number,
   day: number,
   hour: number,
-  hasBirthTime: boolean
+  hasBirthTime: boolean,
+  options?: {
+    minute?: number;
+    longitudeDeg?: number | null;
+    offsetMinutes?: number;
+    jdUtc?: number;
+  }
 ): ChineseChartResult {
   const isVietnamese = tradition.variantMode === 'vietnamese';
-  const jdLocalNoon = gregorianToJulianDay(year, month, day, hasBirthTime ? hour : 12);
-  const sunLon = computeSunLongitude(jdLocalNoon);
+  const minute = options?.minute ?? 0;
+
+  let effHourFloat = hasBirthTime ? hour + minute / 60 : 12;
+  let trueSolarTimeNote =
+    'Using local clock time (add birthplace coordinates for True Local Solar Time correction).';
+  const jdForSolar =
+    typeof options?.jdUtc === 'number' && Number.isFinite(options.jdUtc)
+      ? options.jdUtc
+      : gregorianToJulianDay(year, month, day, hasBirthTime ? hour + minute / 60 : 12);
+
+  if (
+    hasBirthTime &&
+    typeof options?.longitudeDeg === 'number' &&
+    Number.isFinite(options.longitudeDeg)
+  ) {
+    const offsetMinutes = options.offsetMinutes ?? 0;
+    const standardMeridianDeg = (offsetMinutes / 60) * 15;
+    const lonCorrMin = (options.longitudeDeg - standardMeridianDeg) * 4;
+    const eotMin = computeEquationOfTimeMinutes(jdForSolar);
+    const totalCorrMin = lonCorrMin + eotMin;
+    effHourFloat = hour + minute / 60 + totalCorrMin / 60;
+    const sign = totalCorrMin >= 0 ? '+' : '';
+    trueSolarTimeNote = `True Local Solar Time applied (${sign}${totalCorrMin.toFixed(1)} min: longitude ${lonCorrMin >= 0 ? '+' : ''}${lonCorrMin.toFixed(1)}m, Eq. of Time ${eotMin >= 0 ? '+' : ''}${eotMin.toFixed(1)}m).`;
+  }
+
+  const sunLon = computeSunLongitude(jdForSolar);
 
   // Solar year changes at Li Chun (apparent solar longitude = 315°, ~Feb 3–5)
   let solarYear = year;
@@ -103,31 +172,33 @@ export function calculateChineseChart(
   // Year Pillar: 1984 = Jia-Zi (stem 0, branch 0)
   const yearStemIdx = mod(solarYear - 4, 10);
   const yearBranchIdx = mod(solarYear - 4, 12);
-  const yearPillar = buildPillar('Year', yearStemIdx, yearBranchIdx, isVietnamese);
+
+  // Day Pillar: anchor 2000-01-01 (JDN 2451545) = Wu-Wu (戊午): stem 4, branch 6
+  const dayShift = effHourFloat < 0 ? -1 : effHourFloat >= 24 ? 1 : 0;
+  const jdn = Math.floor(gregorianToJulianDay(year, month, day, 12) + 0.5) + dayShift;
+  const dayStemIdx = mod(jdn - 2451545 + 4, 10);
+  const dayBranchIdx = mod(jdn - 2451545 + 6, 12);
 
   // Month Pillar (Five Tigers formula): month 0 = Yin (branch 2)
   const solarMonthIdx = getSolarTermMonthIndex(sunLon);
   const firstMonthStemStart = ((yearStemIdx % 5) * 2 + 2) % 10;
   const monthStemIdx = mod(firstMonthStemStart + solarMonthIdx, 10);
   const monthBranchIdx = mod(2 + solarMonthIdx, 12);
-  const monthPillar = buildPillar('Month', monthStemIdx, monthBranchIdx, isVietnamese);
 
-  // Day Pillar: exact Gregorian Julian Day Number reference (JDN 2445701 = 1984-01-01 = Jia-Zi? Actually 1984-02-02 = JDN 2445733 = Jia-Zi)
-  // Verified anchor: 2000-01-01 (JDN 2451545) is Wu-Wu (戊午): stem 4, branch 6 -> cycle index 54
-  const jdn = Math.floor(gregorianToJulianDay(year, month, day, 12) + 0.5);
-  const dayStemIdx = mod(jdn - 2451545 + 4, 10);
-  const dayBranchIdx = mod(jdn - 2451545 + 6, 12);
-  const dayPillar = buildPillar('Day', dayStemIdx, dayBranchIdx, isVietnamese);
+  const yearPillar = buildPillar('Year', yearStemIdx, yearBranchIdx, dayStemIdx, isVietnamese);
+  const monthPillar = buildPillar('Month', monthStemIdx, monthBranchIdx, dayStemIdx, isVietnamese);
+  const dayPillar = buildPillar('Day', dayStemIdx, dayBranchIdx, dayStemIdx, isVietnamese);
 
   const pillars: BaZiPillar[] = [yearPillar, monthPillar, dayPillar];
 
   // Hour Pillar (optional — only when birth time is supplied)
   if (hasBirthTime) {
-    // Zi hour runs 23:00–00:59
-    const hourBranchIdx = mod(Math.floor((hour + 1) / 2), 12);
+    const solarHour = mod(effHourFloat, 24);
+    // Zi hour runs 23:00–00:59 True Solar Time
+    const hourBranchIdx = mod(Math.floor((solarHour + 1) / 2), 12);
     const ziHourStemStart = ((dayStemIdx % 5) * 2) % 10;
     const hourStemIdx = mod(ziHourStemStart + hourBranchIdx, 10);
-    pillars.push(buildPillar('Hour', hourStemIdx, hourBranchIdx, isVietnamese));
+    pillars.push(buildPillar('Hour', hourStemIdx, hourBranchIdx, dayStemIdx, isVietnamese));
   }
 
   // Five Elements balance tally across all calculated pillar stems & branches
@@ -168,6 +239,7 @@ export function calculateChineseChart(
           },
     pillars: tradition.variantMode === 'chinese_zodiac' ? [yearPillar] : pillars,
     fiveElementsBalance,
+    trueSolarTimeNote,
     boundaryNote:
       'Year and Month Pillars follow the classical JieQi solar-term boundary (Li Chun at 315° solar longitude, approx. Feb 3–5) rather than Jan 1.',
   };

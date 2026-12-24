@@ -22,9 +22,11 @@ import {
   ASTRO_TRADITIONS,
   getAstroLanguage,
   getAstroTradition,
+  searchAstroCities,
   searchAstroTraditions,
   type AstroBirthInput,
   type AstroBirthProfile,
+  type AstroCityEntry,
   type AstroCalculationResponse,
   type AstroComparisonResponse,
   type AstroInterpretationFocus,
@@ -45,20 +47,17 @@ import {
   interpretAstroChartApi,
   saveAstroProfileApi,
 } from '../lib/autonomousClient';
+import type { GeneratedDocumentRecord } from '../lib/documentEngineShared';
+import { assetPersistenceEngine } from '../lib/assetPersistenceQueue';
+import { generatePersistenceKey } from '../lib/creationsShared';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface OmniAstroWorkspaceProps {
   onReturnHome: () => void;
   isGuest?: boolean;
+  activeConversationId?: string;
   onRequestSignIn?: () => void;
-  onReportGenerated?: (doc: {
-    id: string;
-    title: string;
-    fileName: string;
-    format: string;
-    downloadUrl: string;
-    sizeBytes: number;
-  }) => void;
+  onReportGenerated?: (doc: GeneratedDocumentRecord) => void;
 }
 
 type AstroTab = 'chart' | 'interpret' | 'compare' | 'knowledge';
@@ -237,7 +236,12 @@ const ChinesePillarsView: React.FC<{ data: ChineseChartResult }> = ({ data }) =>
           <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             {pillar.pillar} Pillar
           </div>
-          <div className="mt-1.5 text-2xl font-bold text-[var(--accent-primary)]">
+          {pillar.tenGod && (
+            <div className="mt-0.5 text-[9.5px] font-medium text-[var(--accent-primary)]">
+              {pillar.tenGod}
+            </div>
+          )}
+          <div className="mt-1 text-2xl font-bold text-[var(--accent-primary)]">
             {pillar.heavenlyStem}
           </div>
           <div className="text-[11px] font-medium text-[var(--text-primary)]">
@@ -250,6 +254,11 @@ const ChinesePillarsView: React.FC<{ data: ChineseChartResult }> = ({ data }) =>
           <div className="text-[11px] text-[var(--text-secondary)]">
             {pillar.earthlyBranchPinyin} · {pillar.branchAnimal}
           </div>
+          {pillar.hiddenStems && pillar.hiddenStems.length > 0 && (
+            <div className="mt-1.5 border-t border-[var(--border-subtle)]/60 pt-1.5 text-[9.5px] leading-snug text-[var(--text-muted)]">
+              {pillar.hiddenStems.join(' · ')}
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -265,7 +274,10 @@ const ChinesePillarsView: React.FC<{ data: ChineseChartResult }> = ({ data }) =>
           </div>
         ))}
       </div>
-      <p className="mt-2 text-[10.5px] text-[var(--text-muted)]">{data.boundaryNote}</p>
+      {data.trueSolarTimeNote && (
+        <p className="mt-2 text-[10.5px] font-medium text-[var(--accent-primary)]">{data.trueSolarTimeNote}</p>
+      )}
+      <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{data.boundaryNote}</p>
     </div>
   </div>
 );
@@ -307,6 +319,7 @@ const MayanAztecView: React.FC<{ data: MayanAztecChartResult }> = ({ data }) => 
 export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
   onReturnHome,
   isGuest = false,
+  activeConversationId,
   onRequestSignIn,
   onReportGenerated,
 }) => {
@@ -319,12 +332,21 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
   const [birthDate, setBirthDate] = useState('1995-05-15');
   const [birthTime, setBirthTime] = useState('10:30');
   const [birthPlace, setBirthPlace] = useState('');
+  const [cityMenuOpen, setCityMenuOpen] = useState(false);
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [timezone, setTimezone] = useState('Asia/Kolkata');
   const [languageCode, setLanguageCode] = useState('en');
   const [focus, setFocus] = useState<AstroInterpretationFocus>('general');
   const [userQuestion, setUserQuestion] = useState('');
+  const citySuggestions = useMemo(() => searchAstroCities(birthPlace, 7), [birthPlace]);
+  const handleSelectCity = (city: AstroCityEntry) => {
+    setBirthPlace(`${city.name}, ${city.country}`);
+    setLatitude(city.latitude.toFixed(4));
+    setLongitude(city.longitude.toFixed(4));
+    setTimezone(city.timezone);
+    setCityMenuOpen(false);
+  };
   const [profileLabel, setProfileLabel] = useState('');
 
   const [profiles, setProfiles] = useState<AstroBirthProfile[]>([]);
@@ -515,55 +537,87 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
       const calc = calcResult.calculation;
       if (calc.kind === 'vedic') {
         lines.push(
-          `- **Ayanamsha:** ${calc.ayanamshaDegrees.toFixed(2)}° (${calc.ayanamshaSystem})`,
-          `- **Moon Nakshatra:** ${calc.moonNakshatra.name} (Pada ${calc.moonNakshatra.pada})`,
+          `- **Ayanamsha:** ${calc.ayanamshaDegrees.toFixed(4)}° (${calc.ayanamshaSystem})`,
+          `- **Moon Nakshatra:** ${calc.moonNakshatra.name} (Pada ${calc.moonNakshatra.pada}, Balance ${calc.moonNakshatra.balanceYears} yrs)`,
           `- **Panchanga:** ${calc.panchanga.paksha} ${calc.panchanga.tithi} · ${calc.panchanga.yoga} · ${calc.panchanga.karana}`,
           calc.ascendant
-            ? `- **Ascendant (Lagna):** ${calc.ascendant.sign} (${calc.ascendant.signSanskrit}) ${calc.ascendant.degreeInSign.toFixed(2)}°`
-            : '- **Ascendant (Lagna):** Chandra Lagna reference (add latitude & longitude for exact Lagna)',
+            ? `- **Ascendant (Lagna):** ${calc.ascendant.sign} (${calc.ascendant.signSanskrit}) ${calc.ascendant.dms ?? `${calc.ascendant.degreeInSign.toFixed(2)}°`}`
+            : '- **Ascendant (Lagna):** Chandra Lagna reference (pick a city or add latitude & longitude for exact Lagna)',
           '',
-          '| Graha | Rashi | Degree | Nakshatra | Sub-Lord | House |',
-          '| --- | --- | --- | --- | --- | --- |',
-          ...calc.planets.map(
-            (p) =>
-              `| ${p.body}${p.retrograde ? ' (R)' : ''} | ${p.sign} (${p.signSanskrit}) | ${p.degreeInSign.toFixed(2)}° | ${p.nakshatra} P${p.pada} | ${p.subLord} | ${p.house ?? '—'} |`
-          ),
+          '| Graha | Rashi | Degree (DMS) | D9 Navamsa | Nakshatra | Sub-Lord | H | Status |',
+          '| --- | --- | --- | --- | --- | --- | --- | --- |',
+          ...calc.planets.map((p) => {
+            const flags = [p.retrograde ? 'R' : '', p.combust ? 'Combust' : '', p.vargottama ? 'Vargottama' : '', p.dignity ?? ''].filter(Boolean).join(', ');
+            return `| ${p.body} | ${p.sign} (${p.signSanskrit}) | ${p.dms ?? `${p.degreeInSign.toFixed(2)}°`} | ${p.navamsaSign ?? '—'} | ${p.nakshatra} P${p.pada} | ${p.subLord} | ${p.house ?? '—'} | ${flags || '—'} |`;
+          }),
           '',
           '### Vimshottari Mahadasha',
           ...calc.vimshottariDasha.map(
             (d) => `- **${d.lord}:** ${d.startDate.slice(0, 4)}–${d.endDate.slice(0, 4)}${d.isCurrent ? ' (Current)' : ''}`
           )
         );
+        if (calc.currentAntardashas && calc.currentAntardashas.length > 0) {
+          lines.push(
+            '',
+            '### Active Mahadasha Antardashas (Bhuktis)',
+            ...calc.currentAntardashas.map(
+              (a) => `- **${a.mahadashaLord} / ${a.antardashaLord}:** ${a.startDate} → ${a.endDate}${a.isCurrent ? ' (Current)' : ''}`
+            )
+          );
+        }
+        if (calc.currentTransits && calc.currentTransits.length > 0) {
+          lines.push(
+            '',
+            '### Current Gochar Transits',
+            '| Planet | Sign | DMS | House from Moon | House from Lagna |',
+            '| --- | --- | --- | --- | --- |',
+            ...calc.currentTransits.map(
+              (t) => `| ${t.body}${t.retrograde ? ' (R)' : ''} | ${t.sign} | ${t.dms} | H${t.houseFromMoon ?? '—'} | ${t.houseFromLagna ? `H${t.houseFromLagna}` : '—'} |`
+            )
+          );
+        }
       } else if (calc.kind === 'western') {
         lines.push(
           `- **Sun Sign:** ${calc.sunSign}`,
           `- **Moon Sign:** ${calc.moonSign}`,
-          calc.ascendant ? `- **Rising (Ascendant):** ${calc.ascendant.sign}` : '- **Rising:** Not calculated (coordinates required)',
+          calc.ascendant ? `- **Rising (Ascendant):** ${calc.ascendant.sign} ${calc.ascendant.dms ?? ''}` : '- **Rising:** Not calculated (coordinates required)',
+          calc.partOfFortune ? `- **Part of Fortune:** ${calc.partOfFortune.sign} ${calc.partOfFortune.dms} (House ${calc.partOfFortune.house ?? '—'})` : '',
           '',
-          '| Body | Sign | Degree | Dignity | House |',
+          '| Body | Sign | Degree (DMS) | Dignity | House |',
           '| --- | --- | --- | --- | --- |',
           ...calc.planets.map(
             (p) =>
-              `| ${p.body}${p.retrograde ? ' (R)' : ''} | ${p.sign} | ${p.degreeInSign.toFixed(2)}° | ${p.dignity ?? '—'} | ${p.house ?? '—'} |`
+              `| ${p.body}${p.retrograde ? ' (R)' : ''} | ${p.sign} | ${p.dms ?? `${p.degreeInSign.toFixed(2)}°`} | ${p.dignity ?? '—'} | ${p.house ?? '—'} |`
           )
         );
         if (calc.aspects.length > 0) {
           lines.push(
             '',
             '### Major Ptolemaic Aspects',
-            ...calc.aspects.slice(0, 12).map((a) => `- ${a.bodyA} **${a.aspect}** ${a.bodyB} (orb ${a.orb}°)`)
+            ...calc.aspects.slice(0, 15).map((a) => `- ${a.bodyA} **${a.aspect}** ${a.bodyB} (orb ${a.orb}°${a.applying != null ? `, ${a.applying ? 'applying' : 'separating'}` : ''})`)
           );
+        }
+        if (calc.currentTransits && calc.currentTransits.length > 0) {
+          const hits = calc.currentTransits.filter((t) => t.natalAspect);
+          if (hits.length > 0) {
+            lines.push(
+              '',
+              '### Active Transit-to-Natal Aspects',
+              ...hits.map((t) => `- Transiting **${t.body}** (${t.sign} ${t.dms}): ${t.natalAspect}`)
+            );
+          }
         }
       } else if (calc.kind === 'chinese') {
         lines.push(
           '',
-          '| Pillar | Heavenly Stem | Earthly Branch | Animal | Element |',
-          '| --- | --- | --- | --- | --- |',
+          '| Pillar | Heavenly Stem | Earthly Branch | Animal | Ten God | Hidden Stems |',
+          '| --- | --- | --- | --- | --- | --- |',
           ...calc.pillars.map(
             (p) =>
-              `| ${p.pillar} | ${p.heavenlyStem} (${p.heavenlyStemPinyin}) | ${p.earthlyBranch} (${p.earthlyBranchPinyin}) | ${p.branchAnimal} | ${p.polarity} ${p.stemElement} |`
+              `| ${p.pillar} | ${p.heavenlyStem} (${p.heavenlyStemPinyin}) | ${p.earthlyBranch} (${p.earthlyBranchPinyin}) | ${p.branchAnimal} | ${p.tenGod ?? '—'} | ${(p.hiddenStems ?? []).join(', ') || '—'} |`
           ),
           '',
+          calc.trueSolarTimeNote ? `- **Solar Time:** ${calc.trueSolarTimeNote}` : '',
           `- **Boundary Note:** ${calc.boundaryNote}`
         );
       } else if (calc.kind === 'mayan_aztec') {
@@ -640,16 +694,40 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
     setErrorMsg(null);
     setStatusMsg(null);
     setBusyReport(true);
+    const idempotencyKey = generatePersistenceKey('astro_report');
     try {
       const res = await generateAstroReportApi({
         title: `OMNI ASTRO — ${activeTradition.name}`,
         format: reportFormat,
         markdownContent: buildReportMarkdown(),
+        conversationId: isGuest ? undefined : activeConversationId,
+        idempotencyKey,
       });
       setGeneratedReport(res.document);
+      if (!isGuest) {
+        void assetPersistenceEngine.registerGeneratedAsset({
+          kind: 'document',
+          assetId: res.document.id,
+          title: res.document.title,
+          fileName: res.document.fileName,
+          format: res.document.format,
+          sourceStudio: 'document_studio',
+          conversationId: res.document.conversationId ?? activeConversationId,
+          idempotencyKey: res.document.idempotencyKey || idempotencyKey,
+          recoveryPayload: {
+            format: res.document.format,
+            category: res.document.category,
+            sourcePrompt: res.document.sourcePrompt,
+          },
+        });
+      }
       onReportGenerated?.(res.document);
       await downloadUniversalDocumentFile(res.document);
-      setStatusMsg(`Exported & downloaded ${res.document.fileName} (${Math.max(1, Math.round(res.document.sizeBytes / 1024))} KB).`);
+      setStatusMsg(
+        `Exported & downloaded ${res.document.fileName} (${Math.max(1, Math.round(res.document.sizeBytes / 1024))} KB).${
+          isGuest ? '' : ' Saved to My Creations and Chat Assets.'
+        }`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Report export failed.');
     } finally {
@@ -689,14 +767,14 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1">
-            <Globe className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1 sm:flex-initial">
+            <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
             <select
               value={languageCode}
               onChange={(e) => setLanguageCode(e.target.value)}
               aria-label="Interpretation language"
-              className="bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none"
+              className="min-w-0 flex-1 truncate bg-transparent text-[11.5px] font-medium text-[var(--text-primary)] focus:outline-none sm:max-w-[185px]"
             >
               {ASTRO_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code} className="bg-[var(--bg-surface)]">
@@ -705,7 +783,7 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <select
               value={reportFormat}
               onChange={(e) => setReportFormat(e.target.value as 'pdf' | 'docx' | 'md' | 'html' | 'txt')}
@@ -722,7 +800,7 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
               type="button"
               onClick={handleGenerateReport}
               disabled={busyReport}
-              className="flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
             >
               {busyReport ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
               <span>Export Report</span>
@@ -732,11 +810,11 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
       </header>
 
       {/* Main Responsive Split Layout */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[310px_1fr]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[310px_1fr] lg:overflow-hidden">
         {/* Left Catalog & Adaptive Form Rail */}
-        <aside className="flex min-h-0 flex-col overflow-y-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:border-b-0 lg:border-r">
+        <aside className="flex shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:min-h-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
           {/* Search & Region Selector */}
-          <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
+          <div className="shrink-0 space-y-2 border-b border-[var(--border-subtle)] p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
@@ -764,36 +842,47 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
           </div>
 
           {/* Searchable Tradition List */}
-          <div className="max-h-56 space-y-1 overflow-y-auto border-b border-[var(--border-subtle)] p-2">
-            {filteredTraditions.map((trad) => {
-              const selected = trad.id === selectedTraditionId;
-              return (
-                <button
-                  key={trad.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedTraditionId(trad.id);
-                    setErrorMsg(null);
-                  }}
-                  className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
-                    selected
-                      ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] ring-1 ring-[var(--accent-primary)]/40'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <span className="truncate text-[11.5px] font-medium">{trad.name}</span>
-                  <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
-                      trad.supportLevel === 'calculated'
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+          <div
+            data-testid="astro-tradition-list"
+            className="h-60 min-h-[216px] shrink-0 space-y-1 overflow-y-auto overscroll-contain border-b border-[var(--border-subtle)] p-2 sm:h-64 lg:h-[224px] lg:min-h-[200px] lg:max-h-[38vh] xl:h-[260px]"
+          >
+            {filteredTraditions.length === 0 ? (
+              <p className="px-2.5 py-6 text-center text-[11.5px] text-[var(--text-muted)]">
+                No matching traditions found.
+              </p>
+            ) : (
+              filteredTraditions.map((trad) => {
+                const selected = trad.id === selectedTraditionId;
+                return (
+                  <button
+                    key={trad.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTraditionId(trad.id);
+                      setErrorMsg(null);
+                    }}
+                    className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition sm:min-h-[34px] sm:py-1.5 ${
+                      selected
+                        ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] ring-1 ring-[var(--accent-primary)]/40'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {trad.supportLevel === 'calculated' ? 'Calc' : 'Knowledge'}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="min-w-0 flex-1 break-words text-[12px] font-medium leading-snug sm:truncate sm:text-[11.5px]">
+                      {trad.name}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${
+                        trad.supportLevel === 'calculated'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {trad.supportLevel === 'calculated' ? 'Calc' : 'Knowledge'}
+                    </span>
+                  </button>
+                );
+              })
+            )}
           </div>
 
           {/* Adaptive Birth Input Form */}
@@ -835,6 +924,49 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
 
             {(activeTradition.requirements.requiresBirthPlace || activeTradition.requirements.optionalBirthPlace) && (
               <>
+                <div className="relative">
+                  <label className="mb-1 block text-[10.5px] text-[var(--text-muted)]">
+                    Birthplace City (auto-fills lat/lon & timezone)
+                  </label>
+                  <input
+                    type="text"
+                    value={birthPlace}
+                    data-testid="astro-city-search"
+                    onFocus={() => setCityMenuOpen(true)}
+                    onBlur={() => setTimeout(() => setCityMenuOpen(false), 160)}
+                    onChange={(e) => {
+                      setBirthPlace(e.target.value);
+                      setCityMenuOpen(true);
+                    }}
+                    placeholder="e.g. Hyderabad, Mumbai, New York, London"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                  {cityMenuOpen && citySuggestions.length > 0 && (
+                    <div
+                      data-testid="astro-city-suggestions"
+                      className="absolute left-0 right-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg"
+                    >
+                      {citySuggestions.map((city) => (
+                        <button
+                          key={`${city.name}-${city.country}`}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectCity(city);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11.5px] text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
+                        >
+                          <span className="truncate font-medium">
+                            {city.name}, {city.country}
+                          </span>
+                          <span className="shrink-0 font-mono text-[9.5px] text-[var(--text-muted)]">
+                            {city.latitude.toFixed(2)}, {city.longitude.toFixed(2)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div>
                   <label className="mb-1 block text-[10.5px] text-[var(--text-muted)]">Timezone (IANA)</label>
                   <input
@@ -850,10 +982,10 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                     <label className="mb-1 block text-[10.5px] text-[var(--text-muted)]">Latitude</label>
                     <input
                       type="number"
-                      step="0.01"
+                      step="0.0001"
                       value={latitude}
                       onChange={(e) => setLatitude(e.target.value)}
-                      placeholder="17.38"
+                      placeholder="17.3850"
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1.5 text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   </div>
@@ -861,10 +993,10 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                     <label className="mb-1 block text-[10.5px] text-[var(--text-muted)]">Longitude</label>
                     <input
                       type="number"
-                      step="0.01"
+                      step="0.0001"
                       value={longitude}
                       onChange={(e) => setLongitude(e.target.value)}
-                      placeholder="78.48"
+                      placeholder="78.4867"
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1.5 text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
                   </div>
@@ -966,7 +1098,7 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
         </aside>
 
         {/* Right Main Content Area */}
-        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-5">
+        <main className="flex shrink-0 flex-col p-3.5 sm:p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           {/* Active Tradition Banner */}
           <div className="mb-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1105,7 +1237,8 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                             <tr>
                               <th className="py-1.5 pr-2">Graha</th>
                               <th className="py-1.5 pr-2">Rashi</th>
-                              <th className="py-1.5 pr-2">Deg</th>
+                              <th className="py-1.5 pr-2">Deg (DMS)</th>
+                              <th className="py-1.5 pr-2">D9 Navamsa</th>
                               <th className="py-1.5 pr-2">Nakshatra</th>
                               <th className="py-1.5 pr-2">Sub-Lord</th>
                               <th className="py-1.5">H</th>
@@ -1114,9 +1247,31 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                           <tbody className="divide-y divide-[var(--border-subtle)]/50">
                             {calcResult.calculation.planets.map((p) => (
                               <tr key={p.body}>
-                                <td className="py-1.5 pr-2 font-medium">{p.body}{p.retrograde ? ' (R)' : ''}</td>
+                                <td className="py-1.5 pr-2 font-medium">
+                                  <span>{p.body}{p.retrograde ? ' (R)' : ''}</span>
+                                  {(p.dignity || p.vargottama || p.combust) && (
+                                    <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+                                      {p.dignity && (
+                                        <span className="rounded bg-emerald-500/15 px-1 py-0.2 text-[9px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                          {p.dignity}
+                                        </span>
+                                      )}
+                                      {p.vargottama && (
+                                        <span className="rounded bg-indigo-500/15 px-1 py-0.2 text-[9px] font-semibold text-indigo-700 dark:text-indigo-400">
+                                          Varg.
+                                        </span>
+                                      )}
+                                      {p.combust && (
+                                        <span className="rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-semibold text-amber-700 dark:text-amber-400">
+                                          Comb.
+                                        </span>
+                                      )}
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="py-1.5 pr-2">{p.sign} ({p.signSanskrit})</td>
-                                <td className="py-1.5 pr-2 font-mono">{p.degreeInSign.toFixed(2)}°</td>
+                                <td className="py-1.5 pr-2 font-mono text-[11px]">{p.dms ?? `${p.degreeInSign.toFixed(2)}°`}</td>
+                                <td className="py-1.5 pr-2 text-[11px] text-[var(--text-secondary)]">{p.navamsaSign ?? '—'}</td>
                                 <td className="py-1.5 pr-2">{p.nakshatra} P{p.pada}</td>
                                 <td className="py-1.5 pr-2 text-[var(--text-secondary)]">{p.subLord}</td>
                                 <td className="py-1.5">{p.house ?? '—'}</td>
@@ -1141,6 +1296,48 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                             ))}
                           </div>
                         </div>
+                        {calcResult.calculation.currentAntardashas && calcResult.calculation.currentAntardashas.length > 0 && (
+                          <div>
+                            <div className="mb-1.5 text-[11px] font-semibold">
+                              Active Antardashas ({calcResult.calculation.currentAntardashas[0].mahadashaLord} Mahadasha)
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {calcResult.calculation.currentAntardashas.map((a) => (
+                                <div
+                                  key={`${a.mahadashaLord}-${a.antardashaLord}`}
+                                  className={`rounded-lg border px-2 py-1 text-[10px] ${
+                                    a.isCurrent
+                                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] font-semibold text-[var(--text-primary)]'
+                                      : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  {a.mahadashaLord}/{a.antardashaLord}: {a.startDate.slice(0, 7)}–{a.endDate.slice(0, 7)}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {calcResult.calculation.currentTransits && calcResult.calculation.currentTransits.length > 0 && (
+                          <div>
+                            <div className="mb-1.5 text-[11px] font-semibold">Live Gochar Transits</div>
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                              {calcResult.calculation.currentTransits.map((t) => (
+                                <div
+                                  key={`vt-${t.body}`}
+                                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-1 text-[10.5px]"
+                                >
+                                  <span className="font-semibold text-[var(--text-primary)]">
+                                    {t.body}{t.retrograde ? ' (R)' : ''}
+                                  </span>{' '}
+                                  <span className="text-[var(--text-secondary)]">{t.sign}</span>
+                                  <div className="font-mono text-[9.5px] text-[var(--text-muted)]">
+                                    {t.dms} · H{t.houseFromMoon ?? '—'} Moon{t.houseFromLagna ? ` · H${t.houseFromLagna} Lagna` : ''}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {calcResult.calculation.jaiminiKarakas && (
                           <div>
                             <div className="mb-1.5 text-[11px] font-semibold">Jaimini Chara Karakas</div>
@@ -1169,12 +1366,20 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                             </div>
                           ))}
                         </div>
+                        {calcResult.calculation.partOfFortune && (
+                          <div className="rounded-lg bg-[var(--bg-app)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
+                            <strong className="text-[var(--text-primary)]">Part of Fortune:</strong>{' '}
+                            {calcResult.calculation.partOfFortune.sign}{' '}
+                            <span className="font-mono">{calcResult.calculation.partOfFortune.dms}</span>
+                            {calcResult.calculation.partOfFortune.house ? ` · House ${calcResult.calculation.partOfFortune.house}` : ''}
+                          </div>
+                        )}
                         <table className="w-full text-left text-[11.5px]">
                           <thead className="border-b border-[var(--border-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
                             <tr>
                               <th className="py-1.5 pr-2">Body</th>
                               <th className="py-1.5 pr-2">Sign</th>
-                              <th className="py-1.5 pr-2">Degree</th>
+                              <th className="py-1.5 pr-2">Degree (DMS)</th>
                               <th className="py-1.5 pr-2">Dignity</th>
                               <th className="py-1.5">House</th>
                             </tr>
@@ -1184,7 +1389,7 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                               <tr key={p.body}>
                                 <td className="py-1.5 pr-2 font-medium">{p.body}{p.retrograde ? ' (R)' : ''}</td>
                                 <td className="py-1.5 pr-2">{p.sign}</td>
-                                <td className="py-1.5 pr-2 font-mono">{p.degreeInSign.toFixed(2)}°</td>
+                                <td className="py-1.5 pr-2 font-mono text-[11px]">{p.dms ?? `${p.degreeInSign.toFixed(2)}°`}</td>
                                 <td className="py-1.5 pr-2 text-[var(--text-secondary)]">{p.dignity ?? '—'}</td>
                                 <td className="py-1.5">{p.house ?? '—'}</td>
                               </tr>
@@ -1195,11 +1400,28 @@ export const OmniAstroWorkspace: React.FC<OmniAstroWorkspaceProps> = ({
                           <div>
                             <div className="mb-1.5 text-[11px] font-semibold">Major Ptolemaic Aspects</div>
                             <div className="flex flex-wrap gap-1.5">
-                              {calcResult.calculation.aspects.slice(0, 12).map((asp, i) => (
+                              {calcResult.calculation.aspects.slice(0, 14).map((asp, i) => (
                                 <span key={i} className="rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] px-2 py-0.5 text-[10.5px]">
-                                  {asp.bodyA} <strong>{asp.aspect}</strong> {asp.bodyB} (orb {asp.orb}°)
+                                  {asp.bodyA} <strong>{asp.aspect}</strong> {asp.bodyB} ({asp.orb}°{asp.applying != null ? ` · ${asp.applying ? 'app' : 'sep'}` : ''})
                                 </span>
                               ))}
+                            </div>
+                          </div>
+                        )}
+                        {calcResult.calculation.currentTransits && calcResult.calculation.currentTransits.some((t) => t.natalAspect) && (
+                          <div>
+                            <div className="mb-1.5 text-[11px] font-semibold">Active Transit-to-Natal Hits</div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {calcResult.calculation.currentTransits
+                                .filter((t) => t.natalAspect)
+                                .map((t) => (
+                                  <span
+                                    key={`wt-${t.body}`}
+                                    className="rounded border border-[var(--accent-primary)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px]"
+                                  >
+                                    <strong>T.{t.body}</strong> ({t.sign}) {t.natalAspect}
+                                  </span>
+                                ))}
                             </div>
                           </div>
                         )}

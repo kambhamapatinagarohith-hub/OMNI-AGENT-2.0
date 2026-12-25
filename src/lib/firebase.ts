@@ -4,6 +4,7 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -52,7 +53,15 @@ let firestoreInstance: Firestore | null = null;
 
 if (isFirebaseConfigured) {
   firebaseAppInstance = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  firestoreInstance = getFirestore(firebaseAppInstance, firebaseConfig.firestoreDatabaseId);
+  try {
+    firestoreInstance = initializeFirestore(
+      firebaseAppInstance,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    firestoreInstance = getFirestore(firebaseAppInstance, firebaseConfig.firestoreDatabaseId);
+  }
   firebaseAuthInstance = getAuth(firebaseAppInstance);
 }
 
@@ -99,17 +108,24 @@ export function handleFirestoreError(
 
 async function testConnection(): Promise<void> {
   if (!db) return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    const probe = getDocFromServer(doc(db, 'test', 'connection'));
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('firestore_probe_timeout')), 10_000);
+    });
+    await Promise.race([probe, timeout]);
     connectionHealth = 'online';
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('the client is offline') || msg === 'firestore_probe_timeout') {
       connectionHealth = 'offline';
-      console.error('Please check your Firebase configuration.');
       return;
     }
     // Permission-denied on the default-deny probe path confirms live server reachability
     connectionHealth = 'online';
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

@@ -358,6 +358,26 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function withFirestoreRetry<T>(
+  operation: () => Promise<T>,
+  maxAttempts: number = MAX_RETRY_ATTEMPTS
+): Promise<T> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts && isTransientFirestoreError(err)) {
+        await sleep(250 * Math.pow(2, attempt - 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 async function computeSha256Hex(text: string): Promise<string> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const data = new TextEncoder().encode(text);
@@ -490,55 +510,59 @@ export async function reconcileFirebaseUserProfile(
     const superAdminRef = doc(db, 'super_admins', uid);
     const adminId = buildDeterministicAdminId(uid);
     let adminOutcome: 'reconciled' | 'login_synced' = 'login_synced';
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(superAdminRef);
-      if (!snap.exists()) {
-        tx.set(superAdminRef, {
-          uid,
-          adminId,
-          email: RESERVED_SUPER_ADMIN_EMAIL,
-          displayName,
-          role: 'admin',
-          identityClass: 'super_admin',
-          status: 'active',
-          emailVerified: true,
-          authProvider,
-          loginCount: 1,
-          lastLoginAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        adminOutcome = 'reconciled';
-      } else if (options?.isNewSignIn !== false) {
-        const existingData = snap.data();
-        const prevCount = typeof existingData.loginCount === 'number' ? existingData.loginCount : 1;
-        tx.update(superAdminRef, {
-          displayName: sanitizeDisplayName(existingData.displayName as string | undefined, email),
-          loginCount: prevCount + 1,
-          lastLoginAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        adminOutcome = 'login_synced';
-      }
-    });
+    await withFirestoreRetry(() =>
+      runTransaction(db!, async (tx) => {
+        const snap = await tx.get(superAdminRef);
+        if (!snap.exists()) {
+          tx.set(superAdminRef, {
+            uid,
+            adminId,
+            email: RESERVED_SUPER_ADMIN_EMAIL,
+            displayName,
+            role: 'admin',
+            identityClass: 'super_admin',
+            status: 'active',
+            emailVerified: true,
+            authProvider,
+            loginCount: 1,
+            lastLoginAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          adminOutcome = 'reconciled';
+        } else if (options?.isNewSignIn !== false) {
+          const existingData = snap.data();
+          const prevCount = typeof existingData.loginCount === 'number' ? existingData.loginCount : 1;
+          tx.update(superAdminRef, {
+            displayName: sanitizeDisplayName(existingData.displayName as string | undefined, email),
+            loginCount: prevCount + 1,
+            lastLoginAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          adminOutcome = 'login_synced';
+        }
+      })
+    );
 
-    // Bootstrap /admins/{uid} marker cleanly
-    const adminMarkerRef = doc(db, 'admins', uid);
-    try {
-      const markerSnap = await getDocFromServer(adminMarkerRef);
-      if (!markerSnap.exists()) {
-        await setDoc(adminMarkerRef, {
-          uid,
-          email: RESERVED_SUPER_ADMIN_EMAIL,
-          grantedBy: 'system-owner-bootstrap',
-          createdAt: serverTimestamp(),
-        });
+    // Bootstrap /admins/{uid} marker cleanly on interactive sign-in only (non-blocking on silent restore)
+    if (options?.isNewSignIn !== false) {
+      const adminMarkerRef = doc(db, 'admins', uid);
+      try {
+        const markerSnap = await getDocFromServer(adminMarkerRef);
+        if (!markerSnap.exists()) {
+          await setDoc(adminMarkerRef, {
+            uid,
+            email: RESERVED_SUPER_ADMIN_EMAIL,
+            grantedBy: 'system-owner-bootstrap',
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Non-fatal: isBootstrappedOwner() remains authoritative
       }
-    } catch {
-      // Non-fatal: isBootstrappedOwner() remains authoritative
     }
 
-    const verifiedAdminSnap = await getDocFromServer(superAdminRef);
+    const verifiedAdminSnap = await withFirestoreRetry(() => getDocFromServer(superAdminRef));
     if (!verifiedAdminSnap.exists()) {
       throw new Error('Super Admin identity verification failed after write.');
     }
@@ -635,8 +659,8 @@ export async function reconcileFirebaseUserProfile(
     handleFirestoreError(lastError, OperationType.WRITE, userPath);
   }
 
-  // Bootstrap `/admins/{uid}` marker for verified platform owner if not yet present
-  if (isOwnerEmail) {
+  // Bootstrap `/admins/{uid}` marker for verified platform owner if not yet present (interactive sign-in only)
+  if (isOwnerEmail && options?.isNewSignIn !== false) {
     const adminRef = doc(db, 'admins', uid);
     try {
       const adminSnap = await getDocFromServer(adminRef);
@@ -656,9 +680,9 @@ export async function reconcileFirebaseUserProfile(
   // Mandatory post-write server read-back verification (never trust optimistic cache)
   let verifiedSnap;
   try {
-    verifiedSnap = await getDocFromServer(userRef);
+    verifiedSnap = await withFirestoreRetry(() => getDocFromServer(userRef));
   } catch (err) {
-    await logRegistrationEventSafe({
+    void logRegistrationEventSafe({
       actorUid: uid,
       eventType: 'sync_mismatch',
       email,
@@ -669,7 +693,7 @@ export async function reconcileFirebaseUserProfile(
   }
 
   if (!verifiedSnap.exists()) {
-    await logRegistrationEventSafe({
+    void logRegistrationEventSafe({
       actorUid: uid,
       eventType: 'sync_mismatch',
       email,
@@ -681,7 +705,7 @@ export async function reconcileFirebaseUserProfile(
 
   const verifiedData = verifiedSnap.data();
   if (verifiedData.uid !== uid || String(verifiedData.email || '').toLowerCase() !== email) {
-    await logRegistrationEventSafe({
+    void logRegistrationEventSafe({
       actorUid: uid,
       eventType: 'sync_mismatch',
       email,
@@ -692,7 +716,7 @@ export async function reconcileFirebaseUserProfile(
   }
 
   const profile = parseProfileDoc(uid, verifiedData);
-  await logRegistrationEventSafe({
+  void logRegistrationEventSafe({
     actorUid: uid,
     eventType: outcome,
     email,

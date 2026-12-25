@@ -243,6 +243,7 @@ import {
   fetchConversationChunksFromFirestore,
   fetchConversationsFromFirestore,
   fetchProjectsFromFirestore,
+  isReservedSuperAdminEmailClient,
   reconcileFirebaseUserProfile,
   subscribeFirebaseAuthState,
 } from './lib/firebaseIdentity';
@@ -1626,12 +1627,19 @@ export default function App() {
         try {
           const current = await fetchAuthStatus({ attemptRestore: true }).catch(() => null);
           if (current?.authenticated || hasInMemoryAuthToken()) return;
-          const reconciled = await reconcileFirebaseUserProfile(fbUser, { isNewSignIn: false });
+          const isOwner = isReservedSuperAdminEmailClient(fbUser.email);
+          const intent = isOwner ? 'super_admin_login' : 'login';
+          const reconciled = await reconcileFirebaseUserProfile(fbUser, {
+            isNewSignIn: false,
+            intent,
+          });
           if (!reconciled.verifiedFromServer) return;
           const idToken = await fbUser.getIdToken();
           await exchangeFirebaseIdTokenForSession({
             idToken,
             firestoreUserId: reconciled.profile.userId,
+            intent,
+            channel: isOwner ? 'super_admin' : 'user',
           });
         } catch {
           // Non-fatal: user remains cleanly on AuthGateScreen to sign in manually

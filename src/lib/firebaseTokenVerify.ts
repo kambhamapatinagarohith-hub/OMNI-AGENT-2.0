@@ -83,29 +83,52 @@ async function fetchGooglePublicCerts(forceRefresh = false): Promise<Record<stri
   if (!forceRefresh && cachedCerts && cachedCerts.expiresAtMs > now) {
     return cachedCerts.certs;
   }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8_000);
-  try {
-    const res = await fetch(GOOGLE_CERT_URL, {
-      method: 'GET',
-      signal: ctrl.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      throw new Error(`Unable to fetch Firebase verification certificates (HTTP ${res.status}).`);
+  const CERT_TIMEOUT_MS = 12_000;
+  const MAX_ATTEMPTS = 2;
+  let lastErr: unknown = null;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), CERT_TIMEOUT_MS);
+    try {
+      const res = await fetch(GOOGLE_CERT_URL, {
+        method: 'GET',
+        signal: ctrl.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        throw new Error(`Unable to fetch Firebase verification certificates (HTTP ${res.status}).`);
+      }
+      const certs = (await res.json()) as Record<string, string>;
+      if (!certs || typeof certs !== 'object' || Object.keys(certs).length === 0) {
+        throw new Error('Firebase verification certificate payload was empty.');
+      }
+      cachedCerts = {
+        certs,
+        expiresAtMs: now + parseMaxAgeMs(res.headers.get('cache-control')),
+      };
+      return certs;
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      lastErr = isAbort
+        ? new Error('Firebase verification certificate request timed out. Please retry.')
+        : err;
+      if (attempt < MAX_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 350));
+        continue;
+      }
+    } finally {
+      clearTimeout(timer);
     }
-    const certs = (await res.json()) as Record<string, string>;
-    if (!certs || typeof certs !== 'object' || Object.keys(certs).length === 0) {
-      throw new Error('Firebase verification certificate payload was empty.');
-    }
-    cachedCerts = {
-      certs,
-      expiresAtMs: now + parseMaxAgeMs(res.headers.get('cache-control')),
-    };
-    return certs;
-  } finally {
-    clearTimeout(timer);
   }
+
+  // Serve previously verified Google public keys if upstream briefly timed out
+  if (cachedCerts && Object.keys(cachedCerts.certs).length > 0) {
+    return cachedCerts.certs;
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error('Unable to reach Google authentication servers. Please try again.');
 }
 
 /**

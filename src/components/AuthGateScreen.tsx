@@ -349,6 +349,20 @@ export function AuthGateScreen({
     if (code === 'auth/cancelled-popup-request') {
       return 'Another sign-in popup was already open. Please try again.';
     }
+    if (
+      code === 'auth/network-request-failed' ||
+      code === 'deadline-exceeded' ||
+      raw.includes('network-request-failed') ||
+      raw.toLowerCase().includes('deadline-exceeded') ||
+      raw.toLowerCase().includes('timed out') ||
+      raw.toLowerCase().includes('timeout') ||
+      raw.includes('AbortError')
+    ) {
+      return 'Google sign-in timed out while reaching the cloud authentication service. Please check your connection and try again.';
+    }
+    if (code === 'auth/internal-error' || raw.includes('auth/internal-error')) {
+      return 'Cloud authentication encountered a temporary interruption. Please retry in a moment.';
+    }
     if (raw.startsWith('{') && raw.includes('"operationType"')) {
       return 'Authenticated with Google, but database profile verification failed. Please retry or check database permissions.';
     }

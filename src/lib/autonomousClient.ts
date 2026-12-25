@@ -1292,15 +1292,49 @@ export async function exchangeFirebaseIdTokenForSession(params: {
   checksumSha256?: string;
   guestConversion?: GuestConversionApiResult;
 }> {
-  const res = await fetch('/api/auth/firebase-exchange', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-    },
-    body: JSON.stringify(params),
-  });
+  const EXCHANGE_TIMEOUT_MS = 20_000;
+  const MAX_EXCHANGE_ATTEMPTS = 2;
+  let res: Response | null = null;
+  let lastFetchErr: unknown = null;
+
+  for (let attempt = 1; attempt <= MAX_EXCHANGE_ATTEMPTS; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), EXCHANGE_TIMEOUT_MS);
+    try {
+      res = await fetch('/api/auth/firebase-exchange', {
+        method: 'POST',
+        credentials: 'include',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify(params),
+      });
+      if (attempt < MAX_EXCHANGE_ATTEMPTS && (res.status === 502 || res.status === 503 || res.status === 504)) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      lastFetchErr = null;
+      break;
+    } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      lastFetchErr = isAbort
+        ? new Error('Cloud sign-in timed out while connecting to the server. Please try again.')
+        : err;
+      if (attempt < MAX_EXCHANGE_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (!res) {
+    throw lastFetchErr instanceof Error
+      ? lastFetchErr
+      : new Error('Unable to complete cloud sign-in due to a network timeout. Please retry.');
+  }
   const data = (await res.json().catch(() => ({}))) as SessionResponseFields & {
     persistenceVerified?: boolean;
     checksumSha256?: string;

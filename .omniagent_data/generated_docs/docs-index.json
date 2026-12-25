@@ -23,7 +23,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_17e4e38b9783ef7bd483/doc_mxohd7e9_e48d0ab1e600.pdf",
-    "relativeSpecPath": "gst_17e4e38b9783ef7bd483/doc_mxohd7e9_e48d0ab1e600.spec.json"
+    "relativeSpecPath": "gst_17e4e38b9783ef7bd483/doc_mxohd7e9_e48d0ab1e600.spec.json",
+    "storageReference": "vault://documents/doc_mxohd7e9_e48d0ab1e600",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohd7fm_1356deeb4aff",
@@ -49,7 +53,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_17e4e38b9783ef7bd483/doc_mxohd7fm_1356deeb4aff.docx",
-    "relativeSpecPath": "gst_17e4e38b9783ef7bd483/doc_mxohd7fm_1356deeb4aff.spec.json"
+    "relativeSpecPath": "gst_17e4e38b9783ef7bd483/doc_mxohd7fm_1356deeb4aff.spec.json",
+    "storageReference": "vault://documents/doc_mxohd7fm_1356deeb4aff",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohfcvo_8b8f2f9095d8",
@@ -75,7 +83,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_ede780e8ff8e2d1cc646/doc_mxohfcvo_8b8f2f9095d8.pdf",
-    "relativeSpecPath": "gst_ede780e8ff8e2d1cc646/doc_mxohfcvo_8b8f2f9095d8.spec.json"
+    "relativeSpecPath": "gst_ede780e8ff8e2d1cc646/doc_mxohfcvo_8b8f2f9095d8.spec.json",
+    "storageReference": "vault://documents/doc_mxohfcvo_8b8f2f9095d8",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohfcvw_f597436dcb44",
@@ -101,7 +113,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_ede780e8ff8e2d1cc646/doc_mxohfcvw_f597436dcb44.docx",
-    "relativeSpecPath": "gst_ede780e8ff8e2d1cc646/doc_mxohfcvw_f597436dcb44.spec.json"
+    "relativeSpecPath": "gst_ede780e8ff8e2d1cc646/doc_mxohfcvw_f597436dcb44.spec.json",
+    "storageReference": "vault://documents/doc_mxohfcvw_f597436dcb44",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohh6tr_67fb0bf1e2c4",
@@ -127,7 +143,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_aa0281ea6455c9ed8166/doc_mxohh6tr_67fb0bf1e2c4.pdf",
-    "relativeSpecPath": "gst_aa0281ea6455c9ed8166/doc_mxohh6tr_67fb0bf1e2c4.spec.json"
+    "relativeSpecPath": "gst_aa0281ea6455c9ed8166/doc_mxohh6tr_67fb0bf1e2c4.spec.json",
+    "storageReference": "vault://documents/doc_mxohh6tr_67fb0bf1e2c4",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohh6tw_e5ffccca3f6e",
@@ -153,7 +173,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_aa0281ea6455c9ed8166/doc_mxohh6tw_e5ffccca3f6e.docx",
-    "relativeSpecPath": "gst_aa0281ea6455c9ed8166/doc_mxohh6tw_e5ffccca3f6e.spec.json"
+    "relativeSpecPath": "gst_aa0281ea6455c9ed8166/doc_mxohh6tw_e5ffccca3f6e.spec.json",
+    "storageReference": "vault://documents/doc_mxohh6tw_e5ffccca3f6e",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohjr2g_d5bb7077ceb7",
@@ -179,7 +203,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_5d89e639fa8a605cb7bb/doc_mxohjr2g_d5bb7077ceb7.pdf",
-    "relativeSpecPath": "gst_5d89e639fa8a605cb7bb/doc_mxohjr2g_d5bb7077ceb7.spec.json"
+    "relativeSpecPath": "gst_5d89e639fa8a605cb7bb/doc_mxohjr2g_d5bb7077ceb7.spec.json",
+    "storageReference": "vault://documents/doc_mxohjr2g_d5bb7077ceb7",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohjr2v_aaebfcd9503d",
@@ -205,7 +233,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_5d89e639fa8a605cb7bb/doc_mxohjr2v_aaebfcd9503d.docx",
-    "relativeSpecPath": "gst_5d89e639fa8a605cb7bb/doc_mxohjr2v_aaebfcd9503d.spec.json"
+    "relativeSpecPath": "gst_5d89e639fa8a605cb7bb/doc_mxohjr2v_aaebfcd9503d.spec.json",
+    "storageReference": "vault://documents/doc_mxohjr2v_aaebfcd9503d",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohkzle_24c31d824fec",
@@ -231,7 +263,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_e7284d8590ca1af1fbc3/doc_mxohkzle_24c31d824fec.pdf",
-    "relativeSpecPath": "gst_e7284d8590ca1af1fbc3/doc_mxohkzle_24c31d824fec.spec.json"
+    "relativeSpecPath": "gst_e7284d8590ca1af1fbc3/doc_mxohkzle_24c31d824fec.spec.json",
+    "storageReference": "vault://documents/doc_mxohkzle_24c31d824fec",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohkzlu_ffab16e48ef3",
@@ -257,7 +293,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_e7284d8590ca1af1fbc3/doc_mxohkzlu_ffab16e48ef3.docx",
-    "relativeSpecPath": "gst_e7284d8590ca1af1fbc3/doc_mxohkzlu_ffab16e48ef3.spec.json"
+    "relativeSpecPath": "gst_e7284d8590ca1af1fbc3/doc_mxohkzlu_ffab16e48ef3.spec.json",
+    "storageReference": "vault://documents/doc_mxohkzlu_ffab16e48ef3",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohln3z_b36264a3387a",
@@ -283,7 +323,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_b22e23dfadaaacd0588a/doc_mxohln3z_b36264a3387a.pdf",
-    "relativeSpecPath": "gst_b22e23dfadaaacd0588a/doc_mxohln3z_b36264a3387a.spec.json"
+    "relativeSpecPath": "gst_b22e23dfadaaacd0588a/doc_mxohln3z_b36264a3387a.spec.json",
+    "storageReference": "vault://documents/doc_mxohln3z_b36264a3387a",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohln48_c5d68617268a",
@@ -309,7 +353,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_b22e23dfadaaacd0588a/doc_mxohln48_c5d68617268a.docx",
-    "relativeSpecPath": "gst_b22e23dfadaaacd0588a/doc_mxohln48_c5d68617268a.spec.json"
+    "relativeSpecPath": "gst_b22e23dfadaaacd0588a/doc_mxohln48_c5d68617268a.spec.json",
+    "storageReference": "vault://documents/doc_mxohln48_c5d68617268a",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohsxog_10c79ecc6e1f",
@@ -335,7 +383,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_e8cb1765ab30437ebf52/doc_mxohsxog_10c79ecc6e1f.pdf",
-    "relativeSpecPath": "gst_e8cb1765ab30437ebf52/doc_mxohsxog_10c79ecc6e1f.spec.json"
+    "relativeSpecPath": "gst_e8cb1765ab30437ebf52/doc_mxohsxog_10c79ecc6e1f.spec.json",
+    "storageReference": "vault://documents/doc_mxohsxog_10c79ecc6e1f",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxohsxoo_2d00270689ed",
@@ -361,7 +413,11 @@
     "ownerClass": "guest",
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_e8cb1765ab30437ebf52/doc_mxohsxoo_2d00270689ed.docx",
-    "relativeSpecPath": "gst_e8cb1765ab30437ebf52/doc_mxohsxoo_2d00270689ed.spec.json"
+    "relativeSpecPath": "gst_e8cb1765ab30437ebf52/doc_mxohsxoo_2d00270689ed.spec.json",
+    "storageReference": "vault://documents/doc_mxohsxoo_2d00270689ed",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxpv875g_114584884d9b",
@@ -388,7 +444,11 @@
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_f700e64606c689f1c2e2/doc_mxpv875g_114584884d9b.docx",
     "relativeSpecPath": "gst_f700e64606c689f1c2e2/doc_mxpv875g_114584884d9b.spec.json",
-    "deletionStatus": "active"
+    "deletionStatus": "active",
+    "storageReference": "vault://documents/doc_mxpv875g_114584884d9b",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxpvbjsv_deb19aee0926",
@@ -415,7 +475,11 @@
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_8bba9b62ddf0e9b10728/doc_mxpvbjsv_deb19aee0926.pdf",
     "relativeSpecPath": "gst_8bba9b62ddf0e9b10728/doc_mxpvbjsv_deb19aee0926.spec.json",
-    "deletionStatus": "active"
+    "deletionStatus": "active",
+    "storageReference": "vault://documents/doc_mxpvbjsv_deb19aee0926",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxpvbjt6_e95851a24c08",
@@ -442,7 +506,11 @@
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_8bba9b62ddf0e9b10728/doc_mxpvbjt6_e95851a24c08.docx",
     "relativeSpecPath": "gst_8bba9b62ddf0e9b10728/doc_mxpvbjt6_e95851a24c08.spec.json",
-    "deletionStatus": "active"
+    "deletionStatus": "active",
+    "storageReference": "vault://documents/doc_mxpvbjt6_e95851a24c08",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxpw05dh_78d397edd4ef",
@@ -470,7 +538,11 @@
     "tenantId": "guest_sandbox",
     "relativeFilePath": "gst_2a34ee50a81caeb88609/doc_mxpw05dh_78d397edd4ef.pdf",
     "relativeSpecPath": "gst_2a34ee50a81caeb88609/doc_mxpw05dh_78d397edd4ef.spec.json",
-    "deletionStatus": "active"
+    "deletionStatus": "active",
+    "storageReference": "vault://documents/doc_mxpw05dh_78d397edd4ef",
+    "versionId": "v1",
+    "sourceStudio": "document_studio",
+    "saveStatus": "saved"
   },
   {
     "id": "doc_mxx30c5m_ad9ff775cb76",

@@ -49,6 +49,11 @@ import {
   assetPersistenceEngine,
   type PendingAssetSyncItem,
 } from '../lib/assetPersistenceQueue';
+import {
+  isCloudCreationsSyncAvailable,
+  reconcileCreationsWithCloud,
+  syncSingleCreationToCloud,
+} from '../lib/creationsCloudSync';
 import type { GuestConversionReason } from '../lib/guestAccess';
 import type { ChatImageAttachment } from '../types/chat';
 import {
@@ -137,7 +142,7 @@ export function MyCreationsWorkspace({
         format: formatFilter !== 'all' ? formatFilter : undefined,
         dateFilter,
         sort,
-        limit: 200,
+        limit: 2000,
       });
       setItems(res.creations);
       setCounts(res.counts);
@@ -157,14 +162,46 @@ export function MyCreationsWorkspace({
     }
   }, [category, query, formatFilter, dateFilter, sort]);
 
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+
+  const runCloudSync = useCallback(
+    async (localRows?: ReadonlyArray<UnifiedCreationRecord>) => {
+      if (!isCloudCreationsSyncAvailable()) return;
+      setCloudSyncing(true);
+      try {
+        const summary = await reconcileCreationsWithCloud(localRows);
+        if (summary.restored > 0) {
+          onNotify(
+            'success',
+            `Restored ${summary.restored} creation${summary.restored === 1 ? '' : 's'} from permanent cloud backup.`
+          );
+          await loadCreations();
+        }
+      } catch {
+        // non-blocking background sync
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [loadCreations, onNotify]
+  );
+
   useEffect(() => {
     void loadCreations();
   }, [loadCreations, refreshSignal]);
 
   useEffect(() => {
+    if (!isCloudCreationsSyncAvailable()) return;
+    void runCloudSync();
+  }, [refreshSignal, runCloudSync]);
+
+  useEffect(() => {
     const unsubQueue = assetPersistenceEngine.subscribe(setQueueItems);
-    const unsubSaved = assetPersistenceEngine.onAssetSaved(() => {
+    const unsubSaved = assetPersistenceEngine.onAssetSaved((saved) => {
       void loadCreations();
+      if (saved?.creation?.id && isCloudCreationsSyncAvailable()) {
+        void syncSingleCreationToCloud(saved.creation.kind, saved.creation.id);
+      }
     });
     return () => {
       unsubQueue();
@@ -261,6 +298,9 @@ export function MyCreationsWorkspace({
             : row
         )
       );
+      if (isCloudCreationsSyncAvailable()) {
+        void syncSingleCreationToCloud(item.kind, item.id);
+      }
       onRenamed?.({
         kind: item.kind,
         id: item.id,
@@ -387,13 +427,19 @@ export function MyCreationsWorkspace({
             )}
             <button
               type="button"
-              onClick={() => void loadCreations()}
-              disabled={loading}
+              onClick={() => {
+                void loadCreations();
+                void runCloudSync();
+              }}
+              disabled={loading || cloudSyncing}
               aria-label="Refresh creations"
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#cfd8ec] bg-white px-3 py-1.5 text-xs font-semibold text-[#1e295b] transition-colors hover:bg-[#eef2ff] disabled:opacity-50 dark:border-[#24396b] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:bg-[#15244d]"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-              <span>Refresh</span>
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading || cloudSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{cloudSyncing ? 'Syncing…' : 'Refresh'}</span>
             </button>
           </div>
         </div>

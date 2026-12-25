@@ -35,7 +35,12 @@ import type {
   CreationsListResponse,
   CreationsSortMode,
   PersistCreationResult,
+  UnifiedCreationRecord,
 } from './creationsShared';
+import type {
+  CloudCreationExportBundle,
+  CloudRestoreRequestPayload,
+} from './creationsCloudSyncShared';
 import type { ScheduleFrequency, ScheduledAutomation } from './scheduler';
 import type { EnterprisePermission, EnterpriseRole } from './securityGuard';
 import type {
@@ -3772,7 +3777,11 @@ export async function deleteCreationApi(params: {
   };
   if (!res.ok || !data.ok) {
     throwIfGuestRestricted(res.status, data, 'my_creations');
-    throw new Error(data.error || `Could not delete ${params.kind} (HTTP ${res.status}).`);
+    const err = new Error(
+      data.error || `Could not delete ${params.kind} (HTTP ${res.status}).`
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   return data as CreationDeleteResult;
 }
@@ -3797,4 +3806,49 @@ export async function bulkDeleteCreationsApi(
     throw new Error(data.error || `Bulk delete failed (HTTP ${res.status}).`);
   }
   return data as BulkDeleteCreationsResult;
+}
+
+export async function exportCreationCloudBundleApi(
+  kind: CreationKind,
+  id: string
+): Promise<CloudCreationExportBundle | null> {
+  const res = await authenticatedFetch(
+    `/api/creations/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/export-cloud-bundle`,
+    {
+      method: 'GET',
+      timeoutMs: 45_000,
+    }
+  );
+  if (res.status === 413 || res.status === 404 || res.status === 403) {
+    return null;
+  }
+  if (!res.ok) {
+    return null;
+  }
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    bundle?: CloudCreationExportBundle;
+  } | null;
+  return data?.ok && data.bundle ? data.bundle : null;
+}
+
+export async function restoreCreationFromCloudApi(
+  payload: CloudRestoreRequestPayload
+): Promise<{ ok: boolean; restored: boolean; creation: UnifiedCreationRecord }> {
+  const res = await authenticatedFetch('/api/creations/restore-from-cloud', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    timeoutMs: 60_000,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    restored?: boolean;
+    creation?: UnifiedCreationRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.ok || !data.creation) {
+    throw new Error(data.error || `Cloud restore failed (HTTP ${res.status}).`);
+  }
+  return { ok: true, restored: Boolean(data.restored), creation: data.creation };
 }

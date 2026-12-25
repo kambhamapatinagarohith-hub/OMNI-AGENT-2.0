@@ -76,6 +76,14 @@ export function AuthenticatedImage({
 
   useEffect(() => {
     let active = true;
+    if (image.saveStatus === 'failed') {
+      setSrcUrl(null);
+      setError('Image file missing on persistent storage.');
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
     setLoading(true);
     setError(null);
     void fetchProtectedMediaObjectUrl(image.url)
@@ -92,7 +100,7 @@ export function AuthenticatedImage({
     return () => {
       active = false;
     };
-  }, [image.url]);
+  }, [image.url, image.saveStatus]);
 
   const handleDownload = async () => {
     if (downloading) return;
@@ -142,12 +150,29 @@ export function AuthenticatedImage({
   if (error || !srcUrl) {
     return (
       <div
-        className={`flex flex-col items-center justify-center gap-2 rounded-2xl border border-[#e2e8f5] bg-[#f8faff] px-4 py-6 text-center text-xs text-[#52607a] dark:border-[#223564] dark:bg-[#0d1836] dark:text-slate-400 ${
-          compact ? 'h-20 w-24' : 'min-h-[180px] w-full sm:min-h-[220px]'
+        title={error || 'Image unavailable'}
+        className={`group/img relative flex flex-col items-center justify-center gap-1 rounded-2xl border border-rose-200/80 bg-rose-50/50 px-2 py-2 text-center text-xs text-rose-700 dark:border-rose-500/35 dark:bg-rose-950/25 dark:text-rose-300 ${
+          compact ? 'h-20 w-20 shrink-0 rounded-xl' : 'min-h-[180px] w-full px-4 py-6 sm:min-h-[220px]'
         } ${className}`}
       >
-        <ImageOff className="h-5 w-5 text-[#64748b] dark:text-slate-400" aria-hidden="true" />
-        <span className="line-clamp-2 max-w-md">{error || 'Image unavailable'}</span>
+        {compact && onDelete && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(image);
+            }}
+            aria-label={`Remove ${image.title || image.fileName || 'missing image'}`}
+            title="Remove from Chat Assets"
+            className="absolute top-1 right-1 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full bg-rose-600/90 text-white shadow-xs transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rose-500"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
+        <ImageOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className={compact ? 'text-[10px] font-medium leading-tight' : 'line-clamp-2 max-w-md'}>
+          {compact ? 'Missing file' : error || 'Image unavailable'}
+        </span>
       </div>
     );
   }
@@ -159,6 +184,20 @@ export function AuthenticatedImage({
         compact ? 'h-20 w-20 shrink-0 rounded-xl shadow-none' : 'w-full'
       } ${className}`}
     >
+      {compact && onDelete && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(image);
+          }}
+          aria-label={`Delete ${image.title || image.fileName || 'image'}`}
+          title="Delete image"
+          className="absolute top-1 right-1 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#0f172a]/75 text-white shadow-xs backdrop-blur-xs transition-colors hover:bg-rose-600 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white"
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onPreview?.(image, srcUrl)}

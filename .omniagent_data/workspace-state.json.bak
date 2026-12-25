@@ -5,6 +5,42 @@
   "memories": [],
   "auditLogs": [
     {
+      "actor": "unauthenticated",
+      "action": "security.rejected_get",
+      "category": "security",
+      "resource": "/api/creations/document/nonexistent/export-cloud-bundle",
+      "outcome": "blocked",
+      "detail": "Rejected unauthorized request to GET /api/creations/document/nonexistent/export-cloud-bundle",
+      "id": "aud_12cdc9184623",
+      "timestamp": "2026-12-25T10:35:53.121Z",
+      "prevHash": "79eed1a03bb8cfba0c763995246767a2b005137063b1530b2fc67ca408dc8f58",
+      "entryHash": "5e60d877b24ae0a21b8253460469930f24cde5a832f4b8476ca2214499299c12"
+    },
+    {
+      "actor": "guest#d70ca6",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_7212b3249879bb200700",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_7212b3249879bb200700).",
+      "id": "aud_451a130ce0cb",
+      "timestamp": "2026-12-25T08:15:23.470Z",
+      "prevHash": "9ccedc26c44a9801ac8fe813b6e3c25a2ac82c5d8ae31ea1aea999211bef81fb",
+      "entryHash": "79eed1a03bb8cfba0c763995246767a2b005137063b1530b2fc67ca408dc8f58"
+    },
+    {
+      "actor": "guest#650195",
+      "action": "auth.guest_session_started",
+      "category": "security",
+      "resource": "gst_8d8e2a5212218411b277",
+      "outcome": "allowed",
+      "detail": "Started isolated guest session (gst_8d8e2a5212218411b277).",
+      "id": "aud_9113778fa001",
+      "timestamp": "2026-12-24T11:26:42.448Z",
+      "prevHash": "d7cdf417e267172ec9a47731fe9070d8332f42523029c11adbc47fa31f0df8ba",
+      "entryHash": "9ccedc26c44a9801ac8fe813b6e3c25a2ac82c5d8ae31ea1aea999211bef81fb"
+    },
+    {
       "actor": "guest#861f6b",
       "action": "auth.guest_session_started",
       "category": "security",
@@ -13764,7 +13800,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "workday_recruiting",
@@ -13788,7 +13824,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "workday_compensation",
@@ -13814,7 +13850,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "workday_integrations",
@@ -13841,7 +13877,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "workday_reporting",
@@ -13867,7 +13903,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "sap_agent",
@@ -13893,7 +13929,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "oracle_fusion_agent",
@@ -13920,7 +13956,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "dynamics_365_agent",
@@ -13945,7 +13981,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "salesforce_agent",
@@ -13971,7 +14007,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "servicenow_agent",
@@ -13996,7 +14032,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "coding_agent",
@@ -14024,7 +14060,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "ai_ml_research_agent",
@@ -14050,7 +14086,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "data_analytics_agent",
@@ -14078,7 +14114,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "technical_troubleshooting_agent",
@@ -14104,7 +14140,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "documentation_report_agent",
@@ -14134,7 +14170,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "general_knowledge_agent",
@@ -14162,7 +14198,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "orchestrator",
@@ -14181,7 +14217,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "research_analysis",
@@ -14201,7 +14237,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "workday_intelligence",
@@ -14222,7 +14258,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "document_intelligence",
@@ -14241,7 +14277,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "data_analysis",
@@ -14261,7 +14297,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "report_generation",
@@ -14285,7 +14321,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "workflow_execution",
@@ -14308,7 +14344,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     },
     {
       "agentId": "quality_verification",
@@ -14327,7 +14363,7 @@
       ],
       "enabled": true,
       "maxConcurrent": 4,
-      "updatedAt": "2026-12-24T10:10:14.947Z"
+      "updatedAt": "2026-12-25T10:35:50.080Z"
     }
   ],
   "agentExecutionLogs": [

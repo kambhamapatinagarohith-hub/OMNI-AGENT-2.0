@@ -655,6 +655,235 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CreationRecord": {
+      "title": "CreationRecord",
+      "description": "Permanent cloud-backed creation metadata record stored under /users/{uid}/creations or /super_admins/{uid}/creations so generated documents and images survive container wipes and fresh cloud redeploys.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["document", "image"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "format": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "sizeBytes": {
+          "type": "integer"
+        },
+        "sourceStudio": {
+          "type": "string",
+          "enum": ["ai_chat", "document_studio", "image_studio"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["generated", "uploaded", "edited"]
+        },
+        "version": {
+          "type": "integer"
+        },
+        "versionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "storageReference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourcePrompt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "aspectRatio": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "quality": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "saveStatus": {
+          "type": "string",
+          "enum": ["saved", "failed"]
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "specChunkCount": {
+          "type": "integer"
+        },
+        "checksumSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "kind",
+        "title",
+        "fileName",
+        "format",
+        "mimeType",
+        "sizeBytes",
+        "sourceStudio",
+        "version",
+        "versionId",
+        "storageReference",
+        "verified",
+        "saveStatus",
+        "chunkCount",
+        "checksumSha256",
+        "createdAtIso",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CreationPayloadChunk": {
+      "title": "CreationPayloadChunk",
+      "description": "Bounded payload chunk (<= 220,000 chars) storing real document/image binary bytes (base64) or document .spec.json (utf8) under a parent creation record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creationId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkType": {
+          "type": "string",
+          "enum": ["binary", "spec"]
+        },
+        "chunkIndex": {
+          "type": "integer"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": ["base64", "utf8"]
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 220000
+        },
+        "checksumSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "creationId",
+        "ownerId",
+        "chunkType",
+        "chunkIndex",
+        "encoding",
+        "data",
+        "checksumSha256",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -689,6 +918,22 @@
     "/users/{uid}/astro_profiles/{profileId}": {
       "schema": { "$ref": "#/entities/AstroBirthProfile" },
       "description": "Private user-isolated OMNI ASTRO birth profiles guarded by Master Gate check on parent /users/{uid}."
+    },
+    "/users/{uid}/creations/{creationId}": {
+      "schema": { "$ref": "#/entities/CreationRecord" },
+      "description": "Permanent cloud-backed user creation records guarded by Master Gate check on parent /users/{uid}."
+    },
+    "/users/{uid}/creations/{creationId}/payload_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CreationPayloadChunk" },
+      "description": "Chunked binary and .spec.json payloads for user-owned creations guarded by parent /users/{uid} and /creations/{creationId}."
+    },
+    "/super_admins/{uid}/creations/{creationId}": {
+      "schema": { "$ref": "#/entities/CreationRecord" },
+      "description": "Permanent cloud-backed creation records isolated for the bootstrapped Super Admin identity."
+    },
+    "/super_admins/{uid}/creations/{creationId}/payload_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CreationPayloadChunk" },
+      "description": "Chunked binary and .spec.json payloads isolated for the bootstrapped Super Admin identity."
     },
     "/registration_events/{eventId}": {
       "schema": { "$ref": "#/entities/RegistrationEvent" },

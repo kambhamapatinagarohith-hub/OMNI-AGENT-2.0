@@ -69,6 +69,29 @@ export interface PersistCreationResult {
   creation: UnifiedCreationRecord;
   deduplicated: boolean;
   verified: boolean;
+  recovered?: boolean;
+}
+
+export interface CreationsIntegrityIssue {
+  kind: CreationKind;
+  id: string;
+  fileName: string;
+  status: 'recovered' | 'missing_file' | 'metadata_repaired' | 'deduplicated';
+  detail: string;
+}
+
+export interface CreationsIntegrityReport {
+  checkedAt: string;
+  documentsChecked: number;
+  documentsVerified: number;
+  documentsRecovered: number;
+  documentsMissing: number;
+  imagesChecked: number;
+  imagesVerified: number;
+  imagesMissing: number;
+  metadataRepaired: number;
+  duplicatesRemoved: number;
+  issues: CreationsIntegrityIssue[];
 }
 
 export interface CreationDeleteItemInput {

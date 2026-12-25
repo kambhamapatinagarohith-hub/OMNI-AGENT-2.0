@@ -227,6 +227,99 @@ export function removeDocumentFromSession(
   });
 }
 
+export function removeSessionAssetRef(
+  sessions: ChatSession[],
+  sessionId: string,
+  target: { kind: 'uploaded' | 'artifact' | 'document' | 'image'; id: string }
+): ChatSession[] {
+  const targetId = target.id.trim();
+  if (!targetId) return sessions;
+  return sessions.map((s) => {
+    if (s.id !== sessionId) return s;
+    let touched = false;
+
+    let nextAttached = s.attachedDocuments;
+    let nextGenDocs = s.generatedDocuments;
+    let nextGenImgs = s.generatedImages;
+    let nextArtifacts = s.artifacts;
+    let nextMessages = s.messages;
+
+    if (target.kind === 'uploaded') {
+      if (s.attachedDocuments?.some((d) => d.id === targetId)) {
+        touched = true;
+        nextAttached = s.attachedDocuments.filter((d) => d.id !== targetId);
+      }
+      const msgUpdated = s.messages.map((m) => {
+        if (!m.attachedDocuments?.some((d) => d.id === targetId)) return m;
+        touched = true;
+        const remaining = m.attachedDocuments.filter((d) => d.id !== targetId);
+        return {
+          ...m,
+          attachedDocuments: remaining.length > 0 ? remaining : undefined,
+        };
+      });
+      if (touched) nextMessages = msgUpdated;
+    } else if (target.kind === 'artifact') {
+      if (s.artifacts?.some((a) => a.id === targetId)) {
+        touched = true;
+        nextArtifacts = s.artifacts.filter((a) => a.id !== targetId);
+      }
+    } else if (target.kind === 'document') {
+      if (s.generatedDocuments?.some((d) => d.id === targetId)) {
+        touched = true;
+        nextGenDocs = s.generatedDocuments.filter((d) => d.id !== targetId);
+      }
+      if (s.artifacts?.some((a) => a.id === targetId)) {
+        touched = true;
+        nextArtifacts = s.artifacts.filter((a) => a.id !== targetId);
+      }
+      const msgUpdated = s.messages.map((m) => {
+        if (!m.generatedDocuments?.some((d) => d.id === targetId)) return m;
+        touched = true;
+        const remaining = m.generatedDocuments.filter((d) => d.id !== targetId);
+        const noAttachmentsLeft =
+          remaining.length === 0 && (!m.images || m.images.length === 0);
+        return {
+          ...m,
+          text: !m.text.trim() && noAttachmentsLeft ? '_Generated document deleted._' : m.text,
+          generatedDocuments: remaining.length > 0 ? remaining : undefined,
+        };
+      });
+      if (touched) nextMessages = msgUpdated;
+    } else if (target.kind === 'image') {
+      if (s.generatedImages?.some((img) => img.id === targetId)) {
+        touched = true;
+        nextGenImgs = s.generatedImages.filter((img) => img.id !== targetId);
+      }
+      const msgUpdated = s.messages.map((m) => {
+        if (!m.images?.some((img) => img.id === targetId)) return m;
+        touched = true;
+        const remaining = m.images.filter((img) => img.id !== targetId);
+        const noAttachmentsLeft =
+          remaining.length === 0 &&
+          (!m.generatedDocuments || m.generatedDocuments.length === 0);
+        return {
+          ...m,
+          text: !m.text.trim() && noAttachmentsLeft ? '_Generated image deleted._' : m.text,
+          images: remaining.length > 0 ? remaining : undefined,
+        };
+      });
+      if (touched) nextMessages = msgUpdated;
+    }
+
+    if (!touched) return s;
+    return {
+      ...s,
+      ...(nextAttached !== undefined ? { attachedDocuments: nextAttached } : {}),
+      ...(nextGenDocs !== undefined ? { generatedDocuments: nextGenDocs } : {}),
+      ...(nextGenImgs !== undefined ? { generatedImages: nextGenImgs } : {}),
+      ...(nextArtifacts !== undefined ? { artifacts: nextArtifacts } : {}),
+      messages: nextMessages,
+      updatedAt: new Date().toISOString(),
+    };
+  });
+}
+
 export function addGeneratedDocumentsToSession(
   sessions: ChatSession[],
   sessionId: string,
@@ -757,6 +850,60 @@ function compactAttachedDocForLocalStorage(doc: AttachedDocument, maxTextChars =
   };
 }
 
+function normalizePersistentDocumentRef(doc: GeneratedDocumentRecord): GeneratedDocumentRecord {
+  const safeId = encodeURIComponent(doc.id);
+  const nextDownload =
+    !doc.downloadUrl || doc.downloadUrl.startsWith('blob:')
+      ? `/api/documents/${safeId}/download`
+      : doc.downloadUrl;
+  const nextPreview =
+    !doc.previewUrl || doc.previewUrl.startsWith('blob:')
+      ? `/api/documents/${safeId}/preview`
+      : doc.previewUrl;
+  if (nextDownload === doc.downloadUrl && nextPreview === doc.previewUrl) return doc;
+  return {
+    ...doc,
+    downloadUrl: nextDownload,
+    previewUrl: nextPreview,
+    storageReference: doc.storageReference || `vault://documents/${doc.id}`,
+  };
+}
+
+function normalizePersistentImageRef(img: ChatImageAttachment): ChatImageAttachment {
+  if (!img.id) return img;
+  const nextUrl =
+    !img.url || img.url.startsWith('blob:')
+      ? `/api/media/${encodeURIComponent(img.id)}`
+      : img.url;
+  if (nextUrl === img.url) return img;
+  return {
+    ...img,
+    url: nextUrl,
+    storageReference: img.storageReference || `vault://media/${img.id}`,
+  };
+}
+
+export function sanitizeSessionAssetUrls(session: ChatSession): ChatSession {
+  const nextSessionDocs = session.generatedDocuments?.map(normalizePersistentDocumentRef);
+  const nextSessionImgs = session.generatedImages?.map(normalizePersistentImageRef);
+  const nextMessages = session.messages.map((m) => {
+    const hasDocs = Boolean(m.generatedDocuments && m.generatedDocuments.length > 0);
+    const hasImgs = Boolean(m.images && m.images.length > 0);
+    if (!hasDocs && !hasImgs) return m;
+    return {
+      ...m,
+      ...(hasDocs ? { generatedDocuments: m.generatedDocuments!.map(normalizePersistentDocumentRef) } : {}),
+      ...(hasImgs ? { images: m.images!.map(normalizePersistentImageRef) } : {}),
+    };
+  });
+  return {
+    ...session,
+    ...(nextSessionDocs ? { generatedDocuments: nextSessionDocs } : {}),
+    ...(nextSessionImgs ? { generatedImages: nextSessionImgs } : {}),
+    messages: nextMessages,
+  };
+}
+
 function stripHeavyMessageMetadata(msg: ChatMessage): ChatMessage {
   const compactAttached = msg.attachedDocuments?.length
     ? msg.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 0))
@@ -770,9 +917,11 @@ function stripHeavyMessageMetadata(msg: ChatMessage): ChatMessage {
     ...(msg.isError ? { isError: msg.isError } : {}),
     ...(msg.autonomousTaskId ? { autonomousTaskId: msg.autonomousTaskId } : {}),
     // Always preserve references to images, generated documents, and uploaded files in chat history
-    ...(msg.images && msg.images.length > 0 ? { images: msg.images } : {}),
+    ...(msg.images && msg.images.length > 0
+      ? { images: msg.images.map(normalizePersistentImageRef) }
+      : {}),
     ...(msg.generatedDocuments && msg.generatedDocuments.length > 0
-      ? { generatedDocuments: msg.generatedDocuments }
+      ? { generatedDocuments: msg.generatedDocuments.map(normalizePersistentDocumentRef) }
       : {}),
     ...(compactAttached ? { attachedDocuments: compactAttached } : {}),
   };
@@ -781,17 +930,20 @@ function stripHeavyMessageMetadata(msg: ChatMessage): ChatMessage {
 export function saveSessionsToStorage(sessions: ChatSession[], userScope?: string): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   const key = resolveScopedKey(SESSIONS_STORAGE_KEY, userScope);
-  const sanitizedSessions = sessions.map((s) => ({
-    ...s,
-    ...(s.attachedDocuments && s.attachedDocuments.length > 0
-      ? { attachedDocuments: s.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 16_000)) }
-      : {}),
-    messages: s.messages.map((m) =>
-      m.attachedDocuments && m.attachedDocuments.length > 0
-        ? { ...m, attachedDocuments: m.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 4_000)) }
-        : m
-    ),
-  }));
+  const sanitizedSessions = sessions.map((raw) => {
+    const s = sanitizeSessionAssetUrls(raw);
+    return {
+      ...s,
+      ...(s.attachedDocuments && s.attachedDocuments.length > 0
+        ? { attachedDocuments: s.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 16_000)) }
+        : {}),
+      messages: s.messages.map((m) =>
+        m.attachedDocuments && m.attachedDocuments.length > 0
+          ? { ...m, attachedDocuments: m.attachedDocuments.map((d) => compactAttachedDocForLocalStorage(d, 4_000)) }
+          : m
+      ),
+    };
+  });
   try {
     window.localStorage.setItem(key, JSON.stringify(sanitizedSessions));
     return;

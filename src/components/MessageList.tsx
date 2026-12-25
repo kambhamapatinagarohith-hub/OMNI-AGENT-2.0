@@ -123,6 +123,7 @@ interface MessageListProps {
   onAttachDroppedDocuments: (docs: AttachedDocument[]) => void;
   onUploadError?: (err: unknown) => void;
   onRemoveDocument: (documentId: string) => void;
+  onRemoveChatAsset?: (target: { kind: 'uploaded' | 'artifact'; id: string; title: string }) => void;
   onPreviewDocument: (doc: AttachedDocument) => void;
   onCompleteProject?: (projectId: string) => void;
   onReopenProject?: (projectId: string) => void;
@@ -206,6 +207,7 @@ export function MessageList({
   onAttachDroppedDocuments,
   onUploadError,
   onRemoveDocument,
+  onRemoveChatAsset,
   onPreviewDocument,
   onCompleteProject,
   onReopenProject,
@@ -942,31 +944,76 @@ export function MessageList({
                     (sessionAssets.generatedDocuments.length > 0 || sessionAssets.artifacts.length > 0) && (
                       <div className="flex flex-wrap gap-1.5">
                         {sessionAssets.generatedDocuments.map((doc) => (
-                          <button
+                          <div
                             key={doc.id}
-                            type="button"
-                            onClick={() => onInspectDocument?.(doc)}
-                            title={`Open ${doc.title}`}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-[#f6f8fe] px-2.5 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0f1f45] dark:text-slate-100 dark:hover:border-indigo-400/70"
+                            className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#d4ddf2] bg-[#f6f8fe] pl-2.5 pr-1 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0f1f45] dark:text-slate-100 dark:hover:border-indigo-400/70"
                           >
-                            <FileText className="h-3 w-3 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
-                            <span className="max-w-[180px] truncate">{doc.title || doc.fileName}</span>
-                            <span className="rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] uppercase text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
-                              {doc.format}
-                            </span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => onInspectDocument?.(doc)}
+                              title={`Open ${doc.title}`}
+                              className="flex min-w-0 items-center gap-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5]"
+                            >
+                              <FileText className="h-3 w-3 shrink-0 text-[#3730a3] dark:text-indigo-300" aria-hidden="true" />
+                              <span className="max-w-[160px] truncate">{doc.title || doc.fileName}</span>
+                              <span className="rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] uppercase text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
+                                {doc.format}
+                              </span>
+                            </button>
+                            {onDeleteDocument && (
+                              <button
+                                type="button"
+                                data-testid={`chat-asset-delete-doc-${doc.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteDocument(doc);
+                                }}
+                                aria-label={`Delete ${doc.title || doc.fileName}`}
+                                title="Delete document"
+                                className="rounded p-0.5 text-[#52607a] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rose-500 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                              >
+                                <X className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         ))}
                         {sessionAssets.artifacts.map((art) => (
-                          <a
+                          <div
                             key={art.id}
-                            href={art.downloadUrl || '#'}
-                            target={art.downloadUrl ? '_blank' : undefined}
-                            rel={art.downloadUrl ? 'noopener noreferrer' : undefined}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#d4ddf2] bg-[#f6f8fe] px-2.5 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0f1f45] dark:text-slate-100"
+                            className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#d4ddf2] bg-[#f6f8fe] pl-2.5 pr-1 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#24396b] dark:bg-[#0f1f45] dark:text-slate-100"
                           >
-                            <Download className="h-3 w-3 shrink-0 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
-                            <span className="max-w-[180px] truncate">{art.fileName}</span>
-                          </a>
+                            <a
+                              href={art.downloadUrl || '#'}
+                              target={art.downloadUrl ? '_blank' : undefined}
+                              rel={art.downloadUrl ? 'noopener noreferrer' : undefined}
+                              onClick={(e) => {
+                                if (!art.downloadUrl) e.preventDefault();
+                              }}
+                              className="flex min-w-0 items-center gap-1.5"
+                            >
+                              <Download className="h-3 w-3 shrink-0 text-[#2563eb] dark:text-sky-300" aria-hidden="true" />
+                              <span className="max-w-[160px] truncate">{art.fileName}</span>
+                            </a>
+                            {onRemoveChatAsset && (
+                              <button
+                                type="button"
+                                data-testid={`chat-asset-remove-artifact-${art.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRemoveChatAsset({
+                                    kind: 'artifact',
+                                    id: art.id,
+                                    title: art.fileName,
+                                  });
+                                }}
+                                aria-label={`Remove ${art.fileName}`}
+                                title="Remove from Chat Assets"
+                                className="rounded p-0.5 text-[#52607a] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rose-500 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                              >
+                                <X className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                         ))}
                       </div>
                     )}
@@ -976,25 +1023,50 @@ export function MessageList({
                       {sessionAssets.uploadedDocuments.map((doc) => {
                         const richDoc = attachedDocById.get(doc.id) ?? doc;
                         return (
-                          <button
+                          <div
                             key={doc.id}
-                            type="button"
-                            onClick={() => onPreviewDocument(richDoc)}
-                            title={`Preview uploaded file ${doc.name}`}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#dce3f2] bg-[#f8faff] px-2.5 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70"
+                            className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#dce3f2] bg-[#f8faff] pl-2.5 pr-1 py-1 text-[11px] font-medium text-[#141b3a] transition-colors hover:border-[#4f46e5]/60 hover:bg-[#eef2ff] dark:border-[#243766] dark:bg-[#0d1836] dark:text-slate-100 dark:hover:border-indigo-400/70"
                           >
-                            <span className="text-[#3730a3] shrink-0 dark:text-indigo-300">
-                              {doc.source === 'cloud' ? (
-                                <Cloud className="h-3 w-3" aria-hidden="true" />
-                              ) : (
-                                renderCategoryIcon(doc.category, 'h-3 w-3')
-                              )}
-                            </span>
-                            <span className="max-w-[180px] truncate">{doc.name}</span>
-                            <span className="rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
-                              {doc.formatLabel}
-                            </span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => onPreviewDocument(richDoc)}
+                              title={`Preview uploaded file ${doc.name}`}
+                              className="flex min-w-0 items-center gap-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4f46e5]"
+                            >
+                              <span className="text-[#3730a3] shrink-0 dark:text-indigo-300">
+                                {doc.source === 'cloud' ? (
+                                  <Cloud className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  renderCategoryIcon(doc.category, 'h-3 w-3')
+                                )}
+                              </span>
+                              <span className="max-w-[160px] truncate">{doc.name}</span>
+                              <span className="rounded bg-[#eef2ff] px-1 py-0.5 font-mono text-[9.5px] text-[#3730a3] dark:bg-indigo-500/20 dark:text-indigo-200">
+                                {doc.formatLabel}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`chat-asset-remove-upload-${doc.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onRemoveChatAsset) {
+                                  onRemoveChatAsset({
+                                    kind: 'uploaded',
+                                    id: doc.id,
+                                    title: doc.name,
+                                  });
+                                } else {
+                                  onRemoveDocument(doc.id);
+                                }
+                              }}
+                              aria-label={`Remove ${doc.name}`}
+                              title="Remove from Chat Assets"
+                              className="rounded p-0.5 text-[#52607a] transition-colors hover:bg-[#fff1f2] hover:text-[#be123c] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rose-500 dark:text-slate-400 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          </div>
                         );
                       })}
                     </div>

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   normalizeSourceStudio,
   type AssetSourceStudio,
@@ -8,12 +9,20 @@ import {
   type CreationRenameResult,
   type CreationsDateFilter,
   type CreationsFilterCategory,
+  type CreationsIntegrityIssue,
+  type CreationsIntegrityReport,
   type CreationsListCounts,
   type CreationsListResponse,
   type CreationsSortMode,
   type PersistCreationResult,
   type UnifiedCreationRecord,
 } from './creationsShared.ts';
+import {
+  MAX_CLOUD_BINARY_BYTES,
+  shouldSkipCloudMirror,
+  type CloudCreationExportBundle,
+  type CloudRestoreRequestPayload,
+} from './creationsCloudSyncShared.ts';
 import {
   extensionForImageMime,
   extractAndSanitizeSvg,
@@ -213,17 +222,16 @@ export class CreationsManager {
       nowMs?: number;
     }
   ): CreationsListResponse {
+    // Load all active owner creations so counts and Library never truncate older items
     const docs = this.documentStore.listOwnerDocuments({
       requesterId: requester.requesterId,
       requesterEmail: requester.requesterEmail,
       isGuest: requester.isGuest,
-      limit: 200,
     });
     const media = this.mediaStore.listOwnerMedia({
       requesterId: requester.requesterId,
       requesterEmail: requester.requesterEmail,
       isGuest: requester.isGuest,
-      limit: 200,
     });
 
     const allItems: UnifiedCreationRecord[] = [
@@ -283,12 +291,43 @@ export class CreationsManager {
       return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
     });
 
-    const limit = Math.max(1, Math.min(options?.limit ?? 240, 300));
-    filtered = filtered.slice(0, limit);
+    if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+      const limit = Math.max(1, Math.min(Math.round(options.limit), 10_000));
+      filtered = filtered.slice(0, limit);
+    }
 
     return {
       creations: filtered,
       counts,
+    };
+  }
+
+  auditAndRepairIntegrity(ownerFilter?: CreationsRequester): CreationsIntegrityReport {
+    const scope = ownerFilter
+      ? {
+          requesterId: ownerFilter.requesterId,
+          requesterEmail: ownerFilter.requesterEmail,
+          isGuest: ownerFilter.isGuest,
+        }
+      : undefined;
+    const docReport = this.documentStore.auditIntegrity(scope);
+    const mediaReport = this.mediaStore.auditIntegrity(scope);
+    const issues: CreationsIntegrityIssue[] = [
+      ...docReport.issues.map((i) => ({ kind: 'document' as const, ...i })),
+      ...mediaReport.issues.map((i) => ({ kind: 'image' as const, ...i })),
+    ];
+    return {
+      checkedAt: new Date().toISOString(),
+      documentsChecked: docReport.checked,
+      documentsVerified: docReport.verified,
+      documentsRecovered: docReport.recovered,
+      documentsMissing: docReport.missing,
+      imagesChecked: mediaReport.checked,
+      imagesVerified: mediaReport.verified,
+      imagesMissing: mediaReport.missing,
+      metadataRepaired: docReport.metadataRepaired + mediaReport.metadataRepaired,
+      duplicatesRemoved: docReport.duplicatesRemoved + mediaReport.duplicatesRemoved,
+      issues,
     };
   }
 
@@ -325,20 +364,52 @@ export class CreationsManager {
         });
         if (reconciled.ok) {
           if (!reconciled.fileVerified) {
+            // Attempt real recovery from stored .spec.json while preserving the permanent artifact ID
+            const specAudit = this.documentStore.auditIntegrity({
+              requesterId: params.requester.requesterId,
+              requesterEmail: params.requester.requesterEmail,
+              isGuest: params.requester.isGuest,
+            });
+            const wasRecovered = specAudit.issues.some(
+              (i) => i.id === reconciled.record.id && i.status === 'recovered'
+            );
+            if (wasRecovered) {
+              const afterRecover = this.documentStore.reconcileDocumentRecord({
+                docId: reconciled.record.id,
+                requesterId: params.requester.requesterId,
+                requesterEmail: params.requester.requesterEmail,
+                isGuest: params.requester.isGuest,
+                sourceStudio: params.sourceStudio,
+                conversationId: params.conversationId,
+              });
+              if (afterRecover.ok && afterRecover.fileVerified) {
+                return {
+                  ok: true,
+                  creation: this.documentToCreation(afterRecover.record, params.requester.requesterId),
+                  deduplicated: true,
+                  verified: true,
+                  recovered: true,
+                };
+              }
+            }
+            const fallbackTextCheck = params.fallbackTextContent?.trim() ?? '';
+            if (!fallbackTextCheck) {
+              return {
+                ok: false,
+                status: 422,
+                error: 'Document metadata exists, but stored file verification failed on disk and no recoverable source content is available.',
+              };
+            }
+          } else {
             return {
-              ok: false,
-              status: 422,
-              error: 'Document metadata exists, but stored file verification failed on disk.',
+              ok: true,
+              creation: this.documentToCreation(reconciled.record, params.requester.requesterId),
+              deduplicated: reconciled.deduplicated,
+              verified: true,
             };
           }
-          return {
-            ok: true,
-            creation: this.documentToCreation(reconciled.record, params.requester.requesterId),
-            deduplicated: reconciled.deduplicated,
-            verified: true,
-          };
         }
-        if (reconciled.status === 403) {
+        if (!reconciled.ok && reconciled.status === 403) {
           return { ok: false, status: 403, error: reconciled.error };
         }
       }
@@ -396,10 +467,56 @@ export class CreationsManager {
       });
       if (reconciled.ok) {
         if (!reconciled.fileVerified) {
+          const fallbackPayloadCheck = params.fallbackSvgOrBase64?.trim() ?? '';
+          if (!fallbackPayloadCheck) {
+            return {
+              ok: false,
+              status: 422,
+              error: 'Image metadata exists, but stored file verification failed on disk and no recoverable source bytes are available.',
+            };
+          }
+          const aspectRatio = validateAspectRatio(params.aspectRatio ?? reconciled.entry.aspectRatio);
+          const quality = validateImageQuality(params.quality ?? reconciled.entry.quality);
+          const dims = getDimensionsForAspectRatio(aspectRatio, quality);
+          let recoveredBuf: Buffer | null = null;
+          let recoveredMime = reconciled.entry.mimeType;
+          if (fallbackPayloadCheck.includes('<svg')) {
+            const sanitized = extractAndSanitizeSvg(fallbackPayloadCheck, dims);
+            if (sanitized) {
+              recoveredBuf = Buffer.from(sanitized.svg, 'utf8');
+              recoveredMime = 'image/svg+xml';
+            }
+          } else {
+            const validated = validateImageUploadPayload({
+              base64Data: fallbackPayloadCheck,
+              declaredMimeType: params.fallbackMimeType ?? reconciled.entry.mimeType,
+            });
+            if (validated.ok) {
+              recoveredBuf = validated.buffer;
+              recoveredMime = validated.mimeType;
+            }
+          }
+          if (!recoveredBuf) {
+            return {
+              ok: false,
+              status: 422,
+              error: 'Image metadata exists, but the original file is missing and recovery payload was invalid.',
+            };
+          }
+          const restored = this.mediaStore.restoreEntryBuffer(reconciled.entry, recoveredBuf, recoveredMime);
+          if (!restored.restored) {
+            return {
+              ok: false,
+              status: 422,
+              error: 'Failed to restore image bytes to persistent storage.',
+            };
+          }
           return {
-            ok: false,
-            status: 422,
-            error: 'Image metadata exists, but stored file verification failed on disk.',
+            ok: true,
+            creation: this.mediaToCreation(restored.entry, params.requester.requesterId),
+            deduplicated: true,
+            verified: true,
+            recovered: true,
           };
         }
         return {
@@ -671,6 +788,239 @@ export class CreationsManager {
       storageCleanedCount,
       cleanupPendingCount,
       conversationsUpdated,
+    };
+  }
+
+  exportCreationCloudBundle(params: {
+    requester: CreationsRequester;
+    kind: CreationKind;
+    id: string;
+  }):
+    | { ok: true; bundle: CloudCreationExportBundle }
+    | { ok: false; status: 403 | 404 | 413; error: string } {
+    const cleanId = params.id.trim();
+    if (params.kind === 'document') {
+      const owned = this.documentStore.getOwnedDocument({
+        docId: cleanId,
+        requesterId: params.requester.requesterId,
+        requesterEmail: params.requester.requesterEmail,
+        isGuest: params.requester.isGuest,
+      });
+      if (!owned.ok) {
+        return { ok: false, status: owned.status, error: owned.error };
+      }
+      if (shouldSkipCloudMirror(owned.buffer.length)) {
+        return {
+          ok: false,
+          status: 413,
+          error: `Document exceeds the ${Math.round(MAX_CLOUD_BINARY_BYTES / 1_000_000)} MB cloud backup limit.`,
+        };
+      }
+      const checksumSha256 = crypto.createHash('sha256').update(owned.buffer).digest('hex');
+      const specJson = JSON.stringify(owned.spec);
+      const version = owned.entry.version ?? 1;
+      return {
+        ok: true,
+        bundle: {
+          kind: 'document',
+          id: owned.entry.id,
+          title: owned.entry.title,
+          fileName: owned.entry.fileName,
+          format: owned.entry.format,
+          mimeType: owned.entry.mimeType,
+          category: owned.entry.category,
+          sizeBytes: owned.buffer.length,
+          sourceStudio: normalizeSourceStudio(owned.entry.sourceStudio, 'document_studio'),
+          version,
+          versionId: owned.entry.versionId ?? `v${version}`,
+          storageReference: owned.entry.storageReference ?? `vault://documents/${owned.entry.id}`,
+          ...(owned.entry.conversationId ? { conversationId: owned.entry.conversationId } : {}),
+          ...(owned.entry.idempotencyKey ? { idempotencyKey: owned.entry.idempotencyKey } : {}),
+          ...(owned.entry.sourcePrompt ? { sourcePrompt: owned.entry.sourcePrompt } : {}),
+          ...(owned.entry.summary ? { summary: owned.entry.summary } : {}),
+          verified: Boolean(owned.entry.verified),
+          saveStatus: 'saved',
+          checksumSha256,
+          binaryBase64: owned.buffer.toString('base64'),
+          specJson,
+          createdAt: owned.entry.createdAt,
+          updatedAt: owned.entry.updatedAt || owned.entry.createdAt,
+        },
+      };
+    }
+
+    const owned = this.mediaStore.getOwnedMedia({
+      mediaId: cleanId,
+      requesterId: params.requester.requesterId,
+      requesterEmail: params.requester.requesterEmail,
+      isGuest: params.requester.isGuest,
+    });
+    if (!owned.ok) {
+      return { ok: false, status: owned.status, error: owned.error };
+    }
+    if (shouldSkipCloudMirror(owned.buffer.length)) {
+      return {
+        ok: false,
+        status: 413,
+        error: `Image exceeds the ${Math.round(MAX_CLOUD_BINARY_BYTES / 1_000_000)} MB cloud backup limit.`,
+      };
+    }
+    const checksumSha256 = crypto.createHash('sha256').update(owned.buffer).digest('hex');
+    const version = owned.entry.version ?? 1;
+    const title = owned.entry.title || owned.entry.fileName || `Visual (${owned.entry.id.slice(-4)})`;
+    return {
+      ok: true,
+      bundle: {
+        kind: 'image',
+        id: owned.entry.id,
+        title,
+        fileName: owned.entry.fileName || `${owned.entry.id}.${owned.entry.extension}`,
+        format: owned.entry.extension,
+        mimeType: owned.entry.mimeType,
+        category: 'image',
+        sizeBytes: owned.buffer.length,
+        sourceStudio: normalizeSourceStudio(owned.entry.sourceStudio, 'image_studio'),
+        source: owned.entry.source,
+        version,
+        versionId: owned.entry.versionId ?? `v${version}`,
+        storageReference: owned.entry.storageReference ?? `vault://media/${owned.entry.id}`,
+        ...(owned.entry.conversationId ? { conversationId: owned.entry.conversationId } : {}),
+        ...(owned.entry.idempotencyKey ? { idempotencyKey: owned.entry.idempotencyKey } : {}),
+        ...(owned.entry.prompt ? { sourcePrompt: owned.entry.prompt } : {}),
+        ...(owned.entry.aspectRatio ? { aspectRatio: owned.entry.aspectRatio } : {}),
+        ...(owned.entry.quality ? { quality: owned.entry.quality } : {}),
+        verified: true,
+        saveStatus: 'saved',
+        checksumSha256,
+        binaryBase64: owned.buffer.toString('base64'),
+        createdAt: owned.entry.createdAt,
+        updatedAt: owned.entry.updatedAt || owned.entry.createdAt,
+      },
+    };
+  }
+
+  restoreCreationFromCloud(params: {
+    owner: DocumentOwnerContext;
+    payload: CloudRestoreRequestPayload;
+  }):
+    | { ok: true; creation: UnifiedCreationRecord; restored: boolean }
+    | { ok: false; status: 400 | 403 | 413 | 422; error: string } {
+    const p = params.payload;
+    if (!p || (p.kind !== 'document' && p.kind !== 'image')) {
+      return { ok: false, status: 400, error: 'Invalid creation kind.' };
+    }
+    if (!p.binaryBase64 || typeof p.binaryBase64 !== 'string') {
+      return { ok: false, status: 400, error: 'Missing binary payload for cloud restore.' };
+    }
+    const rawBuffer = Buffer.from(p.binaryBase64, 'base64');
+    if (!rawBuffer || rawBuffer.length === 0) {
+      return { ok: false, status: 422, error: 'Decoded cloud binary payload was empty.' };
+    }
+    if (shouldSkipCloudMirror(rawBuffer.length)) {
+      return { ok: false, status: 413, error: 'Cloud binary exceeds maximum allowed restore size.' };
+    }
+    if (p.checksumSha256 && /^[a-f0-9]{64}$/.test(p.checksumSha256)) {
+      const actualHash = crypto.createHash('sha256').update(rawBuffer).digest('hex');
+      if (actualHash !== p.checksumSha256) {
+        return {
+          ok: false,
+          status: 422,
+          error: 'Cloud backup checksum verification failed; refusing corrupted restore.',
+        };
+      }
+    }
+
+    if (p.kind === 'document') {
+      const fmt = normalizeUniversalFormat(p.format);
+      if (!fmt) {
+        return { ok: false, status: 400, error: `Unsupported document format: ${String(p.format)}` };
+      }
+      const outcome = this.documentStore.restoreCloudDocument({
+        id: p.id,
+        owner: params.owner,
+        title: p.title,
+        fileName: p.fileName,
+        format: fmt,
+        category: p.category as DocumentCategory | undefined,
+        buffer: rawBuffer,
+        specJson: p.specJson,
+        version: p.version,
+        versionId: p.versionId,
+        storageReference: p.storageReference,
+        sourceStudio: p.sourceStudio,
+        conversationId: p.conversationId,
+        idempotencyKey: p.idempotencyKey,
+        sourcePrompt: p.sourcePrompt,
+        summary: p.summary,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+      });
+      if (!outcome.ok) {
+        return { ok: false, status: 422, error: outcome.error };
+      }
+      return {
+        ok: true,
+        creation: this.documentToCreation(outcome.record, params.owner.ownerId),
+        restored: outcome.restored,
+      };
+    }
+
+    // Validate image bytes strictly before restoring to persistent disk
+    let verifiedMime: string = p.mimeType;
+    let verifiedBuffer: Buffer;
+    if (p.mimeType === 'image/svg+xml' || p.format.toLowerCase() === 'svg') {
+      const dims = getDimensionsForAspectRatio(
+        validateAspectRatio(p.aspectRatio),
+        validateImageQuality(p.quality)
+      );
+      const sanitizedSvg = extractAndSanitizeSvg(rawBuffer.toString('utf8'), dims);
+      if (!sanitizedSvg) {
+        return { ok: false, status: 422, error: 'Restored SVG payload failed safety validation.' };
+      }
+      verifiedMime = 'image/svg+xml';
+      verifiedBuffer = Buffer.from(sanitizedSvg.svg, 'utf8');
+    } else {
+      const checked = validateImageUploadPayload({
+        base64Data: rawBuffer.toString('base64'),
+        declaredMimeType: p.mimeType,
+      });
+      if (!checked.ok) {
+        return { ok: false, status: 422, error: checked.error };
+      }
+      verifiedMime = checked.mimeType;
+      verifiedBuffer = checked.buffer;
+    }
+
+    const outcome = this.mediaStore.restoreCloudMedia({
+      id: p.id,
+      ownerId: params.owner.ownerId,
+      ownerEmail: params.owner.ownerEmail,
+      ownerClass: params.owner.ownerClass,
+      tenantId: params.owner.tenantId,
+      buffer: verifiedBuffer,
+      mimeType: verifiedMime,
+      title: p.title,
+      fileName: p.fileName,
+      source: p.source,
+      sourceStudio: p.sourceStudio,
+      aspectRatio: p.aspectRatio,
+      quality: p.quality,
+      sourcePrompt: p.sourcePrompt,
+      version: p.version,
+      versionId: p.versionId,
+      storageReference: p.storageReference,
+      conversationId: p.conversationId,
+      idempotencyKey: p.idempotencyKey,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    });
+    if (!outcome.ok) {
+      return { ok: false, status: 422, error: outcome.error };
+    }
+    return {
+      ok: true,
+      creation: this.mediaToCreation(outcome.entry, params.owner.ownerId),
+      restored: outcome.restored,
     };
   }
 }

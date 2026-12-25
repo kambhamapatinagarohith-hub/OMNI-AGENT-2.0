@@ -1119,38 +1119,69 @@ export function validateGeneratedDocumentBuffer(
 export class ConfinedDocumentStore {
   readonly docsRootDir: string;
   private readonly indexFilePath: string;
+  private readonly indexBackupFilePath: string;
   private entries = new Map<string, StoredDocumentEntry>();
 
   constructor(dataDir = path.resolve(process.cwd(), '.omniagent_data')) {
     this.docsRootDir = path.resolve(dataDir, 'generated_docs');
     this.indexFilePath = path.resolve(this.docsRootDir, 'docs-index.json');
+    this.indexBackupFilePath = path.resolve(this.docsRootDir, 'docs-index.json.bak');
     fs.mkdirSync(this.docsRootDir, { recursive: true });
     this.loadIndex();
   }
 
-  private loadIndex(): void {
+  private parseIndexFile(filePath: string): StoredDocumentEntry[] | null {
     try {
-      if (!fs.existsSync(this.indexFilePath)) return;
-      const raw = JSON.parse(fs.readFileSync(this.indexFilePath, 'utf8')) as unknown;
-      if (!Array.isArray(raw)) return;
-      for (const item of raw) {
-        if (item && typeof item === 'object' && typeof (item as StoredDocumentEntry).id === 'string') {
-          this.entries.set((item as StoredDocumentEntry).id, item as StoredDocumentEntry);
-        }
-      }
+      if (!fs.existsSync(filePath)) return null;
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+      if (!Array.isArray(raw)) return null;
+      return raw.filter(
+        (item): item is StoredDocumentEntry =>
+          Boolean(item && typeof item === 'object' && typeof (item as StoredDocumentEntry).id === 'string')
+      );
     } catch {
-      // ignore corrupted optional index
+      return null;
     }
   }
 
-  private persistIndex(throwOnError = false): void {
+  private loadIndex(): void {
+    const primary = this.parseIndexFile(this.indexFilePath);
+    const items = primary ?? this.parseIndexFile(this.indexBackupFilePath);
+    if (!items) return;
+    for (const item of items) {
+      this.entries.set(item.id, item);
+    }
+    if (!primary && items.length > 0) {
+      // Restore primary index from verified backup without overwriting the good backup
+      this.persistIndex(false, true);
+    }
+  }
+
+  private persistIndex(throwOnError = false, skipBackupOverwrite = false): void {
+    const tmp = `${this.indexFilePath}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
     try {
       fs.mkdirSync(this.docsRootDir, { recursive: true });
-      const list = [...this.entries.values()].slice(-3000);
-      const tmp = `${this.indexFilePath}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(list, null, 2), 'utf8');
+      // Never truncate permanent creation records on save
+      const list = [...this.entries.values()];
+      const serialized = JSON.stringify(list, null, 2);
+      fs.writeFileSync(tmp, serialized, 'utf8');
+      if (!skipBackupOverwrite && fs.existsSync(this.indexFilePath)) {
+        // Only rotate primary into .bak if primary is valid JSON so .bak is never poisoned
+        if (this.parseIndexFile(this.indexFilePath) !== null) {
+          try {
+            fs.copyFileSync(this.indexFilePath, this.indexBackupFilePath);
+          } catch {
+            // backup copy failure must not block primary atomic rename
+          }
+        }
+      }
       fs.renameSync(tmp, this.indexFilePath);
     } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        // ignore temp cleanup failure
+      }
       if (throwOnError) {
         throw err instanceof Error ? err : new Error('Failed to persist document records index.');
       }
@@ -1190,12 +1221,200 @@ export class ConfinedDocumentStore {
   ): boolean {
     if (entry.ownerId === params.requesterId) return true;
     const emailLower = params.requesterEmail.trim().toLowerCase();
+    const entryEmailLower = (entry.ownerEmail ?? '').trim().toLowerCase();
     return (
       !params.isGuest &&
       entry.ownerClass !== 'guest' &&
       emailLower.length > 0 &&
-      entry.ownerEmail === emailLower
+      entryEmailLower === emailLower
     );
+  }
+
+  recoverDocumentFromSpec(entry: StoredDocumentEntry): {
+    recovered: boolean;
+    entry: StoredDocumentEntry;
+    detail: string;
+  } {
+    if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) {
+      return { recovered: false, entry, detail: 'Document has been deleted.' };
+    }
+    if (this.verifyEntryFileExists(entry)) {
+      return { recovered: false, entry, detail: 'Original document binary is intact.' };
+    }
+    if (!entry.relativeSpecPath) {
+      return { recovered: false, entry, detail: 'No recoverable specification stored.' };
+    }
+    try {
+      const absSpecPath = this.resolveSafePath(entry.relativeSpecPath);
+      if (!fs.existsSync(absSpecPath)) {
+        return { recovered: false, entry, detail: 'Original file and specification are missing on disk.' };
+      }
+      const rawSpec = JSON.parse(fs.readFileSync(absSpecPath, 'utf8')) as Parameters<
+        typeof normalizeStructuredDocumentSpec
+      >[0];
+      const spec = normalizeStructuredDocumentSpec(rawSpec, entry.title, entry.category);
+      const buffer = renderStructuredDocumentToBuffer(spec, entry.format);
+      if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        return { recovered: false, entry, detail: 'Re-rendered document buffer was empty.' };
+      }
+      const qa = validateGeneratedDocumentBuffer(entry.format, buffer, entry.fileName);
+      const absFilePath = this.resolveSafePath(entry.relativeFilePath);
+      fs.mkdirSync(path.dirname(absFilePath), { recursive: true });
+      fs.writeFileSync(absFilePath, buffer);
+      const stat = fs.existsSync(absFilePath) ? fs.statSync(absFilePath) : null;
+      if (!stat || !stat.isFile() || stat.size !== buffer.length || stat.size === 0) {
+        return { recovered: false, entry, detail: 'Recovered file failed disk write verification.' };
+      }
+      const updatedEntry: StoredDocumentEntry = {
+        ...entry,
+        sizeBytes: buffer.length,
+        verified: qa.verified,
+        verificationSummary: qa.summary,
+        saveStatus: 'saved',
+        storageReference: entry.storageReference ?? `vault://documents/${entry.id}`,
+        versionId: entry.versionId ?? `v${entry.version ?? 1}`,
+        updatedAt: entry.updatedAt || entry.createdAt,
+      };
+      this.entries.set(entry.id, updatedEntry);
+      this.persistIndex(true);
+      return {
+        recovered: true,
+        entry: updatedEntry,
+        detail: `Recovered ${entry.format.toUpperCase()} binary from stored specification (${buffer.length} bytes).`,
+      };
+    } catch (err) {
+      return {
+        recovered: false,
+        entry,
+        detail: err instanceof Error ? err.message : 'Unable to recover document from specification.',
+      };
+    }
+  }
+
+  restoreCloudDocument(params: {
+    id: string;
+    owner: DocumentOwnerContext;
+    title: string;
+    fileName: string;
+    format: UniversalDocumentFormat;
+    category?: DocumentCategory;
+    buffer: Buffer;
+    specJson?: string;
+    version: number;
+    versionId: string;
+    storageReference?: string;
+    sourceStudio?: AssetSourceStudio;
+    conversationId?: string;
+    idempotencyKey?: string;
+    sourcePrompt?: string;
+    summary?: string;
+    createdAt: string;
+    updatedAt: string;
+  }): { ok: true; record: GeneratedDocumentRecord; restored: boolean } | { ok: false; error: string } {
+    const cleanId = params.id.trim();
+    if (!/^[a-zA-Z0-9_\-]{4,128}$/.test(cleanId)) {
+      return { ok: false, error: 'Invalid document identifier.' };
+    }
+    if (!Buffer.isBuffer(params.buffer) || params.buffer.length === 0) {
+      return { ok: false, error: 'Cannot restore an empty document buffer.' };
+    }
+
+    const existing = this.entries.get(cleanId);
+    if (existing) {
+      const ownerMatches = this.matchesOwner(existing, {
+        requesterId: params.owner.ownerId,
+        requesterEmail: params.owner.ownerEmail,
+        isGuest: params.owner.ownerClass === 'guest',
+      });
+      if (!ownerMatches) {
+        return { ok: false, error: 'Artifact identifier belongs to a different account.' };
+      }
+      if (!existing.isDeleted && (!existing.deletionStatus || existing.deletionStatus === 'active') && this.verifyEntryFileExists(existing)) {
+        return { ok: true, record: this.toPublicRecord(existing), restored: false };
+      }
+    }
+
+    const ext = DOCUMENT_FORMAT_META[params.format].extension;
+    const ownerFolder = this.safeOwnerFolder(params.owner.ownerId);
+    const relativeFilePath = existing?.relativeFilePath || path.join(ownerFolder, `${cleanId}.${ext}`);
+    const relativeSpecPath = existing?.relativeSpecPath || path.join(ownerFolder, `${cleanId}.spec.json`);
+    const absFilePath = this.resolveSafePath(relativeFilePath);
+    const absSpecPath = this.resolveSafePath(relativeSpecPath);
+
+    let specObj: StructuredDocumentSpec;
+    try {
+      const parsed = params.specJson ? (JSON.parse(params.specJson) as Parameters<typeof normalizeStructuredDocumentSpec>[0]) : null;
+      specObj = normalizeStructuredDocumentSpec(
+        parsed ?? { title: params.title, summary: params.summary },
+        params.title,
+        params.category ?? 'general'
+      );
+    } catch {
+      specObj = normalizeStructuredDocumentSpec(
+        { title: params.title, summary: params.summary },
+        params.title,
+        params.category ?? 'general'
+      );
+    }
+
+    const qa = validateGeneratedDocumentBuffer(params.format, params.buffer, params.fileName);
+    if (!qa.verified) {
+      return { ok: false, error: `Restored ${params.format.toUpperCase()} failed integrity validation: ${qa.summary}` };
+    }
+
+    fs.mkdirSync(path.dirname(absFilePath), { recursive: true });
+    fs.writeFileSync(absFilePath, params.buffer);
+    fs.writeFileSync(absSpecPath, JSON.stringify(specObj, null, 2), 'utf8');
+    const stat = fs.existsSync(absFilePath) ? fs.statSync(absFilePath) : null;
+    if (!stat || !stat.isFile() || stat.size !== params.buffer.length || stat.size === 0) {
+      return { ok: false, error: 'Restored document failed disk write verification.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const createdAt = params.createdAt || existing?.createdAt || nowIso;
+    const updatedAt = params.updatedAt || existing?.updatedAt || createdAt;
+    const version = Math.max(1, params.version || existing?.version || 1);
+    const versionId = params.versionId?.trim() || existing?.versionId || `v${version}`;
+    const sourceStudio = normalizeSourceStudio(params.sourceStudio, existing?.sourceStudio ?? 'document_studio');
+    const storageReference = params.storageReference?.trim() || existing?.storageReference || `vault://documents/${cleanId}`;
+
+    const stored: StoredDocumentEntry = {
+      id: cleanId,
+      title: params.title.trim().slice(0, 120) || specObj.title,
+      subtitle: specObj.subtitle,
+      fileName: params.fileName.trim().slice(0, 160) || buildDocumentFileName(params.title, params.format),
+      format: params.format,
+      mimeType: DOCUMENT_FORMAT_META[params.format].mimeType,
+      category: params.category ?? specObj.category,
+      sizeBytes: params.buffer.length,
+      verified: qa.verified,
+      verificationSummary: qa.summary,
+      downloadUrl: `/api/documents/${encodeURIComponent(cleanId)}/download`,
+      previewUrl: `/api/documents/${encodeURIComponent(cleanId)}/preview`,
+      version,
+      versionId,
+      ...(params.sourcePrompt ? { sourcePrompt: params.sourcePrompt.slice(0, 1200) } : {}),
+      summary: params.summary ?? specObj.summary,
+      ...(params.conversationId ? { conversationId: params.conversationId.slice(0, 80) } : {}),
+      sourceStudio,
+      saveStatus: 'saved',
+      storageReference,
+      isDeleted: false,
+      ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey.slice(0, 120) } : {}),
+      createdAt,
+      updatedAt,
+      ownerId: params.owner.ownerId,
+      ownerEmail: params.owner.ownerEmail.toLowerCase(),
+      ownerClass: params.owner.ownerClass,
+      tenantId: params.owner.tenantId,
+      relativeFilePath,
+      relativeSpecPath,
+      deletionStatus: 'active',
+    };
+
+    this.entries.set(cleanId, stored);
+    this.persistIndex(true);
+    return { ok: true, record: this.toPublicRecord(stored), restored: true };
   }
 
   saveDocument(params: {
@@ -1218,9 +1437,14 @@ export class ConfinedDocumentStore {
 
     const cleanIdempotency = params.idempotencyKey?.trim().slice(0, 120);
     if (cleanIdempotency) {
+      const ownerQuery = {
+        requesterId: params.owner.ownerId,
+        requesterEmail: params.owner.ownerEmail,
+        isGuest: params.owner.ownerClass === 'guest',
+      };
       for (const existing of this.entries.values()) {
         if (
-          existing.ownerId === params.owner.ownerId &&
+          this.matchesOwner(existing, ownerQuery) &&
           existing.idempotencyKey === cleanIdempotency &&
           existing.format === params.format &&
           !existing.isDeleted &&
@@ -1485,8 +1709,138 @@ export class ConfinedDocumentStore {
     matched.sort((a, b) =>
       (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')
     );
-    const limit = Math.max(1, Math.min(params.limit ?? 80, 200));
+    const limit =
+      typeof params.limit === 'number' && Number.isFinite(params.limit)
+        ? Math.max(1, Math.min(Math.round(params.limit), 10_000))
+        : matched.length;
     return matched.slice(0, limit).map((e) => this.toPublicRecord(e));
+  }
+
+  auditIntegrity(ownerFilter?: {
+    requesterId: string;
+    requesterEmail: string;
+    isGuest: boolean;
+  }): {
+    checked: number;
+    verified: number;
+    recovered: number;
+    missing: number;
+    metadataRepaired: number;
+    duplicatesRemoved: number;
+    issues: Array<{
+      id: string;
+      fileName: string;
+      status: 'recovered' | 'missing_file' | 'metadata_repaired' | 'deduplicated';
+      detail: string;
+    }>;
+  } {
+    let checked = 0;
+    let verified = 0;
+    let recovered = 0;
+    let missing = 0;
+    let metadataRepaired = 0;
+    let duplicatesRemoved = 0;
+    let dirty = false;
+    const issues: Array<{
+      id: string;
+      fileName: string;
+      status: 'recovered' | 'missing_file' | 'metadata_repaired' | 'deduplicated';
+      detail: string;
+    }> = [];
+    const seenIdempotency = new Map<string, string>();
+
+    for (const [id, entry] of [...this.entries.entries()]) {
+      if (entry.isDeleted || (entry.deletionStatus && entry.deletionStatus !== 'active')) continue;
+      if (ownerFilter && !this.matchesOwner(entry, ownerFilter)) continue;
+
+      checked++;
+      let current = entry;
+      let fileOk = this.verifyEntryFileExists(current);
+      if (!fileOk) {
+        const recovery = this.recoverDocumentFromSpec(current);
+        if (recovery.recovered) {
+          current = recovery.entry;
+          fileOk = true;
+          recovered++;
+          issues.push({
+            id,
+            fileName: current.fileName || current.id,
+            status: 'recovered',
+            detail: recovery.detail,
+          });
+        }
+      }
+
+      const next: StoredDocumentEntry = { ...current };
+      let entryDirty = false;
+      if (!next.storageReference) {
+        next.storageReference = `vault://documents/${next.id}`;
+        entryDirty = true;
+      }
+      if (!next.versionId) {
+        next.versionId = `v${next.version ?? 1}`;
+        entryDirty = true;
+      }
+      if (!next.sourceStudio) {
+        next.sourceStudio = 'document_studio';
+        entryDirty = true;
+      }
+      const desiredStatus: AssetSaveStatus = fileOk ? 'saved' : 'failed';
+      if (next.saveStatus !== desiredStatus) {
+        next.saveStatus = desiredStatus;
+        entryDirty = true;
+      }
+
+      if (fileOk && next.idempotencyKey) {
+        const ownerKey = `${(next.ownerEmail || next.ownerId).trim().toLowerCase()}::${next.format}::${next.idempotencyKey}`;
+        const existingWinner = seenIdempotency.get(ownerKey);
+        if (existingWinner && existingWinner !== id) {
+          this.entries.delete(id);
+          duplicatesRemoved++;
+          dirty = true;
+          issues.push({
+            id,
+            fileName: next.fileName || next.id,
+            status: 'deduplicated',
+            detail: `Removed duplicate index record matching ${existingWinner}.`,
+          });
+          continue;
+        }
+        seenIdempotency.set(ownerKey, id);
+      }
+
+      if (entryDirty) {
+        this.entries.set(id, next);
+        metadataRepaired++;
+        dirty = true;
+        if (fileOk && !issues.some((i) => i.id === id && i.status === 'recovered')) {
+          issues.push({
+            id,
+            fileName: next.fileName || next.id,
+            status: 'metadata_repaired',
+            detail: 'Normalized persistent storage reference and verification status.',
+          });
+        }
+      }
+
+      if (fileOk) {
+        verified++;
+      } else {
+        missing++;
+        issues.push({
+          id,
+          fileName: next.fileName || next.id,
+          status: 'missing_file',
+          detail: 'Document binary and recoverable specification are unavailable on persistent storage.',
+        });
+      }
+    }
+
+    if (dirty) {
+      this.persistIndex(false);
+    }
+
+    return { checked, verified, recovered, missing, metadataRepaired, duplicatesRemoved, issues };
   }
 
   findMostRecentOwnedDocument(params: {

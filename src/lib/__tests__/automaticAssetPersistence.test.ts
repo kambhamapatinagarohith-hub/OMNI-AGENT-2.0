@@ -310,17 +310,41 @@ test('Test 7 & Test 8 & Metadata Integrity: Logout/re-login queue isolation, off
     assert.equal(recoveredImg?.saveStatus, 'saved');
     assert.equal(manager.listUnifiedCreations(userA, { category: 'images' }).counts.images, 1);
 
-    // Critical metadata-only rejection check: if disk file is missing, reconcile must NEVER report saved
+    // Critical integrity check: first remove only the binary (spec still exists) -> real recovery restores exact file
     const createdDoc = listAfterRetry.creations[0]!.documentRecord!;
     const rawIndexFile = path.join(docStore.docsRootDir, 'docs-index.json');
     const parsedIndex = JSON.parse(fs.readFileSync(rawIndexFile, 'utf8')) as Array<{
       id: string;
       relativeFilePath: string;
+      relativeSpecPath: string;
     }>;
     const matchedIdx = parsedIndex.find((r) => r.id === createdDoc.id)!;
     fs.unlinkSync(path.join(docStore.docsRootDir, matchedIdx.relativeFilePath));
 
-    // Reconstruct store to clear any cached checks and verify verifyAndPersistCreation returns 422
+    const recoveryDocStore = new ConfinedDocumentStore(path.join(tmpDir, 'docs'));
+    const recoveryManager = new CreationsManager({
+      documentStore: recoveryDocStore,
+      mediaStore,
+      workspaceStore,
+    });
+    const recoveredCheck = recoveryManager.verifyAndPersistCreation({
+      requester: userA,
+      owner: ownerA,
+      kind: 'document',
+      assetId: createdDoc.id,
+      idempotencyKey: 'retry_doc_idem_1',
+      sourceStudio: 'document_studio',
+    });
+    assert.equal(recoveredCheck.ok, true);
+    if (recoveredCheck.ok) {
+      assert.equal(recoveredCheck.recovered, true);
+      assert.equal(recoveredCheck.verified, true);
+    }
+
+    // Metadata-only rejection check: when BOTH binary and .spec.json are missing, reconcile must NEVER report saved
+    fs.unlinkSync(path.join(docStore.docsRootDir, matchedIdx.relativeFilePath));
+    fs.unlinkSync(path.join(docStore.docsRootDir, matchedIdx.relativeSpecPath));
+
     const verifyDocStore = new ConfinedDocumentStore(path.join(tmpDir, 'docs'));
     const verifyManager = new CreationsManager({
       documentStore: verifyDocStore,

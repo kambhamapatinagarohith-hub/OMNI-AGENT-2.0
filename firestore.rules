@@ -61,6 +61,21 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(uid)/conversations/$(conversationId)).data.ownerId == uid;
     }
 
+    function isParentSuperAdminActive(uid) {
+      return exists(/databases/$(database)/documents/super_admins/$(uid))
+        && get(/databases/$(database)/documents/super_admins/$(uid)).data.status == 'active';
+    }
+
+    function isParentCreationOwned(uid, creationId) {
+      return exists(/databases/$(database)/documents/users/$(uid)/creations/$(creationId))
+        && get(/databases/$(database)/documents/users/$(uid)/creations/$(creationId)).data.ownerId == uid;
+    }
+
+    function isParentSuperAdminCreationOwned(uid, creationId) {
+      return exists(/databases/$(database)/documents/super_admins/$(uid)/creations/$(creationId))
+        && get(/databases/$(database)/documents/super_admins/$(uid)/creations/$(creationId)).data.ownerId == uid;
+    }
+
     function isValidRole(role) {
       return role in ['operator', 'editor', 'analyst', 'architect', 'admin', 'viewer'];
     }
@@ -536,6 +551,178 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCreationRecord(data, pathUid, pathCreationId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'kind',
+          'title',
+          'fileName',
+          'format',
+          'mimeType',
+          'sizeBytes',
+          'sourceStudio',
+          'version',
+          'versionId',
+          'storageReference',
+          'verified',
+          'saveStatus',
+          'chunkCount',
+          'checksumSha256',
+          'createdAtIso',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'kind',
+          'title',
+          'fileName',
+          'format',
+          'mimeType',
+          'category',
+          'sizeBytes',
+          'sourceStudio',
+          'source',
+          'version',
+          'versionId',
+          'storageReference',
+          'conversationId',
+          'idempotencyKey',
+          'sourcePrompt',
+          'summary',
+          'aspectRatio',
+          'quality',
+          'verified',
+          'saveStatus',
+          'chunkCount',
+          'specChunkCount',
+          'checksumSha256',
+          'createdAtIso',
+          'updatedAtIso',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathCreationId
+        && data.id.size() >= 4
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == pathUid
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.kind is string
+        && data.kind in ['document', 'image']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.fileName is string
+        && data.fileName.size() >= 1
+        && data.fileName.size() <= 160
+        && data.format is string
+        && data.format.size() >= 1
+        && data.format.size() <= 24
+        && data.mimeType is string
+        && data.mimeType.size() >= 3
+        && data.mimeType.size() <= 100
+        && (!('category' in data) || (data.category is string && data.category.size() >= 1 && data.category.size() <= 48))
+        && data.sizeBytes is int
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 50000000
+        && data.sourceStudio is string
+        && data.sourceStudio in ['ai_chat', 'document_studio', 'image_studio']
+        && (!('source' in data) || (data.source is string && data.source in ['generated', 'uploaded', 'edited']))
+        && data.version is int
+        && data.version >= 1
+        && data.version <= 10000
+        && data.versionId is string
+        && data.versionId.size() >= 1
+        && data.versionId.size() <= 32
+        && data.storageReference is string
+        && data.storageReference.size() >= 1
+        && data.storageReference.size() <= 160
+        && (!('conversationId' in data) || data.conversationId == null || isValidId(data.conversationId))
+        && (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128))
+        && (!('sourcePrompt' in data) || (data.sourcePrompt is string && data.sourcePrompt.size() <= 1200))
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 2000))
+        && (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio.size() >= 1 && data.aspectRatio.size() <= 16))
+        && (!('quality' in data) || (data.quality is string && data.quality.size() >= 1 && data.quality.size() <= 16))
+        && data.verified is bool
+        && data.saveStatus is string
+        && data.saveStatus in ['saved', 'failed']
+        && data.chunkCount is int
+        && data.chunkCount >= 0
+        && data.chunkCount <= 64
+        && (!('specChunkCount' in data) || (data.specChunkCount is int && data.specChunkCount >= 0 && data.specChunkCount <= 16))
+        && data.checksumSha256 is string
+        && data.checksumSha256.size() == 64
+        && data.checksumSha256.matches('^[a-f0-9]{64}$')
+        && data.createdAtIso is string
+        && data.createdAtIso.size() >= 1
+        && data.createdAtIso.size() <= 40
+        && data.updatedAtIso is string
+        && data.updatedAtIso.size() >= 1
+        && data.updatedAtIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreationPayloadChunk(data, pathUid, pathCreationId, pathChunkId) {
+      return data.keys().hasAll([
+          'id',
+          'creationId',
+          'ownerId',
+          'chunkType',
+          'chunkIndex',
+          'encoding',
+          'data',
+          'checksumSha256',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'creationId',
+          'ownerId',
+          'chunkType',
+          'chunkIndex',
+          'encoding',
+          'data',
+          'checksumSha256',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == pathChunkId
+        && data.id.size() >= 4
+        && isValidId(data.id)
+        && data.creationId is string
+        && data.creationId == pathCreationId
+        && data.creationId.size() >= 4
+        && isValidId(data.creationId)
+        && data.ownerId is string
+        && data.ownerId == pathUid
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.chunkType is string
+        && data.chunkType in ['binary', 'spec']
+        && data.chunkIndex is int
+        && data.chunkIndex >= 0
+        && data.chunkIndex <= 63
+        && data.encoding is string
+        && data.encoding in ['base64', 'utf8']
+        && data.data is string
+        && data.data.size() >= 1
+        && data.data.size() <= 220000
+        && data.checksumSha256 is string
+        && data.checksumSha256.size() == 64
+        && data.checksumSha256.matches('^[a-f0-9]{64}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. Authoritative Normal Registered User Profiles (Super Admin strictly excluded)
@@ -779,6 +966,103 @@ service cloud.firestore {
           && isValidId(profileId)
           && isParentUserActive(uid);
       }
+
+      // 2e. Permanent Cloud-Backed Creations & Chunked Payloads (survive container wipes/redeploys)
+      match /creations/{creationId} {
+        allow get: if isValidId(uid) && isValidId(creationId) && isOwner(uid) && isParentUserActive(uid);
+        allow list: if isOwner(uid) && resource.data.ownerId == request.auth.uid && isParentUserActive(uid);
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(creationId)
+          && isValidCreationRecord(incoming(), uid, creationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentUserActive(uid);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(creationId)
+          && isValidCreationRecord(incoming(), uid, creationId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().kind == existing().kind
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdAtIso == existing().createdAtIso
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'fileName',
+            'sizeBytes',
+            'version',
+            'versionId',
+            'conversationId',
+            'sourcePrompt',
+            'summary',
+            'verified',
+            'saveStatus',
+            'chunkCount',
+            'specChunkCount',
+            'checksumSha256',
+            'updatedAtIso',
+            'updatedAt'
+          ])
+          && isParentUserActive(uid);
+
+        allow delete: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(creationId)
+          && isParentUserActive(uid);
+
+        match /payload_chunks/{chunkId} {
+          allow get: if isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isOwner(uid)
+            && isParentUserActive(uid)
+            && isParentCreationOwned(uid, creationId);
+          allow list: if isOwner(uid)
+            && resource.data.ownerId == request.auth.uid
+            && isParentUserActive(uid);
+
+          allow create: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isValidCreationPayloadChunk(incoming(), uid, creationId, chunkId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isParentUserActive(uid)
+            && isParentCreationOwned(uid, creationId);
+
+          allow update: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isValidCreationPayloadChunk(incoming(), uid, creationId, chunkId)
+            && incoming().id == existing().id
+            && incoming().creationId == existing().creationId
+            && incoming().ownerId == existing().ownerId
+            && incoming().chunkType == existing().chunkType
+            && incoming().chunkIndex == existing().chunkIndex
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'encoding',
+              'data',
+              'checksumSha256',
+              'updatedAt'
+            ])
+            && isParentUserActive(uid)
+            && isParentCreationOwned(uid, creationId);
+
+          allow delete: if isOwner(uid)
+            && isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isParentUserActive(uid);
+        }
+      }
     }
 
     // 3. Trusted Administrator Membership Documents
@@ -845,6 +1129,111 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'loginCount', 'lastLoginAt', 'updatedAt']);
 
       allow delete: if false;
+
+      // 5b. Isolated Permanent Cloud-Backed Creations for Super Admin
+      match /creations/{creationId} {
+        allow get: if isValidId(uid) && isValidId(creationId) && isBootstrappedOwner() && request.auth.uid == uid && isParentSuperAdminActive(uid);
+        allow list: if isBootstrappedOwner() && request.auth.uid == uid && resource.data.ownerId == request.auth.uid && isParentSuperAdminActive(uid);
+
+        allow create: if isBootstrappedOwner()
+          && request.auth.uid == uid
+          && isValidId(uid)
+          && isValidId(creationId)
+          && isValidCreationRecord(incoming(), uid, creationId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentSuperAdminActive(uid);
+
+        allow update: if isBootstrappedOwner()
+          && request.auth.uid == uid
+          && isValidId(uid)
+          && isValidId(creationId)
+          && isValidCreationRecord(incoming(), uid, creationId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().kind == existing().kind
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdAtIso == existing().createdAtIso
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'fileName',
+            'sizeBytes',
+            'version',
+            'versionId',
+            'conversationId',
+            'sourcePrompt',
+            'summary',
+            'verified',
+            'saveStatus',
+            'chunkCount',
+            'specChunkCount',
+            'checksumSha256',
+            'updatedAtIso',
+            'updatedAt'
+          ])
+          && isParentSuperAdminActive(uid);
+
+        allow delete: if isBootstrappedOwner()
+          && request.auth.uid == uid
+          && isValidId(uid)
+          && isValidId(creationId)
+          && isParentSuperAdminActive(uid);
+
+        match /payload_chunks/{chunkId} {
+          allow get: if isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isBootstrappedOwner()
+            && request.auth.uid == uid
+            && isParentSuperAdminActive(uid)
+            && isParentSuperAdminCreationOwned(uid, creationId);
+          allow list: if isBootstrappedOwner()
+            && request.auth.uid == uid
+            && resource.data.ownerId == request.auth.uid
+            && isParentSuperAdminActive(uid);
+
+          allow create: if isBootstrappedOwner()
+            && request.auth.uid == uid
+            && isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isValidCreationPayloadChunk(incoming(), uid, creationId, chunkId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isParentSuperAdminActive(uid)
+            && isParentSuperAdminCreationOwned(uid, creationId);
+
+          allow update: if isBootstrappedOwner()
+            && request.auth.uid == uid
+            && isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isValidCreationPayloadChunk(incoming(), uid, creationId, chunkId)
+            && incoming().id == existing().id
+            && incoming().creationId == existing().creationId
+            && incoming().ownerId == existing().ownerId
+            && incoming().chunkType == existing().chunkType
+            && incoming().chunkIndex == existing().chunkIndex
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'encoding',
+              'data',
+              'checksumSha256',
+              'updatedAt'
+            ])
+            && isParentSuperAdminActive(uid)
+            && isParentSuperAdminCreationOwned(uid, creationId);
+
+          allow delete: if isBootstrappedOwner()
+            && request.auth.uid == uid
+            && isValidId(uid)
+            && isValidId(creationId)
+            && isValidId(chunkId)
+            && isParentSuperAdminActive(uid);
+        }
+      }
     }
 
     // 6. Controlled Verified User Role Delegations (Super Admin writable; non-transferable ownership)

@@ -1618,6 +1618,8 @@ async function startServer() {
     mediaStore,
     workspaceStore,
   });
+  // Normalize historical artifact metadata and detect/recover any missing files on boot
+  creationsManager.auditAndRepairIntegrity();
 
   const buildDocumentContextExcerpt = (params: {
     messages?: IncomingMessage[];
@@ -3206,6 +3208,12 @@ async function startServer() {
           const allowedMediaIds = new Set<string>();
           const allowedDocIds = new Set<string>();
           for (const conv of result.transferredConversations) {
+            for (const img of conv.generatedImages ?? []) {
+              if (img.id) allowedMediaIds.add(img.id);
+            }
+            for (const doc of conv.generatedDocuments ?? []) {
+              if (doc.id) allowedDocIds.add(doc.id);
+            }
             for (const msg of conv.messages) {
               for (const img of msg.images ?? []) {
                 if (img.id) allowedMediaIds.add(img.id);
@@ -3384,6 +3392,12 @@ async function startServer() {
           const allowedMediaIds = new Set<string>();
           const allowedDocIds = new Set<string>();
           for (const conv of result.transferredConversations) {
+            for (const img of conv.generatedImages ?? []) {
+              if (img.id) allowedMediaIds.add(img.id);
+            }
+            for (const doc of conv.generatedDocuments ?? []) {
+              if (doc.id) allowedDocIds.add(doc.id);
+            }
             for (const msg of conv.messages) {
               for (const img of msg.images ?? []) {
                 if (img.id) allowedMediaIds.add(img.id);
@@ -13041,7 +13055,7 @@ async function startServer() {
       requesterId: user.id ?? user.email,
       requesterEmail: user.email ?? '',
       isGuest,
-      limit: 150,
+      limit: 10_000,
     });
     res.json({
       images: entries.map((e) => mediaStore.toPublicAttachment(e)),
@@ -13191,7 +13205,7 @@ async function startServer() {
       requesterId: user.id ?? user.email,
       requesterEmail: user.email ?? '',
       isGuest,
-      limit: 100,
+      limit: 10_000,
     });
     res.json({ documents });
   });
@@ -13573,8 +13587,11 @@ async function startServer() {
       rawDateFilter === 'last_30_days'
         ? rawDateFilter
         : 'all';
-    const rawLimit = Number(req.query.limit ?? 240);
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(300, Math.round(rawLimit))) : 240;
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+    const limit =
+      rawLimit !== undefined && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(10_000, Math.round(rawLimit)))
+        : undefined;
 
     const payload = creationsManager.listUnifiedCreations(
       {
@@ -13693,6 +13710,7 @@ async function startServer() {
           creation: outcome.creation,
           deduplicated: outcome.deduplicated,
           verified: outcome.verified,
+          ...(outcome.recovered ? { recovered: true } : {}),
         });
       } catch (err) {
         res.status(500).json({
@@ -13702,6 +13720,109 @@ async function startServer() {
               : 'Could not verify and persist creation.',
         });
       }
+    }
+  );
+
+  app.post(
+    '/api/creations/verify-integrity',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
+      const authed = req as AuthedRequest;
+      const user = authed.workspaceUser;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+      const report = creationsManager.auditAndRepairIntegrity({
+        requesterId: user.id ?? user.email,
+        requesterEmail: user.email ?? '',
+        isGuest,
+        guestSessionId: authed.workspaceSessionId,
+      });
+      res.json(report);
+    }
+  );
+
+  app.get(
+    '/api/creations/:kind/:id/export-cloud-bundle',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
+      const authed = req as AuthedRequest;
+      const user = authed.workspaceUser;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const kind = String(req.params.kind ?? '').trim() as CreationKind;
+      const assetId = String(req.params.id ?? '').trim();
+      if (kind !== 'document' && kind !== 'image') {
+        res.status(400).json({ error: 'Invalid creation kind.' });
+        return;
+      }
+      if (!/^[a-zA-Z0-9_-]{4,128}$/.test(assetId)) {
+        res.status(400).json({ error: 'Invalid asset identifier.' });
+        return;
+      }
+      const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+      if (isGuest) {
+        res.status(403).json({ error: 'Cloud backup requires a signed-in account.' });
+        return;
+      }
+      const outcome = creationsManager.exportCreationCloudBundle({
+        requester: {
+          requesterId: user.id ?? user.email,
+          requesterEmail: user.email ?? '',
+          isGuest: false,
+          guestSessionId: authed.workspaceSessionId,
+        },
+        kind,
+        id: assetId,
+      });
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      res.json({ ok: true, bundle: outcome.bundle });
+    }
+  );
+
+  app.post(
+    '/api/creations/restore-from-cloud',
+    requireWorkspaceAuth,
+    requireCapability('my_creations', 'my_creations'),
+    (req: Request, res: Response) => {
+      const authed = req as AuthedRequest;
+      const user = authed.workspaceUser;
+      if (!user) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const isGuest = user.role === 'guest' || user.identityClass === 'guest';
+      if (isGuest) {
+        res.status(403).json({ error: 'Cloud restore requires a signed-in account.' });
+        return;
+      }
+      const owner = resolveDocumentOwnerContext({
+        userId: user.id ?? user.email,
+        email: user.email ?? '',
+        isGuest: false,
+        identityClass: user.identityClass,
+        tenantId: user.tenantId,
+      });
+      const payload = (req.body ?? {}) as Parameters<typeof creationsManager.restoreCreationFromCloud>[0]['payload'];
+      const outcome = creationsManager.restoreCreationFromCloud({ owner, payload });
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      res.status(outcome.restored ? 201 : 200).json({
+        ok: true,
+        restored: outcome.restored,
+        creation: outcome.creation,
+      });
     }
   );
 

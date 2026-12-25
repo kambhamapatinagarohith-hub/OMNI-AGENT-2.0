@@ -57,6 +57,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { RoleContextBanner } from './components/RoleContextBanner';
 import { Sidebar } from './components/Sidebar';
 import { UnifiedStatusBadge } from './components/UnifiedStatusBadge';
+import { deleteCloudCreation } from './lib/creationsCloudSync';
 import {
   DEFAULT_SOUND_PREFERENCES,
   loadSoundPreferences,
@@ -296,6 +297,7 @@ import {
   loadSessionsFromStorage,
   removeDocumentFromProject,
   removeDocumentFromSession,
+  removeSessionAssetRef,
   reopenProject,
   saveActiveSessionId,
   saveProjectsToStorage,
@@ -3201,6 +3203,30 @@ export default function App() {
     }
   };
 
+  const handleRemoveChatAsset = useCallback(
+    (target: { kind: 'uploaded' | 'artifact'; id: string; title: string }) => {
+      const targetSessionId = activeSession?.id ?? activeSessionId;
+      if (target.kind === 'uploaded' && activeProject) {
+        setProjects((prev) => removeDocumentFromProject(prev, activeProject.id, target.id));
+      }
+      if (targetSessionId) {
+        setSessions((prev) => {
+          const next = removeSessionAssetRef(prev, targetSessionId, target);
+          const changed = next.find((s) => s.id === targetSessionId);
+          if (changed && hasSyncableSessionData(changed)) {
+            syncSessionMutation(changed);
+          }
+          return next;
+        });
+      }
+      if (target.kind === 'uploaded') {
+        setWorkspaceDocuments((prev) => prev.filter((d) => d.id !== target.id));
+      }
+      showNotice('info', `Removed "${target.title}" from Chat Assets.`);
+    },
+    [activeProject, activeSession?.id, activeSessionId, showNotice]
+  );
+
   const handleSaveToCloudLibrary = (docs: AttachedDocument[]) => {
     setCloudLibrary((prev) => {
       const existingIds = new Set(prev.map((d) => d.id));
@@ -3428,7 +3454,14 @@ export default function App() {
 
       if (deleteConfirmItems.length === 1) {
         const single = deleteConfirmItems[0];
-        await deleteCreationApi({ kind: single.kind, id: single.id });
+        try {
+          await deleteCreationApi({ kind: single.kind, id: single.id });
+        } catch (err) {
+          const status = (err as { status?: number })?.status;
+          // If the record was never written to storage or already removed (404),
+          // still clean up the stale reference so users are never stuck with broken entries.
+          if (status !== 404) throw err;
+        }
         if (single.kind === 'document') deletedDocIds.add(single.id);
         else deletedImageIds.add(single.id);
       } else {
@@ -3438,6 +3471,12 @@ export default function App() {
         for (const d of bulk.deleted) {
           if (d.kind === 'document') deletedDocIds.add(d.id);
           else deletedImageIds.add(d.id);
+        }
+        for (const f of bulk.failed) {
+          if (f.status === 404) {
+            if (f.kind === 'document') deletedDocIds.add(f.id);
+            else deletedImageIds.add(f.id);
+          }
         }
         if (deletedDocIds.size === 0 && deletedImageIds.size === 0) {
           throw new Error('Selected creations could not be deleted.');
@@ -3454,6 +3493,9 @@ export default function App() {
         setEditingSourceImage((prev) => (prev && deletedImageIds.has(prev.id) ? null : prev));
         setPendingImages((prev) => prev.filter((img) => !deletedImageIds.has(img.id)));
       }
+      for (const deletedId of [...deletedDocIds, ...deletedImageIds]) {
+        void deleteCloudCreation(deletedId).catch(() => {});
+      }
 
       // IMPORTANT: Strip only deleted asset references from messages & session assets — NEVER delete any conversation.
       setSessions((prev) =>
@@ -3461,6 +3503,7 @@ export default function App() {
           let touched = false;
           let nextSessionGenDocs = session.generatedDocuments;
           let nextSessionGenImgs = session.generatedImages;
+          let nextSessionArtifacts = session.artifacts;
           if (
             deletedDocIds.size > 0 &&
             session.generatedDocuments?.some((d) => deletedDocIds.has(d.id))
@@ -3468,6 +3511,14 @@ export default function App() {
             touched = true;
             const remaining = session.generatedDocuments.filter((d) => !deletedDocIds.has(d.id));
             nextSessionGenDocs = remaining.length > 0 ? remaining : [];
+          }
+          if (
+            deletedDocIds.size > 0 &&
+            session.artifacts?.some((a) => deletedDocIds.has(a.id))
+          ) {
+            touched = true;
+            const remaining = session.artifacts.filter((a) => !deletedDocIds.has(a.id));
+            nextSessionArtifacts = remaining.length > 0 ? remaining : [];
           }
           if (
             deletedImageIds.size > 0 &&
@@ -3511,6 +3562,7 @@ export default function App() {
             messages: nextMessages,
             ...(nextSessionGenDocs !== undefined ? { generatedDocuments: nextSessionGenDocs } : {}),
             ...(nextSessionGenImgs !== undefined ? { generatedImages: nextSessionGenImgs } : {}),
+            ...(nextSessionArtifacts !== undefined ? { artifacts: nextSessionArtifacts } : {}),
             updatedAt: new Date().toISOString(),
           };
           syncSessionMutation(updatedSession);
@@ -4561,6 +4613,7 @@ export default function App() {
                 });
               }}
               onRemoveDocument={handleRemoveActiveDocument}
+              onRemoveChatAsset={handleRemoveChatAsset}
               onPreviewDocument={(doc) => setPreviewDoc(doc)}
               onApproveTaskStep={(taskId, stepId, decision) => {
                 void submitStepApproval({
